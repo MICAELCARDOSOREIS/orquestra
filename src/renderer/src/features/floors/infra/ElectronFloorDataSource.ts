@@ -4,6 +4,7 @@ import type {
 	DeleteFloorRequest,
 	IFloorDataSource,
 	LandFloorRequest,
+	UnloadFloorRequest,
 } from "../model/IFloorDataSource.ts";
 
 export class ElectronFloorDataSource implements IFloorDataSource {
@@ -12,7 +13,10 @@ export class ElectronFloorDataSource implements IFloorDataSource {
 			workspaceId: req.workspaceId,
 			name: req.name,
 			branch: req.branch,
+			existingBranch: req.existingBranch,
 			noGit: req.noGit,
+			copyMode: req.copyMode,
+			dirPath: req.dirPath,
 		});
 	}
 
@@ -22,6 +26,7 @@ export class ElectronFloorDataSource implements IFloorDataSource {
 			floorId: req.floorId,
 			intoBranch: req.intoBranch,
 			deleteBranch: req.deleteBranch,
+			keepFloor: req.keepFloor,
 		});
 	}
 
@@ -30,6 +35,18 @@ export class ElectronFloorDataSource implements IFloorDataSource {
 			workspaceId: req.workspaceId,
 			floorId: req.floorId,
 			keepBranch: req.keepBranch,
+			keepFolder: req.keepFolder,
 		});
+	}
+
+	floorUnload(req: UnloadFloorRequest): Promise<number> {
+		return window.orquestra.floorUnload({
+			workspaceId: req.workspaceId,
+			floorId: req.floorId,
+		});
+	}
+
+	killPtys(nodeIds: string[]): Promise<number> {
+		return window.orquestra.ptyKillMany(nodeIds);
 	}
 }

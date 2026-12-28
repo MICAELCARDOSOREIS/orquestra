@@ -1,6 +1,16 @@
-import { BookMarked, Globe, Layers, Play, Plus, Trash2, X } from "lucide-react";
+import {
+	BookMarked,
+	Globe,
+	Layers,
+	Pencil,
+	Play,
+	Plus,
+	RefreshCw,
+	Trash2,
+	X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
-import type { AppState } from "../../../../../shared/types.ts";
+import type { AppState, Partitura } from "../../../../../shared/types.ts";
 import type { PartituraScope } from "../model/partitura-model.ts";
 import type { IPartituraUseCases } from "../usecase/IPartituraUseCases.ts";
 import {
@@ -27,9 +37,13 @@ export function PartiturasModal({
 }: PartiturasModalProps) {
 	const vm = usePartiturasViewModel({ state, workspaceId, onStateChange }, useCases);
 	const [showSaveForm, setShowSaveForm] = useState(false);
+	const [editingId, setEditingId] = useState<string | null>(null);
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 	const [scope, setScope] = useState<PartituraScope>("global");
+	const [includeCommands, setIncludeCommands] = useState(true);
+	const [includeNoteText, setIncludeNoteText] = useState(true);
+	const [refreshLayoutOnEdit, setRefreshLayoutOnEdit] = useState(false);
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
 	useEffect(() => {
@@ -43,12 +57,60 @@ export function PartiturasModal({
 
 	if (!open) return null;
 
+	const resetForm = () => {
+		setEditingId(null);
+		setName("");
+		setDescription("");
+		setScope("global");
+		setIncludeCommands(true);
+		setIncludeNoteText(true);
+		setRefreshLayoutOnEdit(false);
+	};
+
+	const openCreateForm = () => {
+		vm.clearFeedback();
+		resetForm();
+		setShowSaveForm(true);
+	};
+
+	const openEditForm = (partitura: Partitura) => {
+		vm.clearFeedback();
+		setEditingId(partitura.id);
+		setName(partitura.name);
+		setDescription(partitura.description);
+		setScope(partitura.scope);
+		setIncludeCommands(true);
+		setIncludeNoteText(true);
+		setRefreshLayoutOnEdit(false);
+		setShowSaveForm(true);
+	};
+
 	const handleSave = (e: React.FormEvent) => {
 		e.preventDefault();
-		const created = vm.saveFromCurrentWorkspace({ name, description, scope });
+		if (editingId) {
+			const ok = vm.updatePartitura(editingId, {
+				name,
+				description,
+				scope,
+				refreshFromWorkspace: refreshLayoutOnEdit,
+				includeCommands,
+				includeNoteText,
+			});
+			if (ok) {
+				resetForm();
+				setShowSaveForm(false);
+			}
+			return;
+		}
+		const created = vm.saveFromCurrentWorkspace({
+			name,
+			description,
+			scope,
+			includeCommands,
+			includeNoteText,
+		});
 		if (created) {
-			setName("");
-			setDescription("");
+			resetForm();
 			setShowSaveForm(false);
 		}
 	};
@@ -70,7 +132,7 @@ export function PartiturasModal({
 			<div
 				className="modal-card"
 				style={{
-					maxWidth: 660,
+					maxWidth: 680,
 					background: "#1c1c1c",
 					maxHeight: "84vh",
 					display: "flex",
@@ -92,7 +154,7 @@ export function PartiturasModal({
 						<div>
 							<h3 style={{ margin: 0, fontSize: 15 }}>Partituras</h3>
 							<div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-								Templates reutilizáveis de agentes, notas, portais e conexões
+								Templates reutilizáveis de agentes, roles, bandas, notas, portais e conexões
 							</div>
 						</div>
 					</div>
@@ -101,8 +163,12 @@ export function PartiturasModal({
 							type="button"
 							className="btn accent"
 							onClick={() => {
-								vm.clearFeedback();
-								setShowSaveForm((v) => !v);
+								if (showSaveForm && !editingId) {
+									setShowSaveForm(false);
+									resetForm();
+								} else {
+									openCreateForm();
+								}
 							}}
 						>
 							<Plus size={14} />
@@ -189,6 +255,10 @@ export function PartiturasModal({
 							border: "1px solid var(--border-subtle)",
 						}}
 					>
+						<div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: "#ececec" }}>
+							{editingId ? "Editar / Atualizar partitura" : "Salvar canvas atual como partitura"}
+						</div>
+
 						<div className="field">
 							<label htmlFor="partitura-name-input">Nome da partitura</label>
 							<input
@@ -227,12 +297,52 @@ export function PartiturasModal({
 							</select>
 						</div>
 
+						<div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
+							{editingId && (
+								<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+									<input
+										type="checkbox"
+										checked={refreshLayoutOnEdit}
+										onChange={(e) => setRefreshLayoutOnEdit(e.target.checked)}
+									/>
+									Sobrescrever layout salvo com os cards atuais do canvas
+								</label>
+							)}
+							{(!editingId || refreshLayoutOnEdit) && (
+								<>
+									<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+										<input
+											type="checkbox"
+											checked={includeCommands}
+											onChange={(e) => setIncludeCommands(e.target.checked)}
+										/>
+										Incluir comandos CLI dos terminais
+									</label>
+									<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+										<input
+											type="checkbox"
+											checked={includeNoteText}
+											onChange={(e) => setIncludeNoteText(e.target.checked)}
+										/>
+										Incluir texto das notas
+									</label>
+								</>
+							)}
+						</div>
+
 						<div className="modal-actions" style={{ marginTop: 10 }}>
-							<button type="button" className="btn" onClick={() => setShowSaveForm(false)}>
+							<button
+								type="button"
+								className="btn"
+								onClick={() => {
+									resetForm();
+									setShowSaveForm(false);
+								}}
+							>
 								Cancelar
 							</button>
 							<button type="submit" className="btn accent">
-								Salvar partitura
+								{editingId ? "Atualizar partitura" : "Salvar partitura"}
 							</button>
 						</div>
 					</form>
@@ -294,7 +404,7 @@ export function PartiturasModal({
 										</span>
 									</div>
 
-									<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+									<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
 										<button
 											type="button"
 											className="btn accent"
@@ -306,6 +416,31 @@ export function PartiturasModal({
 										>
 											<Play size={12} />
 											Aplicar
+										</button>
+										<button
+											type="button"
+											className="btn"
+											style={{ height: 28, fontSize: 11.5, padding: "0 8px" }}
+											title="Atualizar partitura com o layout atual do canvas"
+											onClick={() =>
+												vm.updatePartitura(partitura.id, {
+													refreshFromWorkspace: true,
+													includeCommands: true,
+													includeNoteText: true,
+												})
+											}
+										>
+											<RefreshCw size={12} />
+											Atualizar
+										</button>
+										<button
+											type="button"
+											className="icon-btn"
+											title="Editar partitura"
+											aria-label={`Editar partitura ${partitura.name}`}
+											onClick={() => openEditForm(partitura)}
+										>
+											<Pencil size={14} />
 										</button>
 										<button
 											type="button"

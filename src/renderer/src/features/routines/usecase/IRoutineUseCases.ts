@@ -11,6 +11,7 @@ export interface CreateRoutineInput {
 	readonly skipIfBusy?: boolean;
 	readonly notify?: boolean;
 	readonly maxRuns?: number;
+	readonly until?: string;
 }
 
 export interface UpdateRoutineInput {
@@ -23,7 +24,8 @@ export interface UpdateRoutineInput {
 	readonly skipIfBusy?: boolean;
 	readonly notify?: boolean;
 	readonly enabled?: boolean;
-	readonly maxRuns?: number;
+	readonly maxRuns?: number | null;
+	readonly until?: string;
 }
 
 export interface IRoutineUseCases {

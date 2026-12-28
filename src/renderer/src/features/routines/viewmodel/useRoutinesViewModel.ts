@@ -155,8 +155,8 @@ export function useRoutinesViewModel(
 			setError(null);
 			setNotice(null);
 			try {
-				const { state: nextState } = await useCases.runNow(state, routineId);
-				onStateChange(nextState);
+				// Bug #4: não chamar onStateChange aqui; o Main faz broadcast do estado atualizado.
+				await useCases.runNow(state, routineId);
 				setNotice("Rotina disparada com sucesso.");
 				return true;
 			} catch (err) {
@@ -166,7 +166,7 @@ export function useRoutinesViewModel(
 				setRunningId(null);
 			}
 		},
-		[onStateChange, state, useCases],
+		[state, useCases],
 	);
 
 	return {

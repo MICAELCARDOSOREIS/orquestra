@@ -7,12 +7,16 @@ import type {
 import type { RoleScope } from "../model/preset-model.ts";
 
 export interface SavePresetInput {
-	readonly id: TerminalPresetId;
+	/** Omitir (ou string vazia) para criar um novo preset customizado com slug único. */
+	readonly id?: TerminalPresetId;
 	readonly label: string;
 	readonly command: string;
 	readonly accent: string;
 	readonly description?: string;
 	readonly maestro?: boolean;
+	readonly chat?: boolean;
+	readonly quickStart?: boolean;
+	readonly account?: string;
 }
 
 export interface CreateRoleInput {

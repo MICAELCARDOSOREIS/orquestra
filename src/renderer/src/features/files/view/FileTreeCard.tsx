@@ -8,7 +8,7 @@ import {
 	GitCompareArrows,
 	RefreshCw,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FileTreeNode } from "../../../../../shared/types.ts";
 import {
 	classifyDiffLine,
@@ -26,6 +26,7 @@ export interface FileTreeCardProps {
 	zoom: number;
 	selected: boolean;
 	connecting: boolean;
+	renameSignal?: number;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<FileTreeNode>) => void;
 	useCases?: IFileExplorerUseCases;
@@ -37,6 +38,7 @@ export function FileTreeCard({
 	zoom,
 	selected,
 	connecting,
+	renameSignal,
 	onSelect,
 	onUpdate,
 	useCases,
@@ -57,6 +59,13 @@ export function FileTreeCard({
 
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
+
+	useEffect(() => {
+		if (renameSignal && renameSignal > 0) {
+			setTitleDraft(node.name);
+			setEditingTitle(true);
+		}
+	}, [renameSignal, node.name]);
 
 	const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0 || editingTitle) return;

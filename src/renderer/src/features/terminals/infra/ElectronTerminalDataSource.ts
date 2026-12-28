@@ -1,0 +1,33 @@
+import type {
+	PtyDataEvent,
+	PtyStartRequest,
+	PtyStartResponse,
+	PtyStatusEvent,
+} from "../../../../../shared/types.ts";
+import type { ITerminalDataSource } from "../model/ITerminalDataSource.ts";
+
+export class ElectronTerminalDataSource implements ITerminalDataSource {
+	start(req: PtyStartRequest): Promise<PtyStartResponse> {
+		return window.orquestra.ptyStart(req);
+	}
+
+	write(nodeId: string, data: string): void {
+		window.orquestra.ptyWrite(nodeId, data);
+	}
+
+	resize(nodeId: string, cols: number, rows: number): void {
+		window.orquestra.ptyResize(nodeId, cols, rows);
+	}
+
+	kill(nodeId: string): Promise<void> {
+		return window.orquestra.ptyKill(nodeId);
+	}
+
+	onData(cb: (ev: PtyDataEvent) => void): () => void {
+		return window.orquestra.onPtyData(cb);
+	}
+
+	onStatus(cb: (ev: PtyStatusEvent) => void): () => void {
+		return window.orquestra.onPtyStatus(cb);
+	}
+}

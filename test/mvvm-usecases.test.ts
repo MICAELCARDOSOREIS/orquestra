@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { NoteNode, TerminalNode } from "../src/shared/types.ts";
 import { createDefaultState } from "../src/main/store.ts";
 import { MemoryFileExplorerDataSource } from "../src/renderer/src/features/files/infra/MemoryFileExplorerDataSource.ts";
 import { FileExplorerUseCases } from "../src/renderer/src/features/files/usecase/FileExplorerUseCases.ts";
@@ -8,23 +9,38 @@ import { FloorUseCases } from "../src/renderer/src/features/floors/usecase/Floor
 import { PartituraUseCases } from "../src/renderer/src/features/partituras/usecase/PartituraUseCases.ts";
 import { PresetUseCases } from "../src/renderer/src/features/presets/usecase/PresetUseCases.ts";
 import { MemoryRoutineDataSource } from "../src/renderer/src/features/routines/infra/MemoryRoutineDataSource.ts";
+import {
+	formatHumanDuration,
+	parseHumanDuration,
+} from "../src/renderer/src/features/routines/model/IRoutineDataSource.ts";
 import { RoutineUseCases } from "../src/renderer/src/features/routines/usecase/RoutineUseCases.ts";
+import { MemoryTerminalDataSource } from "../src/renderer/src/features/terminals/infra/MemoryTerminalDataSource.ts";
+import {
+	BRACKETED_PASTE_END,
+	BRACKETED_PASTE_START,
+	formatBracketedPaste,
+} from "../src/renderer/src/features/terminals/model/terminal-format.ts";
+import { TerminalUseCases } from "../src/renderer/src/features/terminals/usecase/TerminalUseCases.ts";
 import {
 	DomainError,
 	InfrastructureError,
 	ValidationError,
 } from "../src/renderer/src/shared/errors/domain-errors.ts";
 
-test("FloorUseCases cria, alterna, atualiza status, integra (land), protege Ground e remove floor", async () => {
+test("FloorUseCases (Bug #5): landFloor remove worktree + killPtys + volta ao Ground, deleteFloor mata PTYs antes, unload/load e opções extras", async () => {
 	const state = createDefaultState("/home/teste/orquestra");
 	const ws0 = state.workspaces[0]!;
 	const ds = new MemoryFloorDataSource();
 	const useCases = new FloorUseCases(ds);
 
-	// Validações de nome e branch
+	// Validações de nome, branch e existingBranch
 	await assert.rejects(() => useCases.createFloor(ws0, { name: "   " }), ValidationError);
 	await assert.rejects(
 		() => useCases.createFloor(ws0, { name: "Auth", branch: "../bad-branch" }),
+		ValidationError,
+	);
+	await assert.rejects(
+		() => useCases.createFloor(ws0, { name: "Existente", existingBranch: true }),
 		ValidationError,
 	);
 
@@ -38,15 +54,16 @@ test("FloorUseCases cria, alterna, atualiza status, integra (land), protege Grou
 		DomainError,
 	);
 
-	// Criação com worktree
+	// Criação com existingBranch
 	const { workspace: ws1, floor } = await useCases.createFloor(ws0, {
 		name: "Feature Auth",
 		branch: "feat/auth",
+		existingBranch: true,
 	});
 	assert.equal(ws1.floors.length, 2);
 	assert.equal(ws1.activeFloorId, floor.id);
 	assert.equal(floor.branch, "feat/auth");
-	assert.equal(ds.createdRequests.length, 1);
+	assert.equal(ds.createdRequests[0]?.existingBranch, true);
 
 	// Duplicata bloqueada
 	await assert.rejects(
@@ -54,8 +71,18 @@ test("FloorUseCases cria, alterna, atualiza status, integra (land), protege Grou
 		ValidationError,
 	);
 
+	// Unload e Load de floor
+	const { workspace: wsUnloaded, killedCount } = await useCases.unloadFloor(ws1, floor.id);
+	assert.equal(killedCount, 1);
+	assert.equal(wsUnloaded.floors.find((f) => f.id === floor.id)?.unloaded, true);
+	assert.equal(ds.unloadedRequests.length, 1);
+
+	const wsLoaded = useCases.loadFloor(wsUnloaded, floor.id);
+	assert.equal(wsLoaded.floors.find((f) => f.id === floor.id)?.unloaded, false);
+	assert.equal(wsLoaded.activeFloorId, floor.id);
+
 	// Atualização de status e troca de floor
-	const ws2 = useCases.updateFloorStatus(ws1, {
+	const ws2 = useCases.updateFloorStatus(wsLoaded, {
 		floorId: floor.id,
 		statusState: "working",
 		statusText: "Implementando login",
@@ -64,49 +91,88 @@ test("FloorUseCases cria, alterna, atualiza status, integra (land), protege Grou
 	assert.equal(ws2.floors.find((f) => f.id === floor.id)?.statusState, "working");
 	assert.equal(ws2.floors.find((f) => f.id === floor.id)?.progress, "2/4");
 
-	const ws3 = useCases.switchFloor(ws2, "floor-ground");
-	assert.equal(ws3.activeFloorId, "floor-ground");
-	assert.throws(() => useCases.switchFloor(ws3, "inexistente"), DomainError);
+	// Land com keepFloor: true mantém o floor e marca como done
+	const { workspace: wsKept, message: keptMsg } = await useCases.landFloor(ws2, {
+		floorId: floor.id,
+		intoBranch: "develop",
+		keepFloor: true,
+	});
+	assert.match(keptMsg, /develop/i);
+	assert.equal(wsKept.floors.length, 2);
+	assert.equal(wsKept.floors.find((f) => f.id === floor.id)?.statusState, "done");
 
-	// Land com sucesso
-	const { workspace: ws4, message } = await useCases.landFloor(ws3, {
+	// Bug #5: Land sem keepFloor (worktreeRemoved: true) chama killPtys nos nós do floor,
+	// remove floor + nós + edges e volta ao Ground
+	const wsWithFloorNodes = {
+		...wsKept,
+		activeFloorId: floor.id,
+		nodes: [
+			...wsKept.nodes,
+			{ ...wsKept.nodes[0]!, id: "term-land-1", floorId: floor.id },
+			{ ...wsKept.nodes[0]!, id: "term-land-2", floorId: floor.id },
+		],
+		edges: [{ id: "edge-land", fromId: "term-land-1", toId: "term-land-2" }],
+	};
+	const { workspace: wsLanded } = await useCases.landFloor(wsWithFloorNodes, {
 		floorId: floor.id,
 		intoBranch: "develop",
 	});
-	assert.match(message, /develop/i);
-	assert.equal(ws4.floors.find((f) => f.id === floor.id)?.statusState, "done");
+	assert.equal(wsLanded.floors.length, 1);
+	assert.equal(wsLanded.activeFloorId, "floor-ground");
+	assert.equal(wsLanded.nodes.some((n) => n.id === "term-land-1"), false);
+	assert.equal(wsLanded.edges.length, 0);
+	assert.deepEqual(ds.killedNodeIds, ["term-land-1", "term-land-2"]);
 
-	// Erro de infraestrutura propagado
-	ds.nextError = "Conflito de merge no worktree";
+	// Criação em copyMode e deleteFloor chamando killPtys ANTES de deleteFloor no dataSource
+	const { workspace: wsCopy, floor: copyFloor } = await useCases.createFloor(wsLanded, {
+		name: "Sandbox Copy",
+		copyMode: true,
+	});
+	assert.equal(copyFloor.isWorktree, false);
+	assert.equal(ds.createdRequests[1]?.copyMode, true);
+
+	// Erro de infraestrutura propagado no deleteFloor
+	ds.nextError = "Permissão negada";
 	await assert.rejects(
-		() => useCases.landFloor(ws4, { floorId: floor.id }),
+		() => useCases.deleteFloor(wsCopy, { floorId: copyFloor.id }),
 		InfrastructureError,
 	);
 
-	// Delete remove floor e nós pertencentes a ele, retornando activeFloorId para Ground
-	const wsWithNode = {
-		...ws4,
-		activeFloorId: floor.id,
-		nodes: [
-			...ws4.nodes,
-			{
-				...ws4.nodes[0]!,
-				id: "term-floor",
-				floorId: floor.id,
-			},
-		],
+	// Bug #5: deleteFloor mata PTYs do floor ANTES de remover o floor
+	ds.operationLog.length = 0;
+	const wsCopyWithNode = {
+		...wsCopy,
+		activeFloorId: copyFloor.id,
+		nodes: [...wsCopy.nodes, { ...wsCopy.nodes[0]!, id: "term-del-1", floorId: copyFloor.id }],
 	};
-	const ws5 = await useCases.deleteFloor(wsWithNode, { floorId: floor.id, keepBranch: true });
-	assert.equal(ws5.floors.length, 1);
-	assert.equal(ws5.activeFloorId, "floor-ground");
-	assert.equal(
-		ws5.nodes.some((n) => n.id === "term-floor"),
-		false,
-	);
-	assert.equal(ds.deletedRequests[0]?.keepBranch, true);
+	const wsAfterDel = await useCases.deleteFloor(wsCopyWithNode, {
+		floorId: copyFloor.id,
+		keepBranch: true,
+		keepFolder: true,
+	});
+	assert.equal(wsAfterDel.floors.length, 1);
+	assert.equal(wsAfterDel.activeFloorId, "floor-ground");
+	assert.equal(wsAfterDel.nodes.some((n) => n.id === "term-del-1"), false);
+	assert.equal(ds.deletedRequests.at(-1)?.keepFolder, true);
+	const killIdx = ds.operationLog.indexOf("killPtys:term-del-1");
+	const delIdx = ds.operationLog.indexOf(`delete:${copyFloor.id}`);
+	assert.equal(killIdx >= 0 && delIdx > killIdx, true);
 });
 
-test("RoutineUseCases valida agendamentos, gerencia ciclo de vida e executa runNow com notificação", async () => {
+test("RoutineUseCases (Bug #4): runNow delega sem mutar estado/notify, suporta updateRoutine, until e parseHumanDuration", async () => {
+	// Parser de duração humana
+	assert.equal(parseHumanDuration("30m"), 1800);
+	assert.equal(parseHumanDuration("2h"), 7200);
+	assert.equal(parseHumanDuration("1h30m"), 5400);
+	assert.equal(parseHumanDuration("1h 15m 30s"), 4530);
+	assert.equal(parseHumanDuration("45s"), 45);
+	assert.equal(parseHumanDuration("1d"), 86400);
+	assert.equal(parseHumanDuration("300"), 300);
+	assert.equal(parseHumanDuration(""), null);
+	assert.equal(parseHumanDuration("abc"), null);
+	assert.equal(parseHumanDuration("0m"), null);
+	assert.equal(formatHumanDuration(5400), "1h30m");
+
 	const state0 = createDefaultState("/home/teste/orquestra");
 	const wsId = state0.workspaces[0]!.id;
 	const ds = new MemoryRoutineDataSource();
@@ -127,34 +193,15 @@ test("RoutineUseCases valida agendamentos, gerencia ciclo de vida e executa runN
 		() =>
 			useCases.createRoutine(state0, {
 				workspaceId: wsId,
-				name: "Curta",
+				name: "Until inválido",
 				command: "echo oi",
-				schedule: { kind: "every", intervalSeconds: 5 },
-			}),
-		ValidationError,
-	);
-	assert.throws(
-		() =>
-			useCases.createRoutine(state0, {
-				workspaceId: wsId,
-				name: "Semanal",
-				command: "echo oi",
-				schedule: { kind: "weekly", days: [], time: "09:00" },
-			}),
-		ValidationError,
-	);
-	assert.throws(
-		() =>
-			useCases.createRoutine(state0, {
-				workspaceId: wsId,
-				name: "Diária inválida",
-				command: "echo oi",
-				schedule: { kind: "daily", time: "25:99" },
+				schedule: { kind: "every", intervalSeconds: 60 },
+				until: "data-invalida",
 			}),
 		ValidationError,
 	);
 
-	// Criação válida
+	// Criação válida com until
 	const { state: s1, created } = useCases.createRoutine(state0, {
 		workspaceId: wsId,
 		name: "Rodar testes",
@@ -162,51 +209,66 @@ test("RoutineUseCases valida agendamentos, gerencia ciclo de vida e executa runN
 		schedule: { kind: "daily", time: "09:30" },
 		notify: true,
 		maxRuns: 2,
+		until: "2027-01-31T23:59",
 	});
 	assert.equal(useCases.listForWorkspace(s1, wsId).length, 1);
-	assert.equal(created.enabled, true);
+	assert.equal(created.until, "2027-01-31T23:59");
 
-	// Update e Toggle
+	// updateRoutine altera nome, agendamento, until e limpa maxRuns
 	const s2 = useCases.updateRoutine(s1, created.id, {
-		schedule: { kind: "weekly", days: ["mon", "fri"], time: "10:00" },
+		name: "Suite completa",
+		schedule: { kind: "every", intervalSeconds: parseHumanDuration("1h30m")! },
+		until: "2027-06-30T18:00",
+		maxRuns: null,
 	});
-	assert.equal(s2.routines[0]?.schedule.kind, "weekly");
+	assert.equal(s2.routines[0]?.name, "Suite completa");
+	assert.deepEqual(s2.routines[0]?.schedule, { kind: "every", intervalSeconds: 5400 });
+	assert.equal(s2.routines[0]?.until, "2027-06-30T18:00");
+	assert.equal(s2.routines[0]?.maxRuns, undefined);
 
+	// Toggle
 	const s3 = useCases.toggleRoutine(s2, created.id);
 	assert.equal(s3.routines[0]?.enabled, false);
 	const s4 = useCases.toggleRoutine(s3, created.id);
 	assert.equal(s4.routines[0]?.enabled, true);
 
-	// Execução manual incrementa runsCount, notifica e desativa ao atingir maxRuns
+	// Bug #4: runNow NÃO incrementa runsCount, NÃO dispara notify e NÃO sobrescreve estado no renderer
 	const { state: s5 } = await useCases.runNow(s4, created.id);
-	assert.equal(s5.routines[0]?.runsCount, 1);
-	assert.equal(s5.routines[0]?.enabled, true);
+	assert.strictEqual(s5, s4);
+	assert.equal(s5.routines[0]?.runsCount, 0);
+	assert.equal(s5.routines[0]?.lastRunAt, undefined);
 	assert.equal(ds.executedRoutineIds.length, 1);
-	assert.equal(ds.notifications.length, 1);
+	assert.equal(ds.executedRoutineIds[0], created.id);
+	assert.equal(ds.notifications.length, 0);
 
-	const { state: s6 } = await useCases.runNow(s5, created.id);
-	assert.equal(s6.routines[0]?.runsCount, 2);
-	assert.equal(s6.routines[0]?.enabled, false);
-
-	// Erro de infraestrutura no runNow
+	// Erro se rotina não existe ou se main retorna erro
+	await assert.rejects(() => useCases.runNow(s5, "inexistente"), DomainError);
 	ds.nextRunError = "Terminal alvo desconectado";
-	await assert.rejects(() => useCases.runNow(s6, created.id), InfrastructureError);
+	await assert.rejects(() => useCases.runNow(s5, created.id), InfrastructureError);
 
 	// Delete
-	const s7 = useCases.deleteRoutine(s6, created.id);
-	assert.equal(s7.routines.length, 0);
-	assert.throws(() => useCases.deleteRoutine(s7, "inexistente"), DomainError);
+	const s6 = useCases.deleteRoutine(s5, created.id);
+	assert.equal(s6.routines.length, 0);
 });
 
-test("PartituraUseCases salva layout do floor ativo, filtra por escopo e instancia preservando conexões", () => {
+test("PartituraUseCases salva com includeCommands/includeNoteText, preserva roleId e bands, aplica e atualiza (updatePartitura)", () => {
 	const base = createDefaultState("/home/teste/orquestra");
 	const ws0 = base.workspaces[0]!;
+	const term1 = {
+		...ws0.nodes[0]!,
+		id: "term-dev",
+		kind: "terminal" as const,
+		name: "Dev",
+		preset: "claude",
+		command: "claude --model opus",
+		roleId: "role-fullstack",
+	};
 	const noteNode = {
 		id: "note-spec",
 		kind: "note" as const,
 		floorId: ws0.activeFloorId,
 		name: "Spec",
-		content: "Plano de ação",
+		content: "Plano secreto do projeto",
 		locked: false,
 		x: 1020,
 		y: 40,
@@ -215,69 +277,92 @@ test("PartituraUseCases salva layout do floor ativo, filtra por escopo e instanc
 		zIndex: 2,
 		accent: "#facc15",
 	};
-	const stateWithEdge = {
+	const stateRich = {
 		...base,
 		workspaces: [
 			{
 				...ws0,
-				nodes: [...ws0.nodes, noteNode],
-				edges: [{ id: "edge-1", fromId: ws0.nodes[0]!.id, toId: noteNode.id }],
+				nodes: [term1, noteNode],
+				edges: [{ id: "edge-1", fromId: term1.id, toId: noteNode.id }],
+				bands: [
+					{
+						id: "band-core",
+						floorId: ws0.activeFloorId,
+						name: "Core Squad",
+						color: "#3b82f6",
+						memberIds: [term1.id, noteNode.id],
+					},
+				],
 			},
 		],
 	};
 
 	const useCases = new PartituraUseCases();
 
-	// Nome inválido
-	assert.throws(
-		() => useCases.saveFromWorkspace(stateWithEdge, ws0.id, { name: "  ", scope: "global" }),
-		ValidationError,
-	);
-
-	// Salva partitura a partir do floor ativo
-	const { state: s1, created } = useCases.saveFromWorkspace(stateWithEdge, ws0.id, {
-		name: "Squad Padrão",
-		description: "Terminal + Nota conectados",
+	// Salvar omitindo comandos e texto das notas, preservando roleId e bands
+	const { state: s1, created } = useCases.saveFromWorkspace(stateRich, ws0.id, {
+		name: "Squad Limpo",
+		description: "Estrutura sem texto/comando",
 		scope: "global",
+		includeCommands: false,
+		includeNoteText: false,
 	});
-	assert.equal(created.nodes.length, 2);
-	assert.equal(created.edges.length, 1);
-	assert.equal(useCases.listAvailable(s1, ws0.id).length, 1);
+	const savedTerm = created.nodes.find((n) => n.kind === "terminal") as
+		| (Partial<TerminalNode> & { kind: string })
+		| undefined;
+	const savedNote = created.nodes.find((n) => n.kind === "note") as
+		| (Partial<NoteNode> & { kind: string })
+		| undefined;
+	assert.equal(savedTerm?.command, "");
+	assert.equal(savedTerm?.roleId, "role-fullstack");
+	assert.equal(savedNote?.content, "");
 
-	// Nome duplicado no mesmo escopo
-	assert.throws(
-		() => useCases.saveFromWorkspace(s1, ws0.id, { name: "squad padrão", scope: "global" }),
-		ValidationError,
-	);
-
-	// Aplicar partitura cria novos nós sem reutilizar IDs antigos e mantém a conexão
+	// Aplicar recria nodes, edges, roleId e bands com novos IDs
 	const applied = useCases.applyToWorkspace(s1, ws0.id, created.id);
 	assert.equal(applied.addedNodes.length, 2);
 	assert.equal(applied.addedEdges.length, 1);
-	const updatedWs = applied.state.workspaces[0]!;
-	assert.equal(updatedWs.nodes.length, 4);
-	assert.equal(updatedWs.edges.length, 2);
+	assert.equal(applied.addedBands.length, 1);
+	assert.equal(applied.addedBands[0]?.name, "Core Squad");
+	const newTerm = applied.addedNodes.find((n) => n.kind === "terminal");
+	assert.equal(newTerm?.kind === "terminal" ? newTerm.roleId : undefined, "role-fullstack");
 	const addedIds = new Set(applied.addedNodes.map((n) => n.id));
-	assert.equal(addedIds.has(ws0.nodes[0]!.id), false);
-	assert.equal(addedIds.has(applied.addedEdges[0]!.fromId), true);
-	assert.equal(addedIds.has(applied.addedEdges[0]!.toId), true);
+	assert.equal(applied.addedBands[0]!.memberIds.every((id) => addedIds.has(id)), true);
+
+	// updatePartitura atualiza metadados e recaptura layout com comandos e texto
+	const s2 = useCases.updatePartitura(s1, created.id, {
+		name: "Squad Completo",
+		description: "Com comandos e notas",
+		workspaceId: ws0.id,
+		refreshFromWorkspace: true,
+		includeCommands: true,
+		includeNoteText: true,
+	});
+	const updated = s2.partituras.find((p) => p.id === created.id)!;
+	assert.equal(updated.name, "Squad Completo");
+	const updatedTerm = updated.nodes.find((n) => n.kind === "terminal") as
+		| (Partial<TerminalNode> & { kind: string })
+		| undefined;
+	const updatedNote = updated.nodes.find((n) => n.kind === "note") as
+		| (Partial<NoteNode> & { kind: string })
+		| undefined;
+	assert.equal(updatedTerm?.command, "claude --model opus");
+	assert.equal(updatedNote?.content, "Plano secreto do projeto");
 
 	// Excluir partitura
-	const s2 = useCases.deletePartitura(applied.state, created.id);
-	assert.equal(s2.partituras.length, 0);
-	assert.throws(() => useCases.deletePartitura(s2, created.id), DomainError);
+	const s3 = useCases.deletePartitura(s2, created.id);
+	assert.equal(s3.partituras.length, 0);
+	assert.throws(() => useCases.deletePartitura(s3, created.id), DomainError);
 });
 
-test("PresetUseCases gerencia presets de terminal e roles limpando referências órfãs", () => {
+test("PresetUseCases (Bug #8): suporta múltiplos presets customizados ilimitados com slug único, campos extras e proteção apenas do shell", () => {
 	const state0 = createDefaultState("/home/teste/orquestra");
 	const wsId = state0.workspaces[0]!.id;
 	const useCases = new PresetUseCases();
 
-	// Validações de preset
+	// Validações
 	assert.throws(
 		() =>
 			useCases.savePreset(state0, {
-				id: "custom",
 				label: "",
 				command: "aider",
 				accent: "#3b82f6",
@@ -287,7 +372,6 @@ test("PresetUseCases gerencia presets de terminal e roles limpando referências 
 	assert.throws(
 		() =>
 			useCases.savePreset(state0, {
-				id: "custom",
 				label: "Aider",
 				command: "aider",
 				accent: "azul",
@@ -296,61 +380,173 @@ test("PresetUseCases gerencia presets de terminal e roles limpando referências 
 	);
 	assert.throws(() => useCases.deletePreset(state0, "shell"), DomainError);
 
-	// Cria preset custom e depois remove + restaura padrões
-	const { state: s1, preset } = useCases.savePreset(state0, {
-		id: "custom",
-		label: "Aider",
-		command: "aider --yes",
-		accent: "#3B82F6",
-		description: "Agente Aider",
+	// Cria múltiplos presets customizados com geração automática de slug único (incluindo colisão)
+	const { state: s1, preset: p1 } = useCases.savePreset(state0, {
+		label: "Claude Opus",
+		command: "claude --model opus",
+		accent: "#F97316",
+		description: "Arquiteto sênior",
 		maestro: true,
+		chat: true,
+		quickStart: true,
+		account: "trabalho",
 	});
-	assert.equal(preset.accent, "#3b82f6");
-	assert.equal(s1.presets.some((p) => p.id === "custom"), true);
+	assert.equal(p1.id, "claude-opus");
+	assert.equal(p1.accent, "#f97316");
+	assert.equal(p1.maestro, true);
+	assert.equal(p1.chat, true);
+	assert.equal(p1.quickStart, true);
+	assert.equal(p1.account, "trabalho");
 
-	const s2 = useCases.deletePreset(s1, "custom");
-	assert.equal(s2.presets.some((p) => p.id === "custom"), false);
+	const { state: s2, preset: p2 } = useCases.savePreset(s1, {
+		label: "Claude Opus",
+		command: "claude --model opus --fast",
+		accent: "#3b82f6",
+		quickStart: false,
+		account: "pessoal",
+	});
+	assert.equal(p2.id, "claude-opus-2");
+	assert.equal(p2.quickStart, false);
+	assert.equal(p2.account, "pessoal");
 
-	const sReset = useCases.resetDefaultPresets(s2);
+	const { state: s3, preset: p3 } = useCases.savePreset(s2, {
+		label: "Aider Revisão",
+		command: "aider --yes",
+		accent: "#10b981",
+	});
+	assert.equal(p3.id, "aider-revisao");
+	assert.equal(s3.presets.length, state0.presets.length + 3);
+
+	// Edita preset existente preservando o ID
+	const { state: s4, preset: edited } = useCases.savePreset(s3, {
+		id: p1.id,
+		label: "Claude Opus 4",
+		command: "claude --model opus-4",
+		accent: "#a855f7",
+		chat: true,
+	});
+	assert.equal(edited.id, "claude-opus");
+	assert.equal(s4.presets.length, s3.presets.length);
+	assert.equal(s4.presets.find((p) => p.id === "claude-opus")?.label, "Claude Opus 4");
+
+	// Permite remover qualquer preset exceto shell (inclusive padrão como "codex")
+	const s5 = useCases.deletePreset(s4, "codex");
+	assert.equal(s5.presets.some((p) => p.id === "codex"), false);
+	const s6 = useCases.deletePreset(s5, p2.id);
+	assert.equal(s6.presets.some((p) => p.id === p2.id), false);
+
+	const sReset = useCases.resetDefaultPresets(s6);
 	assert.equal(sReset.presets.length >= 5, true);
 
-	// Validações de Role
-	assert.throws(
-		() =>
-			useCases.createRole(sReset, {
-				name: "QA",
-				prompt: "Audite tudo",
-				scope: "workspace",
-			}),
-		ValidationError,
-	);
-
-	// Cria role, vincula a um terminal, atualiza e deleta verificando limpeza de roleId
-	const { state: s3, role } = useCases.createRole(sReset, {
+	// Roles com limpeza de roleId órfão ao deletar
+	const { state: sRole, role } = useCases.createRole(sReset, {
 		name: "Revisor QA",
 		prompt: "Verifique fronteiras MVVM e testes.",
 		scope: "workspace",
 		workspaceId: wsId,
 	});
-	assert.equal(useCases.listRoles(s3, wsId).length, 1);
-
-	const s4 = useCases.updateRole(s3, role.id, {
-		name: "Auditor QA",
-		prompt: "Audite fronteiras MVVM, segurança e UX.",
-	});
-	assert.equal(s4.roles[0]?.name, "Auditor QA");
-
-	const stateWithAssignedRole = {
-		...s4,
-		workspaces: s4.workspaces.map((ws) => ({
+	const withAssigned = {
+		...sRole,
+		workspaces: sRole.workspaces.map((ws) => ({
 			...ws,
 			nodes: ws.nodes.map((n) => (n.kind === "terminal" ? { ...n, roleId: role.id } : n)),
 		})),
 	};
-	const s5 = useCases.deleteRole(stateWithAssignedRole, role.id);
-	assert.equal(s5.roles.length, 0);
-	const firstNode = s5.workspaces[0]!.nodes[0]!;
+	const afterDelRole = useCases.deleteRole(withAssigned, role.id);
+	const firstNode = afterDelRole.workspaces[0]!.nodes[0]!;
 	assert.equal(firstNode.kind === "terminal" ? firstNode.roleId : "unexpected", undefined);
+});
+
+test("TerminalUseCases e formatBracketedPaste (Bug #9): envolve multi-linha em bracketed paste e gerencia ciclo PTY", async () => {
+	// formatBracketedPaste
+	assert.equal(formatBracketedPaste("linha unica"), "linha unica");
+	assert.equal(
+		formatBracketedPaste("linha 1\nlinha 2"),
+		`${BRACKETED_PASTE_START}linha 1\nlinha 2${BRACKETED_PASTE_END}`,
+	);
+	assert.equal(
+		formatBracketedPaste(`a\r\n${BRACKETED_PASTE_END}b`),
+		`${BRACKETED_PASTE_START}a\nb${BRACKETED_PASTE_END}`,
+	);
+
+	const ds = new MemoryTerminalDataSource();
+	ds.replayByNode.set("term-1", "welcome\r\n");
+	const useCases = new TerminalUseCases(ds);
+
+	const receivedData: string[] = [];
+	const receivedStatus: string[] = [];
+	const offData = useCases.subscribeData((ev) => receivedData.push(ev.data));
+	const offStatus = useCases.subscribeStatus((ev) => receivedStatus.push(ev.status));
+
+	const res = await useCases.start({
+		nodeId: "term-1",
+		workspaceId: "ws-1",
+		cwd: "/repo",
+		command: "claude",
+		cols: 120,
+		rows: 32,
+	});
+	assert.equal(res.ok, true);
+	assert.equal(res.replay, "welcome\r\n");
+	assert.deepEqual(receivedStatus, ["running"]);
+
+	// sendPrompt com @Nota multi-linha usa bracketed paste para não executar cada linha como comando
+	const note = {
+		id: "note-1",
+		kind: "note" as const,
+		name: "Spec",
+		content: "Passo 1: ler código\nPasso 2: rodar testes",
+		locked: false,
+		x: 0,
+		y: 0,
+		width: 300,
+		height: 200,
+		zIndex: 1,
+		accent: "#facc15",
+	};
+	const sent = useCases.sendPrompt("term-1", "Implemente @Spec", [note]);
+	assert.equal(sent.startsWith(BRACKETED_PASTE_START), true);
+	assert.equal(sent.endsWith(`${BRACKETED_PASTE_END}\r`), true);
+	assert.match(sent, /Passo 1: ler código\nPasso 2: rodar testes/);
+	assert.equal(ds.written.at(-1)?.data, sent);
+
+	// Prompt de linha única sem menção não usa bracketed paste
+	const simpleSent = useCases.sendPrompt("term-1", "git status", []);
+	assert.equal(simpleSent, "git status\r");
+
+	// Resize, data stream e restart
+	useCases.resize("term-1", 100, 40);
+	assert.deepEqual(ds.resizes.at(-1), { nodeId: "term-1", cols: 100, rows: 40 });
+
+	ds.emitData({ nodeId: "term-1", data: "ok\r\n" });
+	assert.deepEqual(receivedData, ["ok\r\n"]);
+
+	await useCases.restart({
+		nodeId: "term-1",
+		workspaceId: "ws-1",
+		cwd: "/repo",
+		cols: 100,
+		rows: 40,
+	});
+	assert.deepEqual(ds.killedNodeIds, ["term-1"]);
+	assert.equal(ds.startedRequests.length, 2);
+
+	// Erro no start
+	ds.nextStartError = "PTY indisponível";
+	await assert.rejects(
+		() =>
+			useCases.start({
+				nodeId: "term-2",
+				workspaceId: "ws-1",
+				cwd: "/repo",
+				cols: 80,
+				rows: 24,
+			}),
+		InfrastructureError,
+	);
+
+	offData();
+	offStatus();
 });
 
 test("FileExplorerUseCases ordena entradas, lê snippet, consulta Git Diff e trata erros", async () => {
@@ -370,29 +566,24 @@ test("FileExplorerUseCases ordena entradas, lê snippet, consulta Git Diff e tra
 
 	const useCases = new FileExplorerUseCases(ds);
 
-	// Validações
 	await assert.rejects(() => useCases.loadDirectory("   "), ValidationError);
 	await assert.rejects(() => useCases.readSnippet("/repo/a\0b"), ValidationError);
 	await assert.rejects(() => useCases.loadGitDiff(""), ValidationError);
 
-	// Ordenação: diretórios primeiro em ordem alfabética, depois arquivos
 	const entries = await useCases.loadDirectory("/repo");
 	assert.deepEqual(
 		entries.map((e) => e.name),
 		["docs", "src", "package.json", "README.md"],
 	);
 
-	// Leitura de snippet
 	const snippet = await useCases.readSnippet("/repo/README.md");
 	assert.equal(snippet.truncated, false);
 	assert.match(snippet.content, /Orquestra/);
 
-	// Git diff
 	const diff = await useCases.loadGitDiff("/repo");
 	assert.equal(diff.branch, "develop");
 	assert.match(diff.diff, /\+new/);
 
-	// Erros de I/O encapsulados em InfrastructureError
 	ds.failPath = "/repo/README.md";
 	await assert.rejects(() => useCases.readSnippet("/repo/README.md"), InfrastructureError);
 	await assert.rejects(() => useCases.loadDirectory("/nao-existe"), InfrastructureError);

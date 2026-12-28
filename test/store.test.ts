@@ -60,7 +60,7 @@ test("sanitizeState corrige valores inválidos de zoom, dimensões e activeWorks
 						id: "n1",
 						kind: "terminal",
 						name: " ",
-						preset: "desconhecido",
+						preset: "   ",
 						command: "",
 						x: 10,
 						y: 20,
@@ -68,6 +68,19 @@ test("sanitizeState corrige valores inválidos de zoom, dimensões e activeWorks
 						height: 50,
 						zIndex: 0,
 						accent: "red",
+					},
+					{
+						id: "n2",
+						kind: "terminal",
+						name: "Opus",
+						preset: "claude-opus",
+						command: "claude --model opus",
+						x: 40,
+						y: 40,
+						width: 600,
+						height: 400,
+						zIndex: 1,
+						accent: "#f97316",
 					},
 				],
 			},
@@ -82,6 +95,9 @@ test("sanitizeState corrige valores inválidos de zoom, dimensões e activeWorks
 	assert.equal(first.kind, "terminal");
 	if (first.kind === "terminal") assert.equal(first.preset, "shell");
 	assert.equal(first.accent, "#60a5fa");
+	const second = clean.workspaces[0]!.nodes[1]!;
+	assert.equal(second.kind, "terminal");
+	if (second.kind === "terminal") assert.equal(second.preset, "claude-opus");
 });
 
 test("sanitizeState preserva notas, portais e filtra conexões órfãs ou duplicadas", () => {

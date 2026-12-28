@@ -4,7 +4,11 @@ import {
 	InfrastructureError,
 	ValidationError,
 } from "../../../shared/errors/domain-errors.ts";
-import { type IRoutineDataSource, validateRoutineSchedule } from "../model/IRoutineDataSource.ts";
+import {
+	type IRoutineDataSource,
+	validateRoutineSchedule,
+	validateRoutineUntil,
+} from "../model/IRoutineDataSource.ts";
 import type {
 	CreateRoutineInput,
 	IRoutineUseCases,
@@ -60,11 +64,16 @@ export class RoutineUseCases implements IRoutineUseCases {
 		const scheduleError = validateRoutineSchedule(input.schedule);
 		if (scheduleError) throw new ValidationError(scheduleError);
 
+		const untilError = validateRoutineUntil(input.until);
+		if (untilError) throw new ValidationError(untilError);
+
 		if (
 			input.maxRuns !== undefined &&
 			(!Number.isInteger(input.maxRuns) || input.maxRuns <= 0)
 		) {
-			throw new ValidationError("O limite máximo de execuções deve ser um número inteiro maior que zero.");
+			throw new ValidationError(
+				"O limite máximo de execuções deve ser um número inteiro maior que zero.",
+			);
 		}
 
 		const created: Routine = {
@@ -81,6 +90,7 @@ export class RoutineUseCases implements IRoutineUseCases {
 			enabled: true,
 			runsCount: 0,
 			maxRuns: input.maxRuns,
+			until: input.until?.trim() || undefined,
 		};
 
 		return {
@@ -107,12 +117,25 @@ export class RoutineUseCases implements IRoutineUseCases {
 		const scheduleError = validateRoutineSchedule(schedule);
 		if (scheduleError) throw new ValidationError(scheduleError);
 
+		const untilError = validateRoutineUntil(patch.until);
+		if (untilError) throw new ValidationError(untilError);
+
 		if (
 			patch.maxRuns !== undefined &&
+			patch.maxRuns !== null &&
 			(!Number.isInteger(patch.maxRuns) || patch.maxRuns <= 0)
 		) {
-			throw new ValidationError("O limite máximo de execuções deve ser um número inteiro maior que zero.");
+			throw new ValidationError(
+				"O limite máximo de execuções deve ser um número inteiro maior que zero.",
+			);
 		}
+
+		const nextMaxRuns =
+			patch.maxRuns === null
+				? undefined
+				: patch.maxRuns !== undefined
+					? patch.maxRuns
+					: existing.maxRuns;
 
 		return {
 			...state,
@@ -132,7 +155,8 @@ export class RoutineUseCases implements IRoutineUseCases {
 							skipIfBusy: patch.skipIfBusy !== undefined ? patch.skipIfBusy : r.skipIfBusy,
 							notify: patch.notify !== undefined ? patch.notify : r.notify,
 							enabled: patch.enabled !== undefined ? patch.enabled : r.enabled,
-							maxRuns: patch.maxRuns !== undefined ? patch.maxRuns : r.maxRuns,
+							maxRuns: nextMaxRuns,
+							until: patch.until !== undefined ? patch.until.trim() || undefined : r.until,
 						}
 					: r,
 			),
@@ -163,6 +187,11 @@ export class RoutineUseCases implements IRoutineUseCases {
 		};
 	}
 
+	/**
+	 * Bug #4: o scheduler do processo Main já incrementa `runsCount`, dispara notificação
+	 * e faz broadcast do novo estado via `state:changed`. O renderer apenas valida a
+	 * existência da rotina e delega `runNow(id)` sem sobrescrever estado nem duplicar efeitos.
+	 */
 	async runNow(state: AppState, routineId: string): Promise<{ state: AppState }> {
 		const routine = state.routines.find((r) => r.id === routineId);
 		if (!routine) {
@@ -174,31 +203,6 @@ export class RoutineUseCases implements IRoutineUseCases {
 			throw new InfrastructureError(res.error ?? `Falha ao executar rotina "${routine.name}".`);
 		}
 
-		const now = new Date().toISOString();
-		const nextRuns = routine.runsCount + 1;
-		const shouldDisable = routine.maxRuns !== undefined && nextRuns >= routine.maxRuns;
-
-		if (routine.notify) {
-			await this.#dataSource.notify(
-				`Rotina executada: ${routine.name}`,
-				routine.reminder ? routine.command : `Comando disparado: ${routine.command}`,
-			);
-		}
-
-		return {
-			state: {
-				...state,
-				routines: state.routines.map((r) =>
-					r.id === routineId
-						? {
-								...r,
-								runsCount: nextRuns,
-								lastRunAt: now,
-								enabled: shouldDisable ? false : r.enabled,
-							}
-						: r,
-				),
-			},
-		};
+		return { state };
 	}
 }

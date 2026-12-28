@@ -3,18 +3,23 @@ import type { Floor, FloorStatusState, Workspace } from "../../../../../shared/t
 export interface CreateFloorInput {
 	readonly name: string;
 	readonly branch?: string;
+	readonly existingBranch?: boolean;
 	readonly noGit?: boolean;
+	readonly copyMode?: boolean;
+	readonly dirPath?: string;
 }
 
 export interface LandFloorInput {
 	readonly floorId: string;
 	readonly intoBranch?: string;
 	readonly deleteBranch?: boolean;
+	readonly keepFloor?: boolean;
 }
 
 export interface DeleteFloorInput {
 	readonly floorId: string;
 	readonly keepBranch?: boolean;
+	readonly keepFolder?: boolean;
 }
 
 export interface UpdateFloorStatusInput {
@@ -35,6 +40,11 @@ export interface IFloorUseCases {
 		input: LandFloorInput,
 	): Promise<{ workspace: Workspace; message: string }>;
 	deleteFloor(workspace: Workspace, input: DeleteFloorInput): Promise<Workspace>;
+	unloadFloor(
+		workspace: Workspace,
+		floorId: string,
+	): Promise<{ workspace: Workspace; killedCount: number }>;
+	loadFloor(workspace: Workspace, floorId: string): Workspace;
 	switchFloor(workspace: Workspace, floorId: string): Workspace;
 	updateFloorStatus(workspace: Workspace, input: UpdateFloorStatusInput): Workspace;
 }

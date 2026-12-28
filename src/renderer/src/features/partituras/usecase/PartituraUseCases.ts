@@ -9,6 +9,7 @@ import type {
 	ApplyPartituraResult,
 	IPartituraUseCases,
 	SavePartituraInput,
+	UpdatePartituraInput,
 } from "./IPartituraUseCases.ts";
 
 let seq = 0;
@@ -49,7 +50,10 @@ export class PartituraUseCases implements IPartituraUseCases {
 			throw new ValidationError(`Já existe uma partitura chamada "${name}" neste escopo.`);
 		}
 
-		const template = buildTemplateFromWorkspace(workspace);
+		const template = buildTemplateFromWorkspace(workspace, {
+			includeCommands: input.includeCommands,
+			includeNoteText: input.includeNoteText,
+		});
 		if (template.nodes.length === 0) {
 			throw new DomainError(
 				"Adicione ao menos um card no floor ativo antes de salvar uma partitura.",
@@ -61,6 +65,8 @@ export class PartituraUseCases implements IPartituraUseCases {
 			id: uid("partitura"),
 			name,
 			description: input.description?.trim() ?? "",
+			...(input.icon?.trim() ? { icon: input.icon.trim() } : {}),
+			...(input.color?.trim() ? { color: input.color.trim() } : {}),
 			scope: input.scope,
 			workspaceId: input.scope === "workspace" ? workspaceId : undefined,
 			nodes: template.nodes,
@@ -74,6 +80,78 @@ export class PartituraUseCases implements IPartituraUseCases {
 				...state,
 				partituras: [...state.partituras, created],
 			},
+		};
+	}
+
+	updatePartitura(state: AppState, partituraId: string, patch: UpdatePartituraInput): AppState {
+		const existing = state.partituras.find((p) => p.id === partituraId);
+		if (!existing) {
+			throw new DomainError("Partitura não encontrada.", "PARTITURA_NOT_FOUND");
+		}
+
+		const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+		const nameError = validatePartituraName(nextName);
+		if (nameError) throw new ValidationError(nameError);
+
+		const nextScope = patch.scope ?? existing.scope;
+		const nextWorkspaceId =
+			nextScope === "workspace" ? (patch.workspaceId ?? existing.workspaceId) : undefined;
+		if (nextScope === "workspace" && !nextWorkspaceId) {
+			throw new ValidationError("Partituras de escopo workspace exigem um workspace associado.");
+		}
+
+		const duplicated = state.partituras.some(
+			(p) =>
+				p.id !== partituraId &&
+				p.name.trim().toLowerCase() === nextName.toLowerCase() &&
+				p.scope === nextScope &&
+				(nextScope === "global" || p.workspaceId === nextWorkspaceId),
+		);
+		if (duplicated) {
+			throw new ValidationError(`Já existe uma partitura chamada "${nextName}" neste escopo.`);
+		}
+
+		let nextNodes = existing.nodes;
+		let nextEdges = existing.edges;
+
+		if (patch.refreshFromWorkspace) {
+			const sourceWsId = patch.workspaceId ?? existing.workspaceId ?? state.activeWorkspaceId;
+			const workspace = state.workspaces.find((w) => w.id === sourceWsId);
+			if (!workspace) {
+				throw new DomainError("Workspace não encontrado para atualizar a partitura.", "WORKSPACE_NOT_FOUND");
+			}
+			const template = buildTemplateFromWorkspace(workspace, {
+				includeCommands: patch.includeCommands,
+				includeNoteText: patch.includeNoteText,
+			});
+			if (template.nodes.length === 0) {
+				throw new DomainError(
+					"Adicione ao menos um card no floor ativo antes de atualizar a partitura.",
+					"EMPTY_WORKSPACE",
+				);
+			}
+			nextNodes = template.nodes;
+			nextEdges = template.edges;
+		}
+
+		return {
+			...state,
+			partituras: state.partituras.map((p) =>
+				p.id === partituraId
+					? {
+							...p,
+							name: nextName,
+							description:
+								patch.description !== undefined ? patch.description.trim() : p.description,
+							icon: patch.icon !== undefined ? patch.icon.trim() || undefined : p.icon,
+							color: patch.color !== undefined ? patch.color.trim() || undefined : p.color,
+							scope: nextScope,
+							workspaceId: nextWorkspaceId,
+							nodes: nextNodes,
+							edges: nextEdges,
+						}
+					: p,
+			),
 		};
 	}
 
@@ -95,11 +173,11 @@ export class PartituraUseCases implements IPartituraUseCases {
 			throw new DomainError("A partitura selecionada não possui cards.", "EMPTY_PARTITURA");
 		}
 
-		const { nodes: addedNodes, edges: addedEdges } = instantiatePartitura(
-			partitura,
-			workspace,
-			uid,
-		);
+		const {
+			nodes: addedNodes,
+			edges: addedEdges,
+			bands: addedBands,
+		} = instantiatePartitura(partitura, workspace, uid);
 
 		const nextState: AppState = {
 			...state,
@@ -109,6 +187,7 @@ export class PartituraUseCases implements IPartituraUseCases {
 							...w,
 							nodes: [...w.nodes, ...addedNodes],
 							edges: [...w.edges, ...addedEdges],
+							bands: [...(w.bands ?? []), ...addedBands],
 							updatedAt: new Date().toISOString(),
 						}
 					: w,
@@ -119,6 +198,7 @@ export class PartituraUseCases implements IPartituraUseCases {
 			state: nextState,
 			addedNodes,
 			addedEdges,
+			addedBands,
 		};
 	}
 

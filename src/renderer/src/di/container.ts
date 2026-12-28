@@ -21,6 +21,10 @@ import { ElectronRoutineDataSource } from "../features/routines/infra/ElectronRo
 import type { IRoutineUseCases } from "../features/routines/usecase/IRoutineUseCases.ts";
 import { RoutineUseCases } from "../features/routines/usecase/RoutineUseCases.ts";
 import { registerDefaultRoutineUseCases } from "../features/routines/viewmodel/useRoutinesViewModel.ts";
+import { ElectronTerminalDataSource } from "../features/terminals/infra/ElectronTerminalDataSource.ts";
+import type { ITerminalUseCases } from "../features/terminals/usecase/ITerminalUseCases.ts";
+import { TerminalUseCases } from "../features/terminals/usecase/TerminalUseCases.ts";
+import { registerDefaultTerminalUseCases } from "../features/terminals/viewmodel/useTerminalSessionViewModel.ts";
 import { ElectronWorkspaceDataSource } from "../features/workspaces/infra/ElectronWorkspaceDataSource.ts";
 import type { IWorkspaceUseCases } from "../features/workspaces/usecase/IWorkspaceUseCases.ts";
 import { WorkspaceUseCases } from "../features/workspaces/usecase/WorkspaceUseCases.ts";
@@ -32,6 +36,7 @@ export interface AppContainer {
 	readonly partituraUseCases: IPartituraUseCases;
 	readonly presetUseCases: IPresetUseCases;
 	readonly fileExplorerUseCases: IFileExplorerUseCases;
+	readonly terminalUseCases: ITerminalUseCases;
 }
 
 const workspaceUseCases = new WorkspaceUseCases(new ElectronWorkspaceDataSource());
@@ -40,10 +45,12 @@ const routineUseCases = new RoutineUseCases(new ElectronRoutineDataSource());
 const partituraUseCases = new PartituraUseCases();
 const presetUseCases = new PresetUseCases();
 const fileExplorerUseCases = new FileExplorerUseCases(new ElectronFileExplorerDataSource());
+const terminalUseCases = new TerminalUseCases(new ElectronTerminalDataSource());
 
 registerDefaultFloorUseCases(floorUseCases);
 registerDefaultRoutineUseCases(routineUseCases);
 registerDefaultFileExplorerUseCases(fileExplorerUseCases);
+registerDefaultTerminalUseCases(terminalUseCases);
 
 export const container: AppContainer = {
 	workspaceUseCases,
@@ -52,4 +59,5 @@ export const container: AppContainer = {
 	partituraUseCases,
 	presetUseCases,
 	fileExplorerUseCases,
+	terminalUseCases,
 };

@@ -1,9 +1,10 @@
 /**
- * Servidor IPC sobre Unix Domain Socket com protocolo NDJSON (permissão 0600).
+ * Servidor IPC sobre Unix Domain Socket com protocolo NDJSON (permissão 0600 sem janela TOCTOU).
  *
  * Expõe as ações de orquestração do canvas para o CLI (`bin/orquestra-cli.mjs`)
- * e agentes conectados: list, ask, check, notify, recruit, dismiss, connect,
- * arrange, note, portal, workspace, floor, routine e partitura.
+ * e agentes conectados: list, ask, check, say, recall, notify, recruit, dismiss,
+ * connect, band, arrange, note, portal, space, workspace, floor, routine,
+ * partitura, preset, role e debug.
  */
 
 import crypto from "node:crypto";
@@ -22,9 +23,14 @@ import {
 	MIN_NODE_WIDTH,
 } from "../shared/canvas-math.ts";
 import type {
+	AgentRole,
 	AppState,
+	Band,
 	CanvasEdge,
 	CanvasNode,
+	ChatMessage,
+	ChatQuestionOption,
+	ChatThreadColor,
 	Floor,
 	FloorStatusState,
 	NoteNode,
@@ -32,21 +38,60 @@ import type {
 	PortalNode,
 	Routine,
 	RoutineSchedule,
+	Space,
 	TerminalNode,
+	TerminalPreset,
 	TerminalPresetId,
 	Workspace,
 } from "../shared/types.ts";
+import { assertInsideAllowedRoots } from "./fs-git.ts";
 import {
 	createFloorWorktree,
 	deleteFloorWorktree,
 	landFloorWorktree,
 } from "./git-floors.ts";
 import type { PtyManager } from "./pty-manager.ts";
-import { computeNextFireAt, type RoutineScheduler } from "./routines.ts";
+import { computeNextFireAt, parseHumanDuration, type RoutineScheduler } from "./routines.ts";
 import { createGroundFloor } from "./store.ts";
 
 const MAX_LINE_BYTES = 1024 * 1024;
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const VALID_THREADS = new Set<ChatThreadColor>([
+	"blue",
+	"purple",
+	"pink",
+	"red",
+	"orange",
+	"yellow",
+	"green",
+]);
+const PORTAL_BRIDGE_VERBS = new Set([
+	"snapshot",
+	"click",
+	"fill",
+	"type",
+	"key",
+	"hover",
+	"scroll",
+	"scrollintoview",
+	"select",
+	"check",
+	"uncheck",
+	"text",
+	"html",
+	"evaluate",
+	"wait",
+	"screenshot",
+	"back",
+	"forward",
+	"reload",
+	"info",
+	"resize",
+	"ua",
+	"logs-start",
+	"logs",
+]);
+const ARRANGE_GAP = 32;
 
 export interface IpcRequest {
 	id?: string;
@@ -69,8 +114,24 @@ export interface IpcSocketServerDeps {
 	saveState: (state: AppState) => AppState | Promise<AppState | void> | void;
 	ptyManager?: Pick<
 		PtyManager,
-		"start" | "write" | "kill" | "unloadWorkspace" | "listActive" | "getReplay" | "isBusy"
-	>;
+		| "start"
+		| "write"
+		| "kill"
+		| "killMany"
+		| "isRunning"
+		| "waitForResponse"
+		| "unloadWorkspace"
+		| "listActive"
+		| "getReplay"
+		| "isBusy"
+	> & { getOffset?: (nodeId: string) => number };
+	ensurePtyStarted?: (nodeId: string) => Promise<boolean>;
+	executePortalCommand?: (
+		nodeId: string,
+		verb: string,
+		args: Record<string, unknown>,
+	) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
+	syncRoleFiles?: (workspaceRoot: string, role: AgentRole) => Promise<string>;
 	routineScheduler?: Pick<RoutineScheduler, "runNow">;
 	notify?: (title: string, body: string) => void | Promise<void>;
 	floorOps?: {
@@ -100,12 +161,34 @@ function asBoolean(value: unknown): boolean | undefined {
 	return typeof value === "boolean" ? value : undefined;
 }
 
+function asStringArray(value: unknown): string[] {
+	if (!Array.isArray(value)) return [];
+	return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((s) => s.trim());
+}
+
 function nextZIndex(nodes: readonly CanvasNode[]): number {
 	let max = 0;
 	for (const n of nodes) {
 		if (n.zIndex > max) max = n.zIndex;
 	}
 	return max + 1;
+}
+
+function deriveNoteTitle(content: string, fallback: string): string {
+	const firstLine = content
+		.split(/\r?\n/)
+		.map((l) => l.replace(/^#+\s*/, "").trim())
+		.find((l) => l.length > 0);
+	if (!firstLine) return fallback;
+	return firstLine.slice(0, 60);
+}
+
+function normalizeThread(raw: unknown, fallback: ChatThreadColor = "blue"): ChatThreadColor {
+	if (typeof raw === "string") {
+		const lower = raw.trim().toLowerCase() as ChatThreadColor;
+		if (VALID_THREADS.has(lower)) return lower;
+	}
+	return fallback;
 }
 
 function normalizePortalUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
@@ -117,7 +200,10 @@ function normalizePortalUrl(raw: string): { ok: true; url: string } | { ok: fals
 		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
 			return { ok: false, error: `Protocolo de URL não permitido: ${parsed.protocol}` };
 		}
-		return { ok: true, url: parsed.toString().replace(/\/$/, "") === withScheme ? withScheme : parsed.toString() };
+		return {
+			ok: true,
+			url: parsed.toString().replace(/\/$/, "") === withScheme ? withScheme : parsed.toString(),
+		};
 	} catch {
 		return { ok: false, error: `URL inválida: '${raw}'.` };
 	}
@@ -141,9 +227,14 @@ function parseSchedule(raw: unknown): RoutineSchedule | null {
 	if (!raw || typeof raw !== "object") return null;
 	const s = raw as Record<string, unknown>;
 	if (s.kind === "every") {
-		const intervalSeconds = asNumber(s.intervalSeconds);
-		if (!intervalSeconds || intervalSeconds < 1) return null;
-		return { kind: "every", intervalSeconds: Math.floor(intervalSeconds) };
+		const intervalCandidate =
+			s.intervalSeconds !== undefined
+				? parseHumanDuration(s.intervalSeconds as string | number)
+				: s.every !== undefined
+					? parseHumanDuration(s.every as string | number)
+					: null;
+		if (!intervalCandidate || intervalCandidate < 1) return null;
+		return { kind: "every", intervalSeconds: Math.floor(intervalCandidate) };
 	}
 	if (s.kind === "daily") {
 		const time = asString(s.time);
@@ -195,6 +286,17 @@ function resolveWorkspace(
 	return state.workspaces.find((w) => w.id === state.activeWorkspaceId) ?? state.workspaces[0];
 }
 
+function findNodeAnywhere(
+	state: AppState,
+	nodeId: string,
+): { workspace: Workspace; node: CanvasNode } | null {
+	for (const ws of state.workspaces) {
+		const node = ws.nodes.find((n) => n.id === nodeId);
+		if (node) return { workspace: ws, node };
+	}
+	return null;
+}
+
 function resolveNode(
 	state: AppState,
 	ws: Workspace,
@@ -232,6 +334,38 @@ function resolveFloor(ws: Workspace, ref?: string): Floor | undefined {
 	return ws.floors.find((f) => f.name.toLowerCase() === lower || f.branch?.toLowerCase() === lower);
 }
 
+function resolveGroundFloor(ws: Workspace): Floor | undefined {
+	return ws.floors.find((f) => f.isGround) ?? ws.floors[0];
+}
+
+function resolveBand(ws: Workspace, ref: string): Band | undefined {
+	const byId = ws.bands.find((b) => b.id === ref);
+	if (byId) return byId;
+	const lower = ref.toLowerCase();
+	return ws.bands.find((b) => b.name.toLowerCase() === lower);
+}
+
+function resolveRole(state: AppState, ref: string): AgentRole | undefined {
+	const byId = state.roles.find((r) => r.id === ref);
+	if (byId) return byId;
+	const lower = ref.toLowerCase();
+	return state.roles.find((r) => r.name.toLowerCase() === lower);
+}
+
+function resolvePreset(state: AppState, ref: string): TerminalPreset | undefined {
+	const byId = state.presets.find((p) => p.id === ref);
+	if (byId) return byId;
+	const lower = ref.toLowerCase();
+	return state.presets.find((p) => p.id.toLowerCase() === lower || p.label.toLowerCase() === lower);
+}
+
+function resolveSpace(state: AppState, ref: string): Space | undefined {
+	const byId = state.spaces.find((s) => s.id === ref);
+	if (byId) return byId;
+	const lower = ref.toLowerCase();
+	return state.spaces.find((s) => s.name.toLowerCase() === lower);
+}
+
 function addEdgeIfMissing(ws: Workspace, fromId: string, toId: string, bandName?: string): CanvasEdge {
 	const existing = ws.edges.find(
 		(e) =>
@@ -249,6 +383,89 @@ function addEdgeIfMissing(ws: Workspace, fromId: string, toId: string, bandName?
 	};
 	ws.edges.push(edge);
 	return edge;
+}
+
+function ensureBandConnections(ws: Workspace, band: Band): void {
+	for (let i = 0; i < band.memberIds.length; i++) {
+		for (let j = i + 1; j < band.memberIds.length; j++) {
+			const a = band.memberIds[i]!;
+			const b = band.memberIds[j]!;
+			addEdgeIfMissing(ws, a, b, band.name);
+		}
+	}
+}
+
+function buildTransitiveNoteTree(ws: Workspace, startIds: Set<string>): Array<{ id: string; name: string; depth: number; viaId: string }> {
+	const visited = new Set<string>(startIds);
+	const queue: Array<{ nodeId: string; depth: number }> = [];
+	for (const id of startIds) {
+		const node = ws.nodes.find((n) => n.id === id);
+		if (node?.kind === "note") {
+			queue.push({ nodeId: id, depth: 0 });
+		}
+	}
+
+	const tree: Array<{ id: string; name: string; depth: number; viaId: string }> = [];
+	while (queue.length > 0) {
+		const { nodeId, depth } = queue.shift()!;
+		for (const edge of ws.edges) {
+			const neighborId =
+				edge.fromId === nodeId ? edge.toId : edge.toId === nodeId ? edge.fromId : null;
+			if (!neighborId || visited.has(neighborId)) continue;
+			const neighbor = ws.nodes.find((n) => n.id === neighborId);
+			if (!neighbor || neighbor.kind !== "note") continue;
+			visited.add(neighborId);
+			tree.push({ id: neighbor.id, name: neighbor.name, depth: depth + 1, viaId: nodeId });
+			queue.push({ nodeId: neighborId, depth: depth + 1 });
+		}
+	}
+	return tree;
+}
+
+function renderAsciiMap(nodes: readonly CanvasNode[]): string {
+	if (nodes.length === 0) return "(canvas vazio)";
+	const cols = 64;
+	const rows = 20;
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const n of nodes) {
+		minX = Math.min(minX, n.x);
+		minY = Math.min(minY, n.y);
+		maxX = Math.max(maxX, n.x + n.width);
+		maxY = Math.max(maxY, n.y + n.height);
+	}
+	const spanX = Math.max(1, maxX - minX);
+	const spanY = Math.max(1, maxY - minY);
+	const grid: string[][] = Array.from({ length: rows }, () => Array.from({ length: cols }, () => " "));
+
+	for (const n of nodes) {
+		const cx = Math.min(cols - 1, Math.max(0, Math.floor(((n.x - minX) / spanX) * (cols - 10))));
+		const cy = Math.min(rows - 1, Math.max(0, Math.floor(((n.y - minY) / spanY) * (rows - 1))));
+		const tag = n.kind === "terminal" ? "T" : n.kind === "note" ? "N" : n.kind === "portal" ? "P" : n.kind === "files" ? "F" : "X";
+		const label = `[${tag}:${n.name.slice(0, 10)}]`;
+		for (let i = 0; i < label.length && cx + i < cols; i++) {
+			grid[cy]![cx + i] = label[i]!;
+		}
+	}
+	return grid.map((r) => r.join("").replace(/\s+$/, "")).filter((l, i, arr) => l.length > 0 || (i > 0 && arr[i - 1]!.length > 0)).join("\n");
+}
+
+function isPrivilegedAction(action: string, subaction?: string): boolean {
+	if (action === "recruit" || action === "dismiss" || action === "band") return true;
+	if (action === "floor" && (subaction === "land" || subaction === "delete")) return true;
+	if (action === "workspace" && (subaction === "create" || subaction === "delete")) return true;
+	if (action === "routine" && subaction === "delete") return true;
+	if (action === "space" && (subaction === "create" || subaction === "edit" || subaction === "delete")) return true;
+	if (action === "preset" && (subaction === "create" || subaction === "set" || subaction === "delete")) return true;
+	if (
+		action === "role" &&
+		(subaction === "create" || subaction === "write" || subaction === "edit" || subaction === "delete")
+	) {
+		return true;
+	}
+	return false;
 }
 
 export class IpcSocketServer {
@@ -287,15 +504,21 @@ export class IpcSocketServer {
 			this.#handleConnection(socket);
 		});
 
-		await new Promise<void>((resolve, reject) => {
-			server.once("error", reject);
-			server.listen(socketPath, () => {
-				server.off("error", reject);
-				resolve();
+		// Fecha a janela TOCTOU criando o socket já com umask restritivo (0077 -> 0600)
+		const previousUmask = process.umask(0o077);
+		try {
+			await new Promise<void>((resolve, reject) => {
+				server.once("error", reject);
+				server.listen(socketPath, () => {
+					server.off("error", reject);
+					resolve();
+				});
 			});
-		});
+			await fs.chmod(socketPath, 0o600);
+		} finally {
+			process.umask(previousUmask);
+		}
 
-		await fs.chmod(socketPath, 0o600);
 		this.#server = server;
 	}
 
@@ -350,33 +573,85 @@ export class IpcSocketServer {
 	}
 
 	#enqueueLine(socket: net.Socket, line: string): void {
+		let req: IpcRequest;
+		try {
+			const parsed: unknown = JSON.parse(line);
+			if (!parsed || typeof parsed !== "object" || typeof (parsed as IpcRequest).action !== "string") {
+				this.#writeResponse(socket, { ok: false, error: "Requisição IPC inválida: campo 'action' obrigatório." });
+				return;
+			}
+			req = parsed as IpcRequest;
+		} catch {
+			this.#writeResponse(socket, { ok: false, error: "JSON inválido." });
+			return;
+		}
+
+		const action = req.action.trim().toLowerCase();
+		const subaction = asString(req.subaction)?.toLowerCase() ?? (action.includes(".") || action.includes(":") ? action.split(/[.:]/, 2)[1] : undefined);
+		const baseAction = action.includes(".") || action.includes(":") ? action.split(/[.:]/, 2)[0] ?? action : action;
+		const isLongRunning =
+			(baseAction === "ask" && !req.params?.noWait) ||
+			(baseAction === "portal" && Boolean(subaction && PORTAL_BRIDGE_VERBS.has(subaction)));
+
+		// Requisições longas (ask síncrono e automação de portal) rodam fora da fila global
+		// para evitar deadlock quando o agente alvo chama orquestra list/note/say/ask.
+		if (isLongRunning) {
+			void this.dispatch(req)
+				.then((response) => this.#writeResponse(socket, response))
+				.catch((err) => {
+					const message = err instanceof Error ? err.message : String(err);
+					this.#writeResponse(socket, { id: req.id, ok: false, error: message });
+				});
+			return;
+		}
+
 		this.#queue = this.#queue
 			.then(async () => {
-				let req: IpcRequest;
-				try {
-					const parsed: unknown = JSON.parse(line);
-					if (!parsed || typeof parsed !== "object" || typeof (parsed as IpcRequest).action !== "string") {
-						this.#writeResponse(socket, { ok: false, error: "Requisição IPC inválida: campo 'action' obrigatório." });
-						return;
-					}
-					req = parsed as IpcRequest;
-				} catch {
-					this.#writeResponse(socket, { ok: false, error: "JSON inválido." });
-					return;
-				}
-
 				const response = await this.dispatch(req);
 				this.#writeResponse(socket, response);
 			})
 			.catch((err) => {
 				const message = err instanceof Error ? err.message : String(err);
-				this.#writeResponse(socket, { ok: false, error: message });
+				this.#writeResponse(socket, { id: req.id, ok: false, error: message });
 			});
 	}
 
 	#writeResponse(socket: net.Socket, response: IpcResponse): void {
 		if (socket.destroyed || !socket.writable) return;
 		socket.write(`${JSON.stringify(response)}\n`);
+	}
+
+	#allowedRoots(state: AppState): string[] {
+		const roots = new Set<string>();
+		for (const ws of state.workspaces) {
+			if (ws.rootDir) roots.add(path.resolve(ws.rootDir));
+			for (const f of ws.floors) {
+				if (f.dirPath) roots.add(path.resolve(f.dirPath));
+			}
+		}
+		return [...roots];
+	}
+
+	async #checkMaestroGuard(
+		action: string,
+		subaction: string | undefined,
+		callerNodeId: string | undefined,
+	): Promise<string | null> {
+		if (!isPrivilegedAction(action, subaction)) return null;
+		const label = subaction ? `${action} ${subaction}` : action;
+		// Fail-closed: ações privilegiadas exigem callerNodeId válido com maestro: true
+		if (!callerNodeId) {
+			return `Acesso negado: informe um terminal Maestro válido (ORQUESTRA_NODE_ID) para executar '${label}'.`;
+		}
+		const state = await this.#deps.getState();
+		const found = findNodeAnywhere(state, callerNodeId);
+		if (!found || found.node.kind !== "terminal") {
+			return `Acesso negado: terminal chamador '${callerNodeId}' não encontrado para executar '${label}'.`;
+		}
+		if (!found.node.maestro) {
+			return `Acesso negado: o terminal '${found.node.name}' não está em modo Maestro para executar '${label}'.`;
+		}
+		return null;
 	}
 
 	async dispatch(req: IpcRequest): Promise<IpcResponse> {
@@ -393,6 +668,11 @@ export class IpcSocketServer {
 		}
 
 		try {
+			const guardError = await this.#checkMaestroGuard(action, subaction, callerNodeId);
+			if (guardError) {
+				return { id, ok: false, error: guardError };
+			}
+
 			switch (action) {
 				case "list":
 					return await this.#handleList(id, params, callerNodeId);
@@ -400,6 +680,10 @@ export class IpcSocketServer {
 					return await this.#handleAsk(id, params, callerNodeId);
 				case "check":
 					return await this.#handleCheck(id, params, callerNodeId);
+				case "say":
+					return await this.#handleSay(id, params, callerNodeId);
+				case "recall":
+					return await this.#handleRecall(id, subaction, params, callerNodeId);
 				case "notify":
 					return await this.#handleNotify(id, params);
 				case "recruit":
@@ -408,12 +692,16 @@ export class IpcSocketServer {
 					return await this.#handleDismiss(id, params, callerNodeId);
 				case "connect":
 					return await this.#handleConnect(id, params, callerNodeId);
+				case "band":
+					return await this.#handleBand(id, subaction, params, callerNodeId);
 				case "arrange":
 					return await this.#handleArrange(id, params, callerNodeId);
 				case "note":
 					return await this.#handleNote(id, subaction, params, callerNodeId);
 				case "portal":
 					return await this.#handlePortal(id, subaction, params, callerNodeId);
+				case "space":
+					return await this.#handleSpace(id, subaction, params);
 				case "workspace":
 					return await this.#handleWorkspace(id, subaction, params, callerNodeId);
 				case "floor":
@@ -422,6 +710,12 @@ export class IpcSocketServer {
 					return await this.#handleRoutine(id, subaction, params, callerNodeId);
 				case "partitura":
 					return await this.#handlePartitura(id, subaction, params, callerNodeId);
+				case "preset":
+					return await this.#handlePreset(id, subaction, params);
+				case "role":
+					return await this.#handleRole(id, subaction, params, callerNodeId);
+				case "debug":
+					return await this.#handleDebug(id, callerNodeId);
 				default:
 					return { id, ok: false, error: `Ação desconhecida: '${req.action}'.` };
 			}
@@ -429,6 +723,29 @@ export class IpcSocketServer {
 			const message = err instanceof Error ? err.message : String(err);
 			return { id, ok: false, error: message };
 		}
+	}
+
+	async #handleDebug(id: string | undefined, callerNodeId?: string): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+		const activePtys = this.#deps.ptyManager?.listActive() ?? {};
+		return {
+			id,
+			ok: true,
+			data: {
+				status: "ok",
+				socketPath: this.#deps.socketPath,
+				callerNodeId: callerNodeId ?? null,
+				pid: process.pid,
+				activeWorkspaceId: state.activeWorkspaceId,
+				workspacesCount: state.workspaces.length,
+				activePtysCount: Object.keys(activePtys).length,
+				revision: state.revision ?? 0,
+				env: {
+					ORQUESTRA_SOCKET: process.env.ORQUESTRA_SOCKET ?? this.#deps.socketPath,
+					ORQUESTRA_NODE_ID: callerNodeId ?? process.env.ORQUESTRA_NODE_ID ?? null,
+				},
+			},
+		};
 	}
 
 	async #handleList(
@@ -449,6 +766,14 @@ export class IpcSocketServer {
 				if (edge.fromId === callerNodeId) connectedIds.add(edge.toId);
 				if (edge.toId === callerNodeId) connectedIds.add(edge.fromId);
 			}
+			// Membros da mesma band se enxergam automaticamente
+			for (const band of ws.bands) {
+				if (band.memberIds.includes(callerNodeId)) {
+					for (const memberId of band.memberIds) {
+						if (memberId !== callerNodeId) connectedIds.add(memberId);
+					}
+				}
+			}
 		}
 
 		const visibleNodes = floorFilter
@@ -461,20 +786,30 @@ export class IpcSocketServer {
 			kind: node.kind,
 			floorId: node.floorId,
 			connected: connectedIds.has(node.id),
+			...(node.stackName ? { stackName: node.stackName } : {}),
 			...(node.kind === "terminal"
 				? {
 						preset: node.preset,
 						active: Boolean(activePtys[node.id]),
 						busy: this.#deps.ptyManager?.isBusy(node.id) ?? false,
 						maestro: Boolean(node.maestro),
+						...(node.roleId ? { roleId: node.roleId } : {}),
+						...(node.account ? { account: node.account } : {}),
 					}
 				: {}),
-			...(node.kind === "note" ? { locked: node.locked, stackName: node.stackName } : {}),
-			...(node.kind === "portal" ? { url: node.url } : {}),
+			...(node.kind === "note"
+				? {
+						locked: node.locked,
+						pinnedName: Boolean(node.pinnedName),
+						...(node.linkedFilePath ? { linkedFilePath: node.linkedFilePath } : {}),
+					}
+				: {}),
+			...(node.kind === "portal" ? { url: node.url, unloaded: Boolean(node.unloaded) } : {}),
 		});
 
 		const youNode = callerNodeId ? ws.nodes.find((n) => n.id === callerNodeId) : undefined;
 		const connected = visibleNodes.filter((n) => connectedIds.has(n.id)).map(summarize);
+		const noteTree = callerNodeId ? buildTransitiveNoteTree(ws, connectedIds) : [];
 
 		return {
 			id,
@@ -485,9 +820,98 @@ export class IpcSocketServer {
 				activeFloorId: ws.activeFloorId,
 				...(youNode ? { you: summarize(youNode) } : {}),
 				connected,
+				noteTree,
+				bands: ws.bands,
 				nodes: visibleNodes.map(summarize),
 				edges: ws.edges,
 			},
+		};
+	}
+
+	async #askSingleTarget(
+		state: AppState,
+		ws: Workspace,
+		targetRef: string,
+		prompt: string,
+		opts: { raw: boolean; noWait: boolean; timeoutMs?: number; idleMs?: number },
+	): Promise<{ ok: boolean; targetId?: string; targetName?: string; workspaceName?: string; sent?: boolean; output?: string; timedOut?: boolean; error?: string }> {
+		const resolved = resolveNode(state, ws, targetRef, "terminal");
+		if (!resolved || resolved.node.kind !== "terminal") {
+			return { ok: false, error: `Terminal '${targetRef}' não encontrado.` };
+		}
+
+		const target = resolved.node;
+		const targetWs = resolved.workspace;
+		const pty = this.#deps.ptyManager;
+		if (!pty) {
+			return { ok: false, error: "Gerenciador de PTY indisponível." };
+		}
+
+		const isActive = pty.isRunning
+			? pty.isRunning(target.id)
+			: Boolean(pty.listActive()[target.id]);
+		if (!isActive) {
+			if (this.#deps.ensurePtyStarted) {
+				const started = await this.#deps.ensurePtyStarted(target.id);
+				if (!started && !pty.listActive()[target.id]) {
+					return { ok: false, error: `Falha ao despertar terminal '${target.name}'.` };
+				}
+			} else {
+				const floor = targetWs.floors.find((f) => f.id === target.floorId);
+				const startRes = pty.start({
+					nodeId: target.id,
+					workspaceId: targetWs.id,
+					cwd: target.cwd || floor?.dirPath || targetWs.rootDir,
+					command: target.command,
+					cols: 120,
+					rows: 36,
+				});
+				if (!startRes.ok) {
+					return { ok: false, error: startRes.error ?? "Falha ao iniciar terminal alvo." };
+				}
+			}
+		}
+
+		const offset = pty.getOffset ? pty.getOffset(target.id) : pty.getReplay(target.id).length;
+		const payload = opts.raw ? decodeRawEscapes(prompt) : `${prompt}\r`;
+		pty.write(target.id, payload);
+
+		if (opts.noWait) {
+			return {
+				ok: true,
+				targetId: target.id,
+				targetName: target.name,
+				workspaceName: targetWs.name,
+				sent: true,
+				output: pty.getReplay(target.id),
+				timedOut: false,
+			};
+		}
+
+		if (pty.waitForResponse) {
+			const res = await pty.waitForResponse(target.id, offset, {
+				timeoutMs: opts.timeoutMs ?? 60_000,
+				idleMs: opts.idleMs ?? 1_200,
+			});
+			return {
+				ok: true,
+				targetId: target.id,
+				targetName: target.name,
+				workspaceName: targetWs.name,
+				sent: true,
+				output: res.output,
+				timedOut: res.timedOut,
+			};
+		}
+
+		return {
+			ok: true,
+			targetId: target.id,
+			targetName: target.name,
+			workspaceName: targetWs.name,
+			sent: true,
+			output: pty.getReplay(target.id),
+			timedOut: false,
 		};
 	}
 
@@ -496,57 +920,64 @@ export class IpcSocketServer {
 		params: Record<string, unknown>,
 		callerNodeId?: string,
 	): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
+		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
+
+		const raw = Boolean(params.raw);
+		const noWait = Boolean(params.noWait);
+		const timeoutMs = asNumber(params.timeoutMs);
+		const idleMs = asNumber(params.idleMs);
+
+		const rawBatch = params.batch;
+		if (rawBatch !== undefined) {
+			let items: Array<{ target: string; prompt: string }> = [];
+			if (Array.isArray(rawBatch)) {
+				items = rawBatch
+					.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+					.map((item) => ({
+						target: asString(item.target) ?? "",
+						prompt: asRawString(item.prompt) ?? "",
+					}))
+					.filter((item) => item.target.length > 0);
+			} else if (rawBatch && typeof rawBatch === "object") {
+				items = Object.entries(rawBatch as Record<string, unknown>)
+					.map(([target, value]) => ({
+						target: target.trim(),
+						prompt: typeof value === "string" ? value : "",
+					}))
+					.filter((item) => item.target.length > 0);
+			}
+			if (items.length === 0) {
+				return { id, ok: false, error: "Parâmetro 'batch' vazio ou inválido." };
+			}
+			const results = await Promise.all(
+				items.map((item) =>
+					this.#askSingleTarget(state, ws, item.target, item.prompt, {
+						raw,
+						noWait,
+						timeoutMs,
+						idleMs,
+					}),
+				),
+			);
+			const allOk = results.every((r) => r.ok);
+			return { id, ok: allOk, data: { batch: true, results } };
+		}
+
 		const targetRef = asString(params.target);
 		const prompt = asRawString(params.prompt);
 		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' é obrigatório." };
 		if (prompt === undefined) return { id, ok: false, error: "Parâmetro 'prompt' é obrigatório." };
 
-		const state = await this.#deps.getState();
-		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
-		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
-
-		const resolved = resolveNode(state, ws, targetRef, "terminal");
-		if (!resolved || resolved.node.kind !== "terminal") {
-			return { id, ok: false, error: `Terminal '${targetRef}' não encontrado.` };
-		}
-
-		const target = resolved.node;
-		const targetWs = resolved.workspace;
-		const pty = this.#deps.ptyManager;
-		if (!pty) {
-			return { id, ok: false, error: "Gerenciador de PTY indisponível." };
-		}
-
-		const active = pty.listActive();
-		if (!active[target.id]) {
-			const floor = targetWs.floors.find((f) => f.id === target.floorId);
-			const startRes = pty.start({
-				nodeId: target.id,
-				workspaceId: targetWs.id,
-				cwd: target.cwd || floor?.dirPath || targetWs.rootDir,
-				command: target.command,
-				cols: 120,
-				rows: 36,
-			});
-			if (!startRes.ok) {
-				return { id, ok: false, error: startRes.error ?? "Falha ao iniciar terminal alvo." };
-			}
-		}
-
-		const raw = Boolean(params.raw);
-		const payload = raw ? decodeRawEscapes(prompt) : `${prompt}\r`;
-		pty.write(target.id, payload);
-
-		return {
-			id,
-			ok: true,
-			data: {
-				targetId: target.id,
-				targetName: target.name,
-				sent: true,
-				output: pty.getReplay(target.id),
-			},
-		};
+		const result = await this.#askSingleTarget(state, ws, targetRef, prompt, {
+			raw,
+			noWait,
+			timeoutMs,
+			idleMs,
+		});
+		if (!result.ok) return { id, ok: false, error: result.error };
+		return { id, ok: true, data: result };
 	}
 
 	async #handleCheck(
@@ -587,6 +1018,131 @@ export class IpcSocketServer {
 		};
 	}
 
+	async #handleSay(
+		id: string | undefined,
+		params: Record<string, unknown>,
+		callerNodeId?: string,
+	): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
+		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
+
+		const targetRef = asString(params.target) ?? callerNodeId;
+		if (!targetRef) {
+			return { id, ok: false, error: "Terminal chamador ou 'target' não informado." };
+		}
+		const resolved = resolveNode(state, ws, targetRef, "terminal");
+		if (!resolved || resolved.node.kind !== "terminal") {
+			return { id, ok: false, error: `Terminal '${targetRef}' não encontrado.` };
+		}
+		const node = resolved.node;
+
+		let text = asRawString(params.message) ?? asRawString(params.text) ?? "";
+		const filePath = asString(params.file);
+		if (filePath) {
+			const safeFile = await assertInsideAllowedRoots(filePath, this.#allowedRoots(state));
+			text = await fs.readFile(safeFile, "utf8");
+		}
+		const questionPrompt = asString(params.question);
+		if (!text && !questionPrompt) {
+			return { id, ok: false, error: "Informe mensagem, --file ou --question." };
+		}
+
+		const thread = normalizeThread(params.thread, node.activeThread ?? "blue");
+		const attachments = asStringArray(params.attachments);
+		let question: ChatMessage["question"];
+		if (questionPrompt) {
+			const rawOptions = Array.isArray(params.options) ? params.options : [];
+			const options: ChatQuestionOption[] = rawOptions
+				.filter((o): o is Record<string, unknown> => Boolean(o && typeof o === "object"))
+				.map((o) => ({
+					label: asString(o.label) ?? "",
+					...(asString(o.detail) ? { detail: asString(o.detail) } : {}),
+					...(o.recommended ? { recommended: true } : {}),
+				}))
+				.filter((o) => o.label.length > 0);
+			question = { prompt: questionPrompt, options };
+		}
+
+		const message: ChatMessage = {
+			id: makeId("msg"),
+			role: "agent",
+			thread,
+			text: text || questionPrompt || "",
+			createdAt: new Date().toISOString(),
+			...(params.progress ? { progress: true } : {}),
+			...(attachments.length > 0 ? { attachments } : {}),
+			...(question ? { question } : {}),
+		};
+
+		node.threads ??= {};
+		const list = node.threads[thread] ?? [];
+		list.push(message);
+		node.threads[thread] = list;
+		node.activeThread = thread;
+		resolved.workspace.updatedAt = new Date().toISOString();
+
+		await this.#deps.saveState(state);
+		return { id, ok: true, data: { nodeId: node.id, thread, message } };
+	}
+
+	async #handleRecall(
+		id: string | undefined,
+		subaction: string | undefined,
+		params: Record<string, unknown>,
+		callerNodeId?: string,
+	): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
+		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
+
+		const targetRef = asString(params.target) ?? callerNodeId;
+		if (!targetRef) {
+			return { id, ok: false, error: "Terminal chamador ou 'target' não informado." };
+		}
+		const resolved = resolveNode(state, ws, targetRef, "terminal");
+		if (!resolved || resolved.node.kind !== "terminal") {
+			return { id, ok: false, error: `Terminal '${targetRef}' não encontrado.` };
+		}
+		const node = resolved.node;
+		const threads = node.threads ?? {};
+
+		if (subaction === "list") {
+			const summary = Object.entries(threads).map(([color, msgs]) => ({
+				thread: color,
+				count: msgs?.length ?? 0,
+				lastAt: msgs && msgs.length > 0 ? msgs[msgs.length - 1]!.createdAt : null,
+			}));
+			return { id, ok: true, data: { nodeId: node.id, activeThread: node.activeThread ?? "blue", threads: summary } };
+		}
+
+		let messages: ChatMessage[];
+		if (params.all) {
+			messages = Object.values(threads)
+				.flatMap((list) => list ?? [])
+				.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+		} else {
+			const thread = normalizeThread(params.thread, node.activeThread ?? "blue");
+			messages = [...(threads[thread] ?? [])];
+		}
+
+		const lastN = asNumber(params.last) ?? asNumber(params.turns);
+		if (lastN !== undefined && lastN > 0) {
+			messages = messages.slice(-Math.floor(lastN));
+		}
+
+		return {
+			id,
+			ok: true,
+			data: {
+				nodeId: node.id,
+				thread: params.all ? "all" : normalizeThread(params.thread, node.activeThread ?? "blue"),
+				total: messages.length,
+				messages,
+			},
+		};
+	}
+
 	async #handleNotify(
 		id: string | undefined,
 		params: Record<string, unknown>,
@@ -611,20 +1167,42 @@ export class IpcSocketServer {
 		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
 
 		const presetRaw = asString(params.preset) ?? "shell";
-		const preset: TerminalPresetId =
-			presetRaw === "antigravity" ||
-			presetRaw === "claude" ||
-			presetRaw === "codex" ||
-			presetRaw === "opencode" ||
-			presetRaw === "custom"
-				? presetRaw
-				: "shell";
-
-		const presetDef = state.presets.find((p) => p.id === preset);
+		const presetDef = resolvePreset(state, presetRaw);
+		const preset: TerminalPresetId = presetDef?.id ?? presetRaw;
 		const command = asRawString(params.command) ?? presetDef?.command ?? "";
 		const accentRaw = asString(params.accent);
 		const accent =
 			accentRaw && HEX_COLOR_RE.test(accentRaw) ? accentRaw : (presetDef?.accent ?? "#60a5fa");
+
+		const roleRef = asString(params.roleId) ?? asString(params.role);
+		const roleObj = roleRef ? resolveRole(state, roleRef) : undefined;
+		const roleId = roleObj?.id ?? roleRef;
+		const account = asString(params.account) ?? presetDef?.account;
+		const replaceRef = asString(params.replace);
+
+		if (replaceRef) {
+			const oldResolved = resolveNode(state, ws, replaceRef, "terminal");
+			if (!oldResolved || oldResolved.node.kind !== "terminal") {
+				return { id, ok: false, error: `Terminal para substituir '${replaceRef}' não encontrado.` };
+			}
+			const oldNode = oldResolved.node;
+			this.#deps.ptyManager?.kill(oldNode.id);
+			oldNode.name = name;
+			oldNode.preset = preset;
+			oldNode.command = command;
+			oldNode.accent = accent;
+			if (roleId !== undefined) oldNode.roleId = roleId;
+			if (account !== undefined) oldNode.account = account;
+			if (params.maestro !== undefined) oldNode.maestro = Boolean(params.maestro);
+			if (asString(params.cwd)) oldNode.cwd = asString(params.cwd);
+			if (roleObj && this.#deps.syncRoleFiles) {
+				const floor = oldResolved.workspace.floors.find((f) => f.id === oldNode.floorId);
+				await this.#deps.syncRoleFiles(oldNode.cwd || floor?.dirPath || oldResolved.workspace.rootDir, roleObj);
+			}
+			oldResolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: oldNode, replaced: true } };
+		}
 
 		const floor = resolveFloor(ws, asString(params.floorId));
 		const pos = findFreePosition(ws.nodes, DEFAULT_NODE_WIDTH, DEFAULT_NODE_HEIGHT, ws.viewport, 1280, 760);
@@ -637,8 +1215,10 @@ export class IpcSocketServer {
 			preset,
 			command,
 			cwd: asString(params.cwd) ?? floor?.dirPath,
-			roleId: asString(params.roleId),
-			maestro: asBoolean(params.maestro) ?? false,
+			...(roleId ? { roleId } : {}),
+			...(account ? { account } : {}),
+			maestro: asBoolean(params.maestro) ?? Boolean(presetDef?.maestro),
+			...(presetDef?.chat ? { chatMode: true } : {}),
 			x: asNumber(params.x) ?? pos.x,
 			y: asNumber(params.y) ?? pos.y,
 			width: Math.max(360, Math.round(asNumber(params.width) ?? DEFAULT_NODE_WIDTH)),
@@ -652,8 +1232,21 @@ export class IpcSocketServer {
 		if (callerNodeId && asBoolean(params.connectToCaller) !== false && ws.nodes.some((n) => n.id === callerNodeId)) {
 			edge = addEdgeIfMissing(ws, callerNodeId, node.id);
 		}
-		ws.updatedAt = new Date().toISOString();
 
+		const bandRef = asString(params.band);
+		if (bandRef) {
+			const band = resolveBand(ws, bandRef);
+			if (band && !band.memberIds.includes(node.id)) {
+				band.memberIds.push(node.id);
+				ensureBandConnections(ws, band);
+			}
+		}
+
+		if (roleObj && this.#deps.syncRoleFiles) {
+			await this.#deps.syncRoleFiles(node.cwd || floor?.dirPath || ws.rootDir, roleObj);
+		}
+
+		ws.updatedAt = new Date().toISOString();
 		await this.#deps.saveState(state);
 		return { id, ok: true, data: { node, ...(edge ? { edge } : {}) } };
 	}
@@ -680,8 +1273,13 @@ export class IpcSocketServer {
 		this.#deps.ptyManager?.kill(targetId);
 		targetWs.nodes = targetWs.nodes.filter((n) => n.id !== targetId);
 		targetWs.edges = targetWs.edges.filter((e) => e.fromId !== targetId && e.toId !== targetId);
-		targetWs.updatedAt = new Date().toISOString();
 
+		// Remove de bands e auto-dissolve bands com menos de 2 membros
+		targetWs.bands = targetWs.bands
+			.map((b) => ({ ...b, memberIds: b.memberIds.filter((mid) => mid !== targetId) }))
+			.filter((b) => b.memberIds.length >= 2);
+
+		targetWs.updatedAt = new Date().toISOString();
 		await this.#deps.saveState(state);
 		return { id, ok: true, data: { dismissedId: targetId, name: resolved.node.name } };
 	}
@@ -733,24 +1331,173 @@ export class IpcSocketServer {
 		return { id, ok: true, data: { edge } };
 	}
 
+	async #handleBand(
+		id: string | undefined,
+		subaction: string | undefined,
+		params: Record<string, unknown>,
+		callerNodeId?: string,
+	): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
+		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
+
+		if (subaction === "list") {
+			return { id, ok: true, data: { bands: ws.bands } };
+		}
+
+		if (subaction === "create") {
+			const name = asString(params.name);
+			if (!name) return { id, ok: false, error: "Parâmetro 'name' da band é obrigatório." };
+			const floor = resolveFloor(ws, asString(params.floorId));
+			const colorRaw = asString(params.color);
+			const color = colorRaw && HEX_COLOR_RE.test(colorRaw) ? colorRaw : "#a855f7";
+
+			const memberIds = new Set<string>();
+			if (!params.withoutMe && callerNodeId && ws.nodes.some((n) => n.id === callerNodeId)) {
+				memberIds.add(callerNodeId);
+			}
+			for (const ref of asStringArray(params.members)) {
+				const r = resolveNode(state, ws, ref);
+				if (r && r.workspace.id === ws.id) memberIds.add(r.node.id);
+			}
+			if (memberIds.size < 2) {
+				return { id, ok: false, error: "Uma band precisa de pelo menos 2 membros." };
+			}
+
+			const band: Band = {
+				id: makeId("band"),
+				floorId: floor?.id ?? ws.activeFloorId,
+				name,
+				color,
+				...(asString(params.icon) ? { icon: asString(params.icon) } : {}),
+				memberIds: [...memberIds],
+			};
+			ws.bands.push(band);
+			ensureBandConnections(ws, band);
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { band } };
+		}
+
+		const targetRef = asString(params.target) ?? asString(params.name);
+		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' da band é obrigatório." };
+		const bandIdx = ws.bands.findIndex((b) => b.id === targetRef || b.name.toLowerCase() === targetRef.toLowerCase());
+		if (bandIdx === -1) return { id, ok: false, error: `Band '${targetRef}' não encontrada.` };
+		const band = ws.bands[bandIdx]!;
+
+		if (subaction === "add") {
+			const memberRef = asString(params.member);
+			if (!memberRef) return { id, ok: false, error: "Parâmetro 'member' é obrigatório." };
+			const resolved = resolveNode(state, ws, memberRef);
+			if (!resolved || resolved.workspace.id !== ws.id) {
+				return { id, ok: false, error: `Card '${memberRef}' não encontrado neste workspace.` };
+			}
+			if (!band.memberIds.includes(resolved.node.id)) {
+				band.memberIds.push(resolved.node.id);
+			}
+			ensureBandConnections(ws, band);
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { band } };
+		}
+
+		if (subaction === "remove") {
+			const memberRef = asString(params.member);
+			if (!memberRef) return { id, ok: false, error: "Parâmetro 'member' é obrigatório." };
+			const resolved = resolveNode(state, ws, memberRef);
+			const removeId = resolved?.node.id ?? memberRef;
+			band.memberIds = band.memberIds.filter((mid) => mid !== removeId);
+			let dissolved = false;
+			if (band.memberIds.length < 2) {
+				ws.bands.splice(bandIdx, 1);
+				dissolved = true;
+			}
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { dissolved, ...(dissolved ? { dissolvedId: band.id } : { band }) } };
+		}
+
+		if (subaction === "dissolve") {
+			ws.bands.splice(bandIdx, 1);
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { dissolved: true, dissolvedId: band.id, name: band.name } };
+		}
+
+		return { id, ok: false, error: `Subação de band inválida: '${subaction ?? ""}'.` };
+	}
+
 	async #handleArrange(
 		id: string | undefined,
 		params: Record<string, unknown>,
 		callerNodeId?: string,
 	): Promise<IpcResponse> {
-		const targetRef = asString(params.target) ?? callerNodeId;
-		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' é obrigatório." };
-
 		const state = await this.#deps.getState();
 		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
 		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
+
+		if (params.map) {
+			const floorId = asString(params.floorId) ?? ws.activeFloorId;
+			const floorNodes = ws.nodes.filter((n) => !n.floorId || n.floorId === floorId);
+			return { id, ok: true, data: { map: renderAsciiMap(floorNodes), nodesCount: floorNodes.length } };
+		}
+
+		const targetRef = asString(params.target) ?? callerNodeId;
+		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' é obrigatório." };
 
 		const resolved = resolveNode(state, ws, targetRef);
 		if (!resolved) return { id, ok: false, error: `Card '${targetRef}' não encontrado.` };
 
 		const node = resolved.node;
 		const newName = asString(params.name);
-		if (newName) node.name = newName;
+		if (newName) {
+			node.name = newName;
+			if (node.kind === "note") node.pinnedName = true;
+		}
+		const sizeStr = asString(params.size);
+		if (sizeStr) {
+			if (sizeStr.toLowerCase() === "default") {
+				if (node.kind === "note") {
+					node.width = DEFAULT_NOTE_WIDTH;
+					node.height = DEFAULT_NOTE_HEIGHT;
+				} else if (node.kind === "portal") {
+					node.width = DEFAULT_PORTAL_WIDTH;
+					node.height = DEFAULT_PORTAL_HEIGHT;
+				} else {
+					node.width = DEFAULT_NODE_WIDTH;
+					node.height = DEFAULT_NODE_HEIGHT;
+				}
+			} else {
+				const m = /^(\d+)x(\d+)$/i.exec(sizeStr);
+				if (!m) return { id, ok: false, error: "Formato de --size inválido (use WxH ou default)." };
+				node.width = Math.max(MIN_NODE_WIDTH, Number(m[1]));
+				node.height = Math.max(MIN_NODE_HEIGHT, Number(m[2]));
+			}
+		}
+
+		const rightOf = asString(params.rightOf);
+		const leftOf = asString(params.leftOf);
+		const above = asString(params.above);
+		const below = asString(params.below);
+		if (rightOf || leftOf || above || below) {
+			const anchorRef = rightOf ?? leftOf ?? above ?? below!;
+			const anchor = resolveNode(state, resolved.workspace, anchorRef);
+			if (!anchor) return { id, ok: false, error: `Card de referência '${anchorRef}' não encontrado.` };
+			if (rightOf) {
+				node.x = anchor.node.x + anchor.node.width + ARRANGE_GAP;
+				node.y = anchor.node.y;
+			} else if (leftOf) {
+				node.x = anchor.node.x - node.width - ARRANGE_GAP;
+				node.y = anchor.node.y;
+			} else if (above) {
+				node.x = anchor.node.x;
+				node.y = anchor.node.y - node.height - ARRANGE_GAP;
+			} else if (below) {
+				node.x = anchor.node.x;
+				node.y = anchor.node.y + anchor.node.height + ARRANGE_GAP;
+			}
+		}
+
 		const x = asNumber(params.x);
 		if (x !== undefined) node.x = Math.round(x);
 		const y = asNumber(params.y);
@@ -759,11 +1506,10 @@ export class IpcSocketServer {
 		if (width !== undefined) node.width = Math.max(MIN_NODE_WIDTH, Math.round(width));
 		const height = asNumber(params.height);
 		if (height !== undefined) node.height = Math.max(MIN_NODE_HEIGHT, Math.round(height));
-		const accent = asString(params.accent);
+		const accent = asString(params.accent) ?? asString(params.color);
 		if (accent && HEX_COLOR_RE.test(accent)) node.accent = accent;
-		if (params.stackName !== undefined) {
-			node.stackName = asString(params.stackName);
-		}
+		if (params.icon !== undefined) node.icon = asString(params.icon);
+		if (params.stackName !== undefined) node.stackName = asString(params.stackName);
 		const floorId = asString(params.floorId);
 		if (floorId && resolved.workspace.floors.some((f) => f.id === floorId)) {
 			node.floorId = floorId;
@@ -785,8 +1531,11 @@ export class IpcSocketServer {
 		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
 
 		if (subaction === "create") {
-			const name = asString(params.name) ?? `Nota ${ws.nodes.filter((n) => n.kind === "note").length + 1}`;
 			const content = asRawString(params.content) ?? "";
+			const explicitName = asString(params.name);
+			const fallbackName = `Nota ${ws.nodes.filter((n) => n.kind === "note").length + 1}`;
+			const name = explicitName ?? deriveNoteTitle(content, fallbackName);
+			const pinnedName = Boolean(explicitName) || Boolean(params.pinnedName);
 			const accentRaw = asString(params.accent);
 			const accent = accentRaw && HEX_COLOR_RE.test(accentRaw) ? accentRaw : "#facc15";
 			const floor = resolveFloor(ws, asString(params.floorId));
@@ -798,6 +1547,7 @@ export class IpcSocketServer {
 				floorId: floor?.id ?? ws.activeFloorId,
 				stackName: asString(params.stackName),
 				name,
+				pinnedName,
 				content,
 				locked: Boolean(params.locked),
 				linkedFilePath: asString(params.linkedFilePath),
@@ -819,6 +1569,54 @@ export class IpcSocketServer {
 			return { id, ok: true, data: { node: note, ...(edge ? { edge } : {}) } };
 		}
 
+		if (subaction === "import") {
+			const filePath = asString(params.file);
+			if (!filePath) return { id, ok: false, error: "Parâmetro 'file' é obrigatório." };
+			const resolvedPath = await assertInsideAllowedRoots(filePath, this.#allowedRoots(state));
+			const content = await fs.readFile(resolvedPath, "utf8");
+			const isCopy = Boolean(params.copy);
+			const name = asString(params.name) ?? path.basename(resolvedPath);
+			const floor = resolveFloor(ws, asString(params.floorId));
+			const pos = findFreePosition(ws.nodes, DEFAULT_NOTE_WIDTH, DEFAULT_NOTE_HEIGHT, ws.viewport, 1280, 760);
+
+			const note: NoteNode = {
+				id: makeId("note"),
+				kind: "note",
+				floorId: floor?.id ?? ws.activeFloorId,
+				name,
+				pinnedName: true,
+				content,
+				locked: false,
+				...(isCopy ? {} : { linkedFilePath: resolvedPath }),
+				x: pos.x,
+				y: pos.y,
+				width: DEFAULT_NOTE_WIDTH,
+				height: DEFAULT_NOTE_HEIGHT,
+				zIndex: nextZIndex(ws.nodes),
+				accent: "#facc15",
+			};
+			ws.nodes.push(note);
+			if (callerNodeId && asBoolean(params.connectToCaller) !== false && ws.nodes.some((n) => n.id === callerNodeId)) {
+				addEdgeIfMissing(ws, callerNodeId, note.id);
+			}
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: note, linked: !isCopy } };
+		}
+
+		if (subaction === "delete" && params.stack) {
+			const stackName = asString(params.target) ?? asString(params.stackName);
+			if (!stackName) return { id, ok: false, error: "Informe o nome do fichário (--stack)." };
+			const removedIds = new Set(
+				ws.nodes.filter((n) => n.kind === "note" && n.stackName === stackName).map((n) => n.id),
+			);
+			ws.nodes = ws.nodes.filter((n) => !removedIds.has(n.id));
+			ws.edges = ws.edges.filter((e) => !removedIds.has(e.fromId) && !removedIds.has(e.toId));
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { stackName, deletedCount: removedIds.size } };
+		}
+
 		const targetRef = asString(params.target);
 		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' da nota é obrigatório." };
 		const resolved = resolveNode(state, ws, targetRef, "note");
@@ -826,6 +1624,22 @@ export class IpcSocketServer {
 			return { id, ok: false, error: `Nota '${targetRef}' não encontrada.` };
 		}
 		const note = resolved.node;
+
+		if (subaction === "stack") {
+			const stackName = asString(params.stackName);
+			if (!stackName) return { id, ok: false, error: "Parâmetro 'stackName' é obrigatório." };
+			note.stackName = stackName;
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: note } };
+		}
+
+		if (subaction === "unstack") {
+			note.stackName = undefined;
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: note } };
+		}
 
 		if (subaction === "read") {
 			const lines = note.content.split(/\r?\n/);
@@ -845,6 +1659,8 @@ export class IpcSocketServer {
 					name: note.name,
 					content,
 					locked: note.locked,
+					pinnedName: Boolean(note.pinnedName),
+					...(note.linkedFilePath ? { linkedFilePath: note.linkedFilePath } : {}),
 					totalLines: lines.length,
 				},
 			};
@@ -855,6 +1671,13 @@ export class IpcSocketServer {
 			const content = asRawString(params.content);
 			if (content === undefined) return { id, ok: false, error: "Parâmetro 'content' é obrigatório." };
 			note.content = content;
+			if (!note.pinnedName) {
+				note.name = deriveNoteTitle(content, note.name);
+			}
+			if (note.linkedFilePath) {
+				const safeLinked = await assertInsideAllowedRoots(note.linkedFilePath, this.#allowedRoots(state));
+				await fs.writeFile(safeLinked, content, "utf8");
+			}
 			resolved.workspace.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
 			return { id, ok: true, data: { node: note } };
@@ -873,6 +1696,13 @@ export class IpcSocketServer {
 			note.content = asBoolean(params.replaceAll)
 				? note.content.replaceAll(oldText, newText)
 				: note.content.replace(oldText, newText);
+			if (!note.pinnedName) {
+				note.name = deriveNoteTitle(note.content, note.name);
+			}
+			if (note.linkedFilePath) {
+				const safeLinked = await assertInsideAllowedRoots(note.linkedFilePath, this.#allowedRoots(state));
+				await fs.writeFile(safeLinked, note.content, "utf8");
+			}
 			resolved.workspace.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
 			return { id, ok: true, data: { node: note } };
@@ -918,6 +1748,10 @@ export class IpcSocketServer {
 				floorId: floor?.id ?? ws.activeFloorId,
 				name: asString(params.name) ?? new URL(normalized.url).hostname,
 				url: normalized.url,
+				...(asString(params.partition) ? { partition: asString(params.partition) } : {}),
+				...(asString(params.userAgent) ? { userAgent: asString(params.userAgent) } : {}),
+				...(asString(params.proxy) ? { proxy: asString(params.proxy) } : {}),
+				...(asString(params.stackName) ? { stackName: asString(params.stackName) } : {}),
 				x: asNumber(params.x) ?? pos.x,
 				y: asNumber(params.y) ?? pos.y,
 				width: DEFAULT_PORTAL_WIDTH,
@@ -934,6 +1768,19 @@ export class IpcSocketServer {
 			return { id, ok: true, data: { node: portal } };
 		}
 
+		if (subaction === "close" && params.stack) {
+			const stackName = asString(params.target) ?? asString(params.stackName);
+			if (!stackName) return { id, ok: false, error: "Informe o nome do fichário (--stack)." };
+			const removedIds = new Set(
+				ws.nodes.filter((n) => n.kind === "portal" && n.stackName === stackName).map((n) => n.id),
+			);
+			ws.nodes = ws.nodes.filter((n) => !removedIds.has(n.id));
+			ws.edges = ws.edges.filter((e) => !removedIds.has(e.fromId) && !removedIds.has(e.toId));
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { stackName, closedCount: removedIds.size } };
+		}
+
 		const targetRef = asString(params.target);
 		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' do portal é obrigatório." };
 		const resolved = resolveNode(state, ws, targetRef, "portal");
@@ -948,6 +1795,70 @@ export class IpcSocketServer {
 			const normalized = normalizePortalUrl(rawUrl);
 			if (!normalized.ok) return { id, ok: false, error: normalized.error };
 			portal.url = normalized.url;
+			portal.unloaded = false;
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: portal } };
+		}
+
+		if (subaction === "duplicate") {
+			const partition = portal.partition ?? `persist:orquestra-portal-${portal.id}`;
+			portal.partition = partition;
+			const copy: PortalNode = {
+				...portal,
+				id: makeId("portal"),
+				name: asString(params.name) ?? `${portal.name} (cópia)`,
+				x: portal.x + 40,
+				y: portal.y + 40,
+				zIndex: nextZIndex(resolved.workspace.nodes),
+				partition,
+			};
+			resolved.workspace.nodes.push(copy);
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: copy } };
+		}
+
+		if (subaction === "unload") {
+			portal.unloaded = true;
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: portal } };
+		}
+
+		if (subaction === "load") {
+			portal.unloaded = false;
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: portal } };
+		}
+
+		if (subaction === "stack") {
+			const stackName = asString(params.stackName);
+			if (!stackName) return { id, ok: false, error: "Parâmetro 'stackName' é obrigatório." };
+			portal.stackName = stackName;
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: portal } };
+		}
+
+		if (subaction === "unstack") {
+			portal.stackName = undefined;
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: portal } };
+		}
+
+		if (subaction === "edit") {
+			const rawUrl = asString(params.url);
+			if (rawUrl) {
+				const normalized = normalizePortalUrl(rawUrl);
+				if (!normalized.ok) return { id, ok: false, error: normalized.error };
+				portal.url = normalized.url;
+			}
+			if (params.proxy !== undefined) portal.proxy = asString(params.proxy);
+			if (params.userAgent !== undefined) portal.userAgent = asString(params.userAgent);
+			if (params.name !== undefined && asString(params.name)) portal.name = asString(params.name)!;
 			resolved.workspace.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
 			return { id, ok: true, data: { node: portal } };
@@ -963,7 +1874,89 @@ export class IpcSocketServer {
 			return { id, ok: true, data: { closedId: portal.id, name: portal.name } };
 		}
 
+		if (subaction && PORTAL_BRIDGE_VERBS.has(subaction)) {
+			if (!this.#deps.executePortalCommand) {
+				return { id, ok: false, error: "Ponte de comandos do portal indisponível." };
+			}
+			const bridgeRes = await this.#deps.executePortalCommand(portal.id, subaction, params);
+			return {
+				id,
+				ok: bridgeRes.ok,
+				...(bridgeRes.data !== undefined ? { data: bridgeRes.data } : {}),
+				...(bridgeRes.error ? { error: bridgeRes.error } : {}),
+			};
+		}
+
 		return { id, ok: false, error: `Subação de portal inválida: '${subaction ?? ""}'.` };
+	}
+
+	async #handleSpace(
+		id: string | undefined,
+		subaction: string | undefined,
+		params: Record<string, unknown>,
+	): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+
+		if (subaction === "list") {
+			return { id, ok: true, data: { activeSpaceId: state.activeSpaceId, spaces: state.spaces } };
+		}
+
+		if (subaction === "create") {
+			const name = asString(params.name);
+			if (!name) return { id, ok: false, error: "Parâmetro 'name' do space é obrigatório." };
+			const colorRaw = asString(params.color);
+			const space: Space = {
+				id: makeId("space"),
+				name,
+				color: colorRaw && HEX_COLOR_RE.test(colorRaw) ? colorRaw : "#38bdf8",
+				...(asString(params.icon) ? { icon: asString(params.icon) } : {}),
+			};
+			state.spaces.push(space);
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { space } };
+		}
+
+		const targetRef = asString(params.target);
+		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' do space é obrigatório." };
+		const idx = state.spaces.findIndex((s) => s.id === targetRef || s.name.toLowerCase() === targetRef.toLowerCase());
+		if (idx === -1) return { id, ok: false, error: `Space '${targetRef}' não encontrado.` };
+		const space = state.spaces[idx]!;
+
+		if (subaction === "edit") {
+			const newName = asString(params.name);
+			if (newName) space.name = newName;
+			const colorRaw = asString(params.color);
+			if (colorRaw && HEX_COLOR_RE.test(colorRaw)) space.color = colorRaw;
+			if (params.icon !== undefined) space.icon = asString(params.icon);
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { space } };
+		}
+
+		if (subaction === "move") {
+			const toIndex = asNumber(params.index);
+			if (toIndex === undefined) return { id, ok: false, error: "Parâmetro 'index' é obrigatório." };
+			state.spaces.splice(idx, 1);
+			const clamped = Math.max(0, Math.min(state.spaces.length, Math.floor(toIndex)));
+			state.spaces.splice(clamped, 0, space);
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { spaces: state.spaces } };
+		}
+
+		if (subaction === "delete") {
+			if (state.spaces.length <= 1) {
+				return { id, ok: false, error: "Não é possível remover o último space." };
+			}
+			state.spaces.splice(idx, 1);
+			const fallbackId = state.spaces[0]!.id;
+			for (const ws of state.workspaces) {
+				if (ws.spaceId === space.id) ws.spaceId = fallbackId;
+			}
+			if (state.activeSpaceId === space.id) state.activeSpaceId = fallbackId;
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { deletedId: space.id, name: space.name } };
+		}
+
+		return { id, ok: false, error: `Subação de space inválida: '${subaction ?? ""}'.` };
 	}
 
 	async #handleWorkspace(
@@ -981,6 +1974,9 @@ export class IpcSocketServer {
 				name: w.name,
 				rootDir: w.rootDir,
 				spaceId: w.spaceId,
+				...(w.groupName ? { groupName: w.groupName } : {}),
+				...(w.folderName ? { folderName: w.folderName } : {}),
+				pinned: Boolean(w.pinned),
 				active: w.id === state.activeWorkspaceId,
 				activeFloorId: w.activeFloorId,
 				floorsCount: w.floors.length,
@@ -1000,10 +1996,8 @@ export class IpcSocketServer {
 			const now = new Date().toISOString();
 			const ground = createGroundFloor(resolvedDir);
 			const requestedSpace = asString(params.spaceId);
-			const spaceId =
-				requestedSpace && state.spaces.some((s) => s.id === requestedSpace)
-					? requestedSpace
-					: state.activeSpaceId;
+			const spaceObj = requestedSpace ? resolveSpace(state, requestedSpace) : undefined;
+			const spaceId = spaceObj?.id ?? state.activeSpaceId;
 			const colorRaw = asString(params.folderColor);
 			const folderColor = colorRaw && HEX_COLOR_RE.test(colorRaw) ? colorRaw : "#e879a0";
 
@@ -1015,12 +2009,38 @@ export class IpcSocketServer {
 				folderColor,
 				activeFloorId: ground.id,
 				floors: [ground],
+				bands: [],
+				drawings: [],
 				viewport: { x: 160, y: 120, zoom: 1 },
 				nodes: [],
 				edges: [],
 				createdAt: now,
 				updatedAt: now,
 			};
+
+			const fromTemplate = asString(params.from);
+			if (fromTemplate) {
+				const tpl = state.partituras.find(
+					(p) => p.id === fromTemplate || p.name.toLowerCase() === fromTemplate.toLowerCase(),
+				);
+				if (!tpl) {
+					return { id, ok: false, error: `Template/partitura '${fromTemplate}' não encontrado.` };
+				}
+				const idByKey = new Map<string, string>();
+				let z = 1;
+				for (const item of tpl.nodes) {
+					const { templateKey, ...rest } = item;
+					const newId = makeId(rest.kind === "terminal" ? "term" : rest.kind);
+					idByKey.set(templateKey, newId);
+					ws.nodes.push({ ...rest, id: newId, floorId: ground.id, zIndex: z++ } as CanvasNode);
+				}
+				for (const edge of tpl.edges) {
+					const a = idByKey.get(edge.fromKey);
+					const b = idByKey.get(edge.toKey);
+					if (a && b && a !== b) addEdgeIfMissing(ws, a, b);
+				}
+			}
+
 			state.workspaces.push(ws);
 			if (asBoolean(params.activate)) {
 				state.activeWorkspaceId = ws.id;
@@ -1042,6 +2062,40 @@ export class IpcSocketServer {
 			return { id, ok: true, data: { workspace: targetWs } };
 		}
 
+		if (subaction === "move") {
+			if (params.root) {
+				targetWs.groupName = undefined;
+				targetWs.folderName = undefined;
+			}
+			if (params.group !== undefined) targetWs.groupName = asString(params.group);
+			if (params.folder !== undefined) targetWs.folderName = asString(params.folder);
+			const spaceRef = asString(params.spaceId) ?? asString(params.space);
+			if (spaceRef) {
+				const sp = resolveSpace(state, spaceRef);
+				if (!sp) return { id, ok: false, error: `Space '${spaceRef}' não encontrado.` };
+				targetWs.spaceId = sp.id;
+			}
+			if (params.pin) targetWs.pinned = true;
+			if (params.unpin) targetWs.pinned = false;
+			targetWs.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { workspace: targetWs } };
+		}
+
+		if (subaction === "delete") {
+			if (state.workspaces.length <= 1) {
+				return { id, ok: false, error: "Não é possível remover o único workspace." };
+			}
+			this.#deps.ptyManager?.unloadWorkspace(targetWs.id);
+			state.workspaces = state.workspaces.filter((w) => w.id !== targetWs.id);
+			if (state.activeWorkspaceId === targetWs.id) {
+				state.activeWorkspaceId = state.workspaces[0]!.id;
+				state.activeSpaceId = state.workspaces[0]!.spaceId;
+			}
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { deletedId: targetWs.id, name: targetWs.name } };
+		}
+
 		if (subaction === "unload") {
 			const unloadedCount = this.#deps.ptyManager?.unloadWorkspace(targetWs.id) ?? 0;
 			return { id, ok: true, data: { workspaceId: targetWs.id, name: targetWs.name, unloadedCount } };
@@ -1057,6 +2111,17 @@ export class IpcSocketServer {
 		callerNodeId?: string,
 	): Promise<IpcResponse> {
 		const state = await this.#deps.getState();
+
+		if (subaction === "list" && params.all) {
+			const all = state.workspaces.map((w) => ({
+				workspaceId: w.id,
+				workspaceName: w.name,
+				activeFloorId: w.activeFloorId,
+				floors: w.floors,
+			}));
+			return { id, ok: true, data: { workspaces: all } };
+		}
+
 		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
 		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
 
@@ -1071,7 +2136,10 @@ export class IpcSocketServer {
 				rootDir: ws.rootDir,
 				name,
 				branch: asString(params.branch),
+				existingBranch: asBoolean(params.existingBranch),
 				noGit: asBoolean(params.noGit),
+				copyMode: asBoolean(params.copyMode),
+				dirPath: asString(params.dirPath),
 			});
 			if (!res.ok || !res.floor) {
 				return { id, ok: false, error: res.error ?? "Falha ao criar floor." };
@@ -1088,8 +2156,47 @@ export class IpcSocketServer {
 		const floor = resolveFloor(ws, asString(params.target));
 		if (!floor) return { id, ok: false, error: "Floor não encontrado." };
 
+		if (subaction === "set-dir") {
+			const dirPath = asString(params.dirPath);
+			if (!dirPath) return { id, ok: false, error: "Parâmetro 'dirPath' é obrigatório." };
+			floor.dirPath = await assertInsideAllowedRoots(dirPath, this.#allowedRoots(state));
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { floor } };
+		}
+
+		if (subaction === "unload") {
+			const nodeIds = ws.nodes.filter((n) => n.floorId === floor.id && n.kind === "terminal").map((n) => n.id);
+			let unloadedCount = 0;
+			if (this.#deps.ptyManager?.killMany) {
+				unloadedCount = this.#deps.ptyManager.killMany(nodeIds);
+			} else if (this.#deps.ptyManager) {
+				for (const nid of nodeIds) {
+					if (this.#deps.ptyManager.kill(nid)) unloadedCount++;
+				}
+			}
+			floor.unloaded = true;
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { floor, unloadedCount } };
+		}
+
+		if (subaction === "load") {
+			floor.unloaded = false;
+			if (asBoolean(params.activate)) ws.activeFloorId = floor.id;
+			ws.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { floor, activeFloorId: ws.activeFloorId } };
+		}
+
 		if (subaction === "status") {
 			let mutated = false;
+			if (params.clear) {
+				floor.statusState = "idle";
+				floor.statusText = "";
+				floor.progress = undefined;
+				mutated = true;
+			}
 			if (params.statusState !== undefined) {
 				if (!isFloorStatusState(params.statusState)) {
 					return { id, ok: false, error: "Estado de floor inválido (use idle|working|blocked|review|done)." };
@@ -1112,9 +2219,22 @@ export class IpcSocketServer {
 			if (mutated) {
 				ws.updatedAt = new Date().toISOString();
 				await this.#deps.saveState(state);
+				if (
+					floor.statusState === "blocked" ||
+					floor.statusState === "review" ||
+					floor.statusState === "done"
+				) {
+					await this.#deps.notify?.(
+						`Floor ${floor.name}: ${floor.statusState}`,
+						floor.statusText || `Status alterado para ${floor.statusState}.`,
+					);
+				}
 			}
 			return { id, ok: true, data: { floor, activeFloorId: ws.activeFloorId } };
 		}
+
+		const callerNode = callerNodeId ? ws.nodes.find((n) => n.id === callerNodeId) : undefined;
+		const groundFloor = resolveGroundFloor(ws);
 
 		if (subaction === "land") {
 			const res = await this.#floorOps.land({
@@ -1122,17 +2242,29 @@ export class IpcSocketServer {
 				floor,
 				intoBranch: asString(params.intoBranch),
 				deleteBranch: asBoolean(params.deleteBranch),
+				keepFloor: asBoolean(params.keepFloor),
+				callerFloorId: callerNode?.floorId,
+				groundFloorId: groundFloor?.id,
 			});
 			if (!res.ok) return { id, ok: false, error: res.error ?? "Falha ao fazer land do floor." };
 
 			const updatedFloor = res.floor ?? { ...floor, statusState: "done" as const };
-			if (floor.isWorktree) {
+			if (floor.isWorktree && !params.keepFloor) {
 				for (const n of ws.nodes) {
 					if (n.floorId === floor.id) this.#deps.ptyManager?.kill(n.id);
 				}
+				const removedNodeIds = new Set(
+					ws.nodes.filter((n) => n.floorId === floor.id).map((n) => n.id),
+				);
+				ws.nodes = ws.nodes.filter((n) => !removedNodeIds.has(n.id));
+				ws.edges = ws.edges.filter(
+					(e) => !removedNodeIds.has(e.fromId) && !removedNodeIds.has(e.toId),
+				);
+				ws.bands = ws.bands.filter((b) => b.floorId !== floor.id);
+				ws.drawings = ws.drawings.filter((d) => d.floorId !== floor.id);
 				ws.floors = ws.floors.filter((f) => f.id !== floor.id);
 				if (ws.activeFloorId === floor.id) {
-					ws.activeFloorId = ws.floors.find((f) => f.isGround)?.id ?? ws.floors[0]?.id ?? "";
+					ws.activeFloorId = groundFloor?.id ?? ws.floors[0]?.id ?? "";
 				}
 			} else {
 				const idx = ws.floors.findIndex((f) => f.id === floor.id);
@@ -1148,6 +2280,9 @@ export class IpcSocketServer {
 				rootDir: ws.rootDir,
 				floor,
 				keepBranch: asBoolean(params.keepBranch),
+				keepFolder: asBoolean(params.keepFolder),
+				callerFloorId: callerNode?.floorId,
+				groundFloorId: groundFloor?.id,
 			});
 			if (!res.ok) return { id, ok: false, error: res.error ?? "Falha ao excluir floor." };
 
@@ -1157,9 +2292,11 @@ export class IpcSocketServer {
 			ws.nodes = ws.nodes.filter((n) => n.floorId !== floor.id);
 			const remainingIds = new Set(ws.nodes.map((n) => n.id));
 			ws.edges = ws.edges.filter((e) => remainingIds.has(e.fromId) && remainingIds.has(e.toId));
+			ws.bands = ws.bands.filter((b) => b.floorId !== floor.id);
+			ws.drawings = ws.drawings.filter((d) => d.floorId !== floor.id);
 			ws.floors = ws.floors.filter((f) => f.id !== floor.id);
 			if (ws.activeFloorId === floor.id) {
-				ws.activeFloorId = ws.floors.find((f) => f.isGround)?.id ?? ws.floors[0]?.id ?? "";
+				ws.activeFloorId = groundFloor?.id ?? ws.floors[0]?.id ?? "";
 			}
 			ws.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
@@ -1197,8 +2334,9 @@ export class IpcSocketServer {
 
 			const enabled = asBoolean(params.enabled) ?? true;
 			const nextFire = enabled ? computeNextFireAt(schedule, new Date()) : null;
+			const customId = asString(params.id);
 			const routine: Routine = {
-				id: makeId("routine"),
+				id: customId ?? makeId("routine"),
 				workspaceId: ws.id,
 				name,
 				command,
@@ -1211,6 +2349,7 @@ export class IpcSocketServer {
 				enabled,
 				runsCount: 0,
 				maxRuns: asNumber(params.maxRuns),
+				until: asString(params.until),
 				nextFireAt: nextFire?.toISOString(),
 			};
 			state.routines.push(routine);
@@ -1218,7 +2357,7 @@ export class IpcSocketServer {
 			return { id, ok: true, data: { routine } };
 		}
 
-		const targetRef = asString(params.target);
+		const targetRef = asString(params.target) ?? asString(params.id);
 		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' da rotina é obrigatório." };
 		const lower = targetRef.toLowerCase();
 		const idx = state.routines.findIndex(
@@ -1226,6 +2365,33 @@ export class IpcSocketServer {
 		);
 		if (idx === -1) return { id, ok: false, error: `Rotina '${targetRef}' não encontrada.` };
 		const routine = state.routines[idx]!;
+
+		if (subaction === "show") {
+			return { id, ok: true, data: { routine } };
+		}
+
+		if (subaction === "edit") {
+			const updated: Routine = { ...routine };
+			const newName = asString(params.name);
+			if (newName) updated.name = newName;
+			const newCmd = asString(params.command);
+			if (newCmd) updated.command = newCmd;
+			if (params.schedule !== undefined) {
+				const sched = parseSchedule(params.schedule);
+				if (!sched) return { id, ok: false, error: "Agenda inválida." };
+				updated.schedule = sched;
+				updated.nextFireAt = updated.enabled ? computeNextFireAt(sched, new Date())?.toISOString() : undefined;
+			}
+			if (params.until !== undefined) updated.until = asString(params.until);
+			if (params.preRun !== undefined) updated.preRun = asString(params.preRun);
+			if (params.targetNodeId !== undefined) updated.targetNodeId = asString(params.targetNodeId);
+			if (params.maxRuns !== undefined) updated.maxRuns = asNumber(params.maxRuns);
+			if (params.skipIfBusy !== undefined) updated.skipIfBusy = Boolean(params.skipIfBusy);
+			if (params.notify !== undefined) updated.notify = Boolean(params.notify);
+			state.routines[idx] = updated;
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { routine: updated } };
+		}
 
 		if (subaction === "enable") {
 			const nextFire = computeNextFireAt(routine.schedule, new Date());
@@ -1295,6 +2461,9 @@ export class IpcSocketServer {
 
 			const scope = params.scope === "workspace" ? "workspace" : "global";
 			const floorId = asString(params.floorId) ?? ws.activeFloorId;
+			const withoutMe = Boolean(params.withoutMe);
+			const includeCommands = params.commands !== false;
+			const includeNoteText = params.noteText !== false;
 
 			let templateNodes: Partitura["nodes"];
 			let templateEdges: Partitura["edges"];
@@ -1303,12 +2472,20 @@ export class IpcSocketServer {
 				templateNodes = params.nodes as Partitura["nodes"];
 				templateEdges = Array.isArray(params.edges) ? (params.edges as Partitura["edges"]) : [];
 			} else {
-				const floorNodes = ws.nodes.filter((n) => !n.floorId || n.floorId === floorId);
+				const floorNodes = ws.nodes.filter(
+					(n) => (!n.floorId || n.floorId === floorId) && (!withoutMe || n.id !== callerNodeId),
+				);
 				const keyById = new Map<string, string>();
 				templateNodes = floorNodes.map((n, idx) => {
 					const key = `k${idx + 1}`;
 					keyById.set(n.id, key);
 					const { id: _oldId, floorId: _oldFloor, ...rest } = n;
+					if (rest.kind === "terminal" && !includeCommands) {
+						return { ...rest, command: "", templateKey: key };
+					}
+					if (rest.kind === "note" && !includeNoteText) {
+						return { ...rest, content: "", templateKey: key };
+					}
 					return { ...rest, templateKey: key };
 				});
 				templateEdges = ws.edges
@@ -1323,6 +2500,8 @@ export class IpcSocketServer {
 				id: makeId("part"),
 				name,
 				description: asString(params.description) ?? "",
+				...(asString(params.icon) ? { icon: asString(params.icon) } : {}),
+				...(asString(params.color) && HEX_COLOR_RE.test(asString(params.color)!) ? { color: asString(params.color) } : {}),
 				scope,
 				...(scope === "workspace" ? { workspaceId: ws.id } : {}),
 				nodes: templateNodes,
@@ -1343,6 +2522,35 @@ export class IpcSocketServer {
 		);
 		if (idx === -1) return { id, ok: false, error: `Partitura '${targetRef}' não encontrada.` };
 		const partitura = state.partituras[idx]!;
+
+		if (subaction === "update") {
+			const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
+			if (asString(params.name)) partitura.name = asString(params.name)!;
+			if (params.description !== undefined) partitura.description = asString(params.description) ?? "";
+			if (params.icon !== undefined) partitura.icon = asString(params.icon);
+			if (params.color !== undefined && asString(params.color) && HEX_COLOR_RE.test(asString(params.color)!)) {
+				partitura.color = asString(params.color);
+			}
+			if (ws && params.snapshot) {
+				const floorId = asString(params.floorId) ?? ws.activeFloorId;
+				const withoutMe = Boolean(params.withoutMe);
+				const floorNodes = ws.nodes.filter(
+					(n) => (!n.floorId || n.floorId === floorId) && (!withoutMe || n.id !== callerNodeId),
+				);
+				const keyById = new Map<string, string>();
+				partitura.nodes = floorNodes.map((n, i) => {
+					const key = `k${i + 1}`;
+					keyById.set(n.id, key);
+					const { id: _oldId, floorId: _oldFloor, ...rest } = n;
+					return { ...rest, templateKey: key };
+				});
+				partitura.edges = ws.edges
+					.filter((e) => keyById.has(e.fromId) && keyById.has(e.toId))
+					.map((e) => ({ fromKey: keyById.get(e.fromId)!, toKey: keyById.get(e.toId)! }));
+			}
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { partitura } };
+		}
 
 		if (subaction === "insert") {
 			const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
@@ -1380,6 +2588,16 @@ export class IpcSocketServer {
 				}
 			}
 
+			// Auto-conectar caller Maestro aos terminais inseridos
+			const callerNode = callerNodeId ? ws.nodes.find((n) => n.id === callerNodeId) : undefined;
+			if (callerNode?.kind === "terminal" && callerNode.maestro) {
+				for (const node of createdNodes) {
+					if (node.kind === "terminal") {
+						createdEdges.push(addEdgeIfMissing(ws, callerNode.id, node.id));
+					}
+				}
+			}
+
 			ws.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
 			return { id, ok: true, data: { partituraId: partitura.id, createdNodes, createdEdges } };
@@ -1392,5 +2610,187 @@ export class IpcSocketServer {
 		}
 
 		return { id, ok: false, error: `Subação de partitura inválida: '${subaction ?? ""}'.` };
+	}
+
+	async #handlePreset(
+		id: string | undefined,
+		subaction: string | undefined,
+		params: Record<string, unknown>,
+	): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+
+		if (subaction === "list") {
+			return { id, ok: true, data: { presets: state.presets } };
+		}
+
+		if (subaction === "create") {
+			const presetId = asString(params.id) ?? asString(params.name);
+			const label = asString(params.label) ?? asString(params.name) ?? presetId;
+			if (!presetId || !label) {
+				return { id, ok: false, error: "Parâmetro 'id'/'name' do preset é obrigatório." };
+			}
+			if (state.presets.some((p) => p.id === presetId)) {
+				return { id, ok: false, error: `Preset '${presetId}' já existe.` };
+			}
+			const accentRaw = asString(params.accent) ?? asString(params.color);
+			const preset: TerminalPreset = {
+				id: presetId,
+				label,
+				command: asRawString(params.command) ?? "",
+				accent: accentRaw && HEX_COLOR_RE.test(accentRaw) ? accentRaw : "#60a5fa",
+				description: asString(params.description) ?? "",
+				...(params.maestro ? { maestro: true } : {}),
+				...(params.chat ? { chat: true } : {}),
+				...(params.quickStart !== undefined ? { quickStart: Boolean(params.quickStart) } : {}),
+				...(asString(params.account) ? { account: asString(params.account) } : {}),
+			};
+			state.presets.push(preset);
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { preset } };
+		}
+
+		const targetRef = asString(params.target) ?? asString(params.id);
+		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' do preset é obrigatório." };
+		const idx = state.presets.findIndex(
+			(p) => p.id === targetRef || p.label.toLowerCase() === targetRef.toLowerCase(),
+		);
+		if (idx === -1) return { id, ok: false, error: `Preset '${targetRef}' não encontrado.` };
+		const existing = state.presets[idx]!;
+
+		if (subaction === "show") {
+			return { id, ok: true, data: { preset: existing } };
+		}
+
+		if (subaction === "set") {
+			const accentRaw = asString(params.accent) ?? asString(params.color);
+			const updated: TerminalPreset = {
+				...existing,
+				label: asString(params.label) ?? existing.label,
+				command: params.command !== undefined ? (asRawString(params.command) ?? "") : existing.command,
+				accent: accentRaw && HEX_COLOR_RE.test(accentRaw) ? accentRaw : existing.accent,
+				description: params.description !== undefined ? (asString(params.description) ?? "") : existing.description,
+				...(params.maestro !== undefined ? { maestro: Boolean(params.maestro) } : {}),
+				...(params.chat !== undefined ? { chat: Boolean(params.chat) } : {}),
+				...(params.quickStart !== undefined ? { quickStart: Boolean(params.quickStart) } : {}),
+				...(params.account !== undefined ? { account: asString(params.account) } : {}),
+			};
+			state.presets[idx] = updated;
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { preset: updated } };
+		}
+
+		if (subaction === "delete") {
+			state.presets.splice(idx, 1);
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { deletedId: existing.id } };
+		}
+
+		return { id, ok: false, error: `Subação de preset inválida: '${subaction ?? ""}'.` };
+	}
+
+	async #handleRole(
+		id: string | undefined,
+		subaction: string | undefined,
+		params: Record<string, unknown>,
+		callerNodeId?: string,
+	): Promise<IpcResponse> {
+		const state = await this.#deps.getState();
+
+		if (subaction === "list") {
+			return { id, ok: true, data: { roles: state.roles } };
+		}
+
+		if (subaction === "create") {
+			const name = asString(params.name);
+			const prompt = asRawString(params.prompt) ?? "";
+			if (!name) return { id, ok: false, error: "Parâmetro 'name' do papel é obrigatório." };
+			const scope = params.scope === "workspace" ? "workspace" : "global";
+			const ws = scope === "workspace" ? resolveWorkspace(state, asString(params.workspaceId), callerNodeId) : undefined;
+			const role: AgentRole = {
+				id: asString(params.id) ?? makeId("role"),
+				name,
+				prompt,
+				scope,
+				...(scope === "workspace" && ws ? { workspaceId: ws.id } : {}),
+			};
+			state.roles.push(role);
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { role } };
+		}
+
+		const targetRef = asString(params.target);
+		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' do papel é obrigatório." };
+		const idx = state.roles.findIndex(
+			(r) => r.id === targetRef || r.name.toLowerCase() === targetRef.toLowerCase(),
+		);
+		if (idx === -1) return { id, ok: false, error: `Papel '${targetRef}' não encontrado.` };
+		const role = state.roles[idx]!;
+
+		if (subaction === "show") {
+			return { id, ok: true, data: { role } };
+		}
+
+		if (subaction === "write") {
+			const prompt = asRawString(params.prompt) ?? asRawString(params.content);
+			if (prompt === undefined) return { id, ok: false, error: "Parâmetro 'prompt' é obrigatório." };
+			role.prompt = prompt;
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { role } };
+		}
+
+		if (subaction === "edit") {
+			if (asString(params.name)) role.name = asString(params.name)!;
+			const oldText = asRawString(params.oldText);
+			const newText = asRawString(params.newText);
+			if (oldText && newText !== undefined) {
+				if (!role.prompt.includes(oldText)) {
+					return { id, ok: false, error: "Trecho antigo não encontrado no papel." };
+				}
+				role.prompt = role.prompt.replace(oldText, newText);
+			} else if (params.prompt !== undefined) {
+				role.prompt = asRawString(params.prompt) ?? "";
+			}
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { role } };
+		}
+
+		if (subaction === "assign") {
+			const rawNodeRef = asString(params.node) ?? "me";
+			const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
+			if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
+			const nodeRef = rawNodeRef.toLowerCase() === "me" ? callerNodeId : rawNodeRef;
+			if (!nodeRef) return { id, ok: false, error: "Terminal alvo não informado." };
+			const resolved = resolveNode(state, ws, nodeRef, "terminal");
+			if (!resolved || resolved.node.kind !== "terminal") {
+				return { id, ok: false, error: `Terminal '${nodeRef}' não encontrado.` };
+			}
+			resolved.node.roleId = role.id;
+			let syncedPath: string | undefined;
+			if (this.#deps.syncRoleFiles) {
+				const floor = resolved.workspace.floors.find((f) => f.id === resolved.node.floorId);
+				syncedPath = await this.#deps.syncRoleFiles(
+					resolved.node.cwd || floor?.dirPath || resolved.workspace.rootDir,
+					role,
+				);
+			}
+			resolved.workspace.updatedAt = new Date().toISOString();
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { node: resolved.node, role, ...(syncedPath ? { syncedPath } : {}) } };
+		}
+
+		if (subaction === "delete") {
+			state.roles.splice(idx, 1);
+			for (const ws of state.workspaces) {
+				for (const n of ws.nodes) {
+					if (n.kind === "terminal" && n.roleId === role.id) {
+						n.roleId = undefined;
+					}
+				}
+			}
+			await this.#deps.saveState(state);
+			return { id, ok: true, data: { deletedId: role.id, name: role.name } };
+		}
+
+		return { id, ok: false, error: `Subação de papel inválida: '${subaction ?? ""}'.` };
 	}
 }

@@ -87,8 +87,44 @@ export interface RoutineSchedulerDeps {
 		workspaceId: string;
 	}) => void | Promise<void>;
 	notify?: (title: string, body: string) => void | Promise<void>;
-	execPreRun?: (preRun: string, cwd: string) => Promise<PreRunResult>;
+	execPreRun?: (preRun: string, cwd: string, extraEnv?: Record<string, string>) => Promise<PreRunResult>;
 	now?: () => Date;
+}
+
+/**
+ * Converte uma duração humana (ex.: "45s", "30m", "2h", "1h30m", "120") em segundos.
+ * Retorna `null` se a string não for uma duração válida e positiva.
+ */
+export function parseHumanDuration(raw: string | number): number | null {
+	if (typeof raw === "number") {
+		if (!Number.isFinite(raw) || raw < 1) return null;
+		return Math.floor(raw);
+	}
+	const trimmed = raw.trim().toLowerCase();
+	if (!trimmed) return null;
+	if (/^\d+$/.test(trimmed)) {
+		const secs = Number(trimmed);
+		return secs >= 1 ? secs : null;
+	}
+
+	const pattern = /(\d+)\s*([dhms])/g;
+	let totalSeconds = 0;
+	let matchedLen = 0;
+	let match: RegExpExecArray | null;
+	while ((match = pattern.exec(trimmed)) !== null) {
+		const value = Number(match[1]);
+		const unit = match[2];
+		if (unit === "d") totalSeconds += value * 86_400;
+		else if (unit === "h") totalSeconds += value * 3_600;
+		else if (unit === "m") totalSeconds += value * 60;
+		else if (unit === "s") totalSeconds += value;
+		matchedLen += match[0].length;
+	}
+	const stripped = trimmed.replace(/\s+/g, "");
+	if (totalSeconds < 1 || matchedLen === 0 || trimmed.replace(pattern, "").trim().length > 0 || stripped.length === 0) {
+		return null;
+	}
+	return totalSeconds;
 }
 
 function parseTimeOfDay(raw: string): { hours: number; minutes: number; seconds: number } | null {
@@ -214,7 +250,11 @@ export function parseCommandArgs(commandLine: string): string[] {
 	return args;
 }
 
-export async function defaultExecPreRun(preRun: string, cwd: string): Promise<PreRunResult> {
+export async function defaultExecPreRun(
+	preRun: string,
+	cwd: string,
+	extraEnv?: Record<string, string>,
+): Promise<PreRunResult> {
 	const argv = parseCommandArgs(preRun.trim());
 	if (argv.length === 0) {
 		return { ok: false, output: "", exitCode: 1, error: "Comando preRun vazio." };
@@ -223,6 +263,7 @@ export async function defaultExecPreRun(preRun: string, cwd: string): Promise<Pr
 	try {
 		const { stdout } = await execFile(file!, args, {
 			cwd,
+			env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
 			timeout: PRE_RUN_TIMEOUT_MS,
 			maxBuffer: PRE_RUN_MAX_BUFFER,
 			windowsHide: true,
@@ -275,6 +316,15 @@ export class RoutineScheduler {
 			for (let i = 0; i < state.routines.length; i++) {
 				const routine = state.routines[i]!;
 				if (!routine.enabled) continue;
+
+				if (routine.until) {
+					const untilMs = Date.parse(routine.until);
+					if (!Number.isNaN(untilMs) && now.getTime() > untilMs) {
+						state.routines[i] = { ...routine, enabled: false, nextFireAt: undefined };
+						changed = true;
+						continue;
+					}
+				}
 
 				if (routine.maxRuns !== undefined && routine.runsCount >= routine.maxRuns) {
 					state.routines[i] = { ...routine, enabled: false, nextFireAt: undefined };
@@ -340,9 +390,10 @@ export class RoutineScheduler {
 			state.workspaces.find((w) => w.id === routine.workspaceId) ?? state.workspaces[0];
 		const cwd = workspace?.rootDir ?? os.homedir();
 
-		const targetNodeId =
-			routine.targetNodeId ??
-			workspace?.nodes.find((n) => n.kind === "terminal")?.id;
+		const targetNode =
+			(routine.targetNodeId ? workspace?.nodes.find((n) => n.id === routine.targetNodeId) : undefined) ??
+			workspace?.nodes.find((n) => n.kind === "terminal");
+		const targetNodeId = routine.targetNodeId ?? targetNode?.id;
 
 		if (!manual && routine.skipIfBusy && targetNodeId && this.#deps.isNodeBusy?.(targetNodeId)) {
 			const next = computeNextFireAt(routine.schedule, now);
@@ -359,7 +410,13 @@ export class RoutineScheduler {
 		let preRunOutput = "";
 		if (routine.preRun?.trim()) {
 			const execFn = this.#deps.execPreRun ?? defaultExecPreRun;
-			const preRes = await execFn(routine.preRun.trim(), cwd);
+			const preRunEnv: Record<string, string> = {
+				ORQUESTRA_WORKSPACE_NAME: workspace?.name ?? "",
+				ORQUESTRA_WORKSPACE_DIR: workspace?.rootDir ?? cwd,
+				ORQUESTRA_ROUTINE_NAME: routine.name,
+				ORQUESTRA_TERMINAL_NAME: targetNode?.name ?? "",
+			};
+			const preRes = await execFn(routine.preRun.trim(), cwd, preRunEnv);
 			if (!preRes.ok) {
 				const next = routine.enabled ? computeNextFireAt(routine.schedule, now) : null;
 				if (!manual) {
@@ -410,8 +467,10 @@ export class RoutineScheduler {
 
 		const nextRunsCount = routine.runsCount + 1;
 		const hitMax = routine.maxRuns !== undefined && nextRunsCount >= routine.maxRuns;
+		const untilMs = routine.until ? Date.parse(routine.until) : Number.NaN;
+		const pastUntil = !Number.isNaN(untilMs) && now.getTime() > untilMs;
 		const isOnce = routine.schedule.kind === "once";
-		const shouldRemainEnabled = routine.enabled && !isOnce && !hitMax;
+		const shouldRemainEnabled = routine.enabled && !isOnce && !hitMax && !pastUntil;
 		const nextFire = shouldRemainEnabled ? computeNextFireAt(routine.schedule, now) : null;
 
 		state.routines[index] = {

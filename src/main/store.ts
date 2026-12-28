@@ -1,6 +1,8 @@
 /**
- * Persistência atômica de espaços, workspaces, floors, cards (terminal/nota/portal/files),
- * conexões, presets, roles, rotinas e partituras (schemaVersion 2).
+ * Persistência atômica de espaços, workspaces, floors, bands, drawings, cards
+ * (terminal/nota/portal/files/text), conexões, presets, roles, rotinas e partituras.
+ *
+ * Sanitiza TODAS as coleções sem casts cegos (`as`) — correção do Bug #7 da auditoria Prisma.
  */
 
 import fs from "node:fs/promises";
@@ -17,20 +19,29 @@ import {
 	MIN_NODE_WIDTH,
 } from "../shared/canvas-math.ts";
 import {
+	CHAT_THREAD_COLORS,
 	DEFAULT_TERMINAL_PRESETS,
 	type AgentRole,
 	type AppState,
+	type Band,
 	type CanvasEdge,
 	type CanvasNode,
+	type ChatMessage,
+	type ChatThreadColor,
+	type DrawingStroke,
 	type Floor,
 	type FloorStatusState,
 	type Partitura,
 	type Routine,
+	type RoutineSchedule,
 	type Space,
 	type TerminalPreset,
 	type Viewport,
 	type Workspace,
 } from "../shared/types.ts";
+
+const VALID_THREADS = new Set<string>(CHAT_THREAD_COLORS.map((c) => c.id));
+const HEX_RE = /^#[0-9a-f]{6}$/i;
 
 export function createGroundFloor(rootDir: string): Floor {
 	return {
@@ -51,6 +62,7 @@ export function createDefaultState(homeDir: string): AppState {
 	const ground = createGroundFloor(homeDir);
 	return {
 		schemaVersion: 2,
+		revision: 1,
 		activeSpaceId: spaceId,
 		activeWorkspaceId: workspaceId,
 		spaces: [
@@ -69,6 +81,8 @@ export function createDefaultState(homeDir: string): AppState {
 				folderColor: "#e879a0",
 				activeFloorId: ground.id,
 				floors: [ground],
+				bands: [],
+				drawings: [],
 				viewport: { x: 160, y: 120, zoom: 1 },
 				nodes: [
 					{
@@ -78,6 +92,7 @@ export function createDefaultState(homeDir: string): AppState {
 						name: "Terminal",
 						preset: "shell",
 						command: "",
+						maestro: true,
 						x: 0,
 						y: 0,
 						width: DEFAULT_NODE_WIDTH,
@@ -132,6 +147,7 @@ function sanitizeFloors(raw: unknown, rootDir: string): Floor[] {
 					branch: typeof f.branch === "string" && f.branch.trim() ? f.branch.trim() : undefined,
 					isWorktree: Boolean(f.isWorktree),
 					isGround: Boolean(f.isGround),
+					unloaded: Boolean(f.unloaded),
 					statusState: sanitizeFloorStatus(f.statusState),
 					statusText: typeof f.statusText === "string" ? f.statusText : "",
 					progress: typeof f.progress === "string" ? f.progress : undefined,
@@ -144,7 +160,67 @@ function sanitizeFloors(raw: unknown, rootDir: string): Floor[] {
 	return list;
 }
 
-function sanitizeNode(raw: unknown, index: number, defaultFloorId: string, floorIds: Set<string>): CanvasNode | null {
+function sanitizeChatMessage(raw: unknown, fallbackThread: ChatThreadColor): ChatMessage | null {
+	if (!raw || typeof raw !== "object") return null;
+	const m = raw as Record<string, unknown>;
+	if (typeof m.id !== "string" || typeof m.text !== "string") return null;
+	const role = m.role === "user" || m.role === "agent" || m.role === "system" ? m.role : "agent";
+	const thread =
+		typeof m.thread === "string" && VALID_THREADS.has(m.thread)
+			? (m.thread as ChatThreadColor)
+			: fallbackThread;
+	return {
+		id: m.id,
+		role,
+		thread,
+		text: m.text,
+		createdAt: typeof m.createdAt === "string" ? m.createdAt : new Date().toISOString(),
+		...(m.progress ? { progress: true } : {}),
+		...(Array.isArray(m.attachments)
+			? { attachments: m.attachments.filter((a): a is string => typeof a === "string") }
+			: {}),
+		...(m.question && typeof m.question === "object"
+			? {
+					question: {
+						prompt: String((m.question as Record<string, unknown>).prompt ?? ""),
+						options: Array.isArray((m.question as Record<string, unknown>).options)
+							? ((m.question as Record<string, unknown>).options as Array<Record<string, unknown>>)
+									.filter((o) => o && typeof o.label === "string")
+									.map((o) => ({
+										label: String(o.label),
+										...(typeof o.detail === "string" ? { detail: o.detail } : {}),
+										...(o.recommended ? { recommended: true } : {}),
+									}))
+							: [],
+						...(typeof (m.question as Record<string, unknown>).selected === "string"
+							? { selected: String((m.question as Record<string, unknown>).selected) }
+							: {}),
+					},
+				}
+			: {}),
+	};
+}
+
+function sanitizeThreads(raw: unknown): Partial<Record<ChatThreadColor, ChatMessage[]>> | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const out: Partial<Record<ChatThreadColor, ChatMessage[]>> = {};
+	for (const [key, list] of Object.entries(raw as Record<string, unknown>)) {
+		if (!VALID_THREADS.has(key) || !Array.isArray(list)) continue;
+		const color = key as ChatThreadColor;
+		out[color] = list
+			.map((item) => sanitizeChatMessage(item, color))
+			.filter((m): m is ChatMessage => m !== null)
+			.slice(-200);
+	}
+	return out;
+}
+
+function sanitizeNode(
+	raw: unknown,
+	index: number,
+	defaultFloorId: string,
+	floorIds: Set<string>,
+): CanvasNode | null {
 	if (!raw || typeof raw !== "object") return null;
 	const n = raw as Record<string, unknown>;
 	if (typeof n.id !== "string" || !n.id.trim()) return null;
@@ -155,12 +231,12 @@ function sanitizeNode(raw: unknown, index: number, defaultFloorId: string, floor
 		typeof n.zIndex === "number" && Number.isInteger(n.zIndex) && n.zIndex > 0
 			? n.zIndex
 			: index + 1;
-	const accent =
-		typeof n.accent === "string" && /^#[0-9a-f]{6}$/i.test(n.accent) ? n.accent : "#60a5fa";
+	const accent = typeof n.accent === "string" && HEX_RE.test(n.accent) ? n.accent : "#60a5fa";
 	const floorId =
 		typeof n.floorId === "string" && floorIds.has(n.floorId) ? n.floorId : defaultFloorId;
 	const stackName =
 		typeof n.stackName === "string" && n.stackName.trim() ? n.stackName.trim() : undefined;
+	const icon = typeof n.icon === "string" && n.icon.trim() ? n.icon.trim() : undefined;
 
 	if (n.kind === "note") {
 		return {
@@ -168,9 +244,11 @@ function sanitizeNode(raw: unknown, index: number, defaultFloorId: string, floor
 			kind: "note",
 			floorId,
 			stackName,
+			icon,
 			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Nota ${index + 1}`,
 			content: typeof n.content === "string" ? n.content : "",
 			locked: Boolean(n.locked),
+			pinnedName: Boolean(n.pinnedName),
 			linkedFilePath:
 				typeof n.linkedFilePath === "string" && n.linkedFilePath.trim()
 					? n.linkedFilePath.trim()
@@ -196,8 +274,17 @@ function sanitizeNode(raw: unknown, index: number, defaultFloorId: string, floor
 			kind: "portal",
 			floorId,
 			stackName,
+			icon,
 			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Portal ${index + 1}`,
 			url: sanitizePortalUrl(n.url),
+			partition:
+				typeof n.partition === "string" && n.partition.trim()
+					? n.partition.trim()
+					: `persist:orquestra-${n.id}`,
+			unloaded: Boolean(n.unloaded),
+			userAgent:
+				typeof n.userAgent === "string" && n.userAgent.trim() ? n.userAgent.trim() : undefined,
+			proxy: typeof n.proxy === "string" && n.proxy.trim() ? n.proxy.trim() : undefined,
 			x,
 			y,
 			width:
@@ -219,6 +306,7 @@ function sanitizeNode(raw: unknown, index: number, defaultFloorId: string, floor
 			kind: "files",
 			floorId,
 			stackName,
+			icon,
 			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : "Arquivos & Git",
 			rootDir: typeof n.rootDir === "string" && n.rootDir.trim() ? n.rootDir.trim() : undefined,
 			selectedFile:
@@ -240,26 +328,56 @@ function sanitizeNode(raw: unknown, index: number, defaultFloorId: string, floor
 		};
 	}
 
-	const preset =
-		n.preset === "antigravity" ||
-		n.preset === "claude" ||
-		n.preset === "codex" ||
-		n.preset === "opencode" ||
-		n.preset === "custom"
-			? n.preset
-			: "shell";
+	if (n.kind === "text") {
+		return {
+			id: n.id,
+			kind: "text",
+			floorId,
+			stackName,
+			icon,
+			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : "Texto",
+			text: typeof n.text === "string" ? n.text : "Texto",
+			fontSize:
+				typeof n.fontSize === "number" && Number.isFinite(n.fontSize)
+					? Math.min(72, Math.max(12, Math.round(n.fontSize)))
+					: 20,
+			x,
+			y,
+			width:
+				typeof n.width === "number" && Number.isFinite(n.width)
+					? Math.max(140, Math.round(n.width))
+					: 280,
+			height:
+				typeof n.height === "number" && Number.isFinite(n.height)
+					? Math.max(48, Math.round(n.height))
+					: 84,
+			zIndex,
+			accent,
+		};
+	}
+
+	const rawPreset = typeof n.preset === "string" && n.preset.trim() ? n.preset.trim() : "shell";
+	const activeThread =
+		typeof n.activeThread === "string" && VALID_THREADS.has(n.activeThread)
+			? (n.activeThread as ChatThreadColor)
+			: "blue";
 
 	return {
 		id: n.id,
 		kind: "terminal",
 		floorId,
 		stackName,
+		icon,
 		name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Terminal ${index + 1}`,
-		preset,
+		preset: rawPreset,
 		command: typeof n.command === "string" ? n.command : "",
 		cwd: typeof n.cwd === "string" && n.cwd.trim() ? n.cwd.trim() : undefined,
 		roleId: typeof n.roleId === "string" && n.roleId.trim() ? n.roleId.trim() : undefined,
+		account: typeof n.account === "string" && n.account.trim() ? n.account.trim() : undefined,
 		maestro: Boolean(n.maestro),
+		chatMode: Boolean(n.chatMode),
+		activeThread,
+		threads: sanitizeThreads(n.threads),
 		x,
 		y,
 		width:
@@ -307,6 +425,225 @@ function sanitizeEdges(raw: unknown, nodeIds: Set<string>): CanvasEdge[] {
 	return edges;
 }
 
+function sanitizeBands(raw: unknown, floorIds: Set<string>, defaultFloorId: string, nodeIds: Set<string>): Band[] {
+	if (!Array.isArray(raw)) return [];
+	const bands: Band[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const b = item as Record<string, unknown>;
+		if (typeof b.id !== "string" || typeof b.name !== "string" || !b.name.trim()) continue;
+		const memberIds = Array.isArray(b.memberIds)
+			? [...new Set(b.memberIds.filter((id): id is string => typeof id === "string" && nodeIds.has(id)))]
+			: [];
+		if (memberIds.length < 2) continue;
+		bands.push({
+			id: b.id,
+			floorId: typeof b.floorId === "string" && floorIds.has(b.floorId) ? b.floorId : defaultFloorId,
+			name: b.name.trim(),
+			color: typeof b.color === "string" && HEX_RE.test(b.color) ? b.color : "#3b82f6",
+			icon: typeof b.icon === "string" && b.icon.trim() ? b.icon.trim() : undefined,
+			memberIds,
+		});
+	}
+	return bands;
+}
+
+function sanitizeDrawings(raw: unknown, floorIds: Set<string>, defaultFloorId: string): DrawingStroke[] {
+	if (!Array.isArray(raw)) return [];
+	const strokes: DrawingStroke[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const s = item as Record<string, unknown>;
+		if (typeof s.id !== "string" || !Array.isArray(s.points)) continue;
+		const points = s.points
+			.filter(
+				(p): p is { x: number; y: number } =>
+					Boolean(p && typeof p === "object") &&
+					typeof (p as Record<string, unknown>).x === "number" &&
+					Number.isFinite((p as Record<string, unknown>).x) &&
+					typeof (p as Record<string, unknown>).y === "number" &&
+					Number.isFinite((p as Record<string, unknown>).y),
+			)
+			.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) }));
+		if (points.length < 2) continue;
+		strokes.push({
+			id: s.id,
+			floorId: typeof s.floorId === "string" && floorIds.has(s.floorId) ? s.floorId : defaultFloorId,
+			color: typeof s.color === "string" && HEX_RE.test(s.color) ? s.color : "#38bdf8",
+			width:
+				typeof s.width === "number" && Number.isFinite(s.width)
+					? Math.min(24, Math.max(1, Math.round(s.width)))
+					: 3,
+			points,
+		});
+	}
+	return strokes;
+}
+
+function sanitizePresets(raw: unknown, fallback: readonly TerminalPreset[]): TerminalPreset[] {
+	if (!Array.isArray(raw) || raw.length === 0) return fallback.map((p) => ({ ...p }));
+	const seen = new Set<string>();
+	const out: TerminalPreset[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const p = item as Record<string, unknown>;
+		const id = typeof p.id === "string" ? p.id.trim() : "";
+		const label = typeof p.label === "string" ? p.label.trim() : "";
+		if (!id || !label || seen.has(id)) continue;
+		seen.add(id);
+		out.push({
+			id,
+			label,
+			command: typeof p.command === "string" ? p.command : "",
+			accent: typeof p.accent === "string" && HEX_RE.test(p.accent) ? p.accent : "#60a5fa",
+			description: typeof p.description === "string" ? p.description : "",
+			...(p.maestro ? { maestro: true } : {}),
+			...(p.chat ? { chat: true } : {}),
+			quickStart: p.quickStart !== false,
+			...(typeof p.account === "string" && p.account.trim() ? { account: p.account.trim() } : {}),
+		});
+	}
+	return out.length > 0 ? out : fallback.map((p) => ({ ...p }));
+}
+
+function sanitizeRoles(raw: unknown, workspaceIds: Set<string>): AgentRole[] {
+	if (!Array.isArray(raw)) return [];
+	const out: AgentRole[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const r = item as Record<string, unknown>;
+		if (typeof r.id !== "string" || !r.id.trim() || seen.has(r.id)) continue;
+		if (typeof r.name !== "string" || !r.name.trim()) continue;
+		seen.add(r.id);
+		const scope = r.scope === "workspace" ? "workspace" : "global";
+		out.push({
+			id: r.id.trim(),
+			name: r.name.trim(),
+			prompt: typeof r.prompt === "string" ? r.prompt : "",
+			scope,
+			...(scope === "workspace" && typeof r.workspaceId === "string" && workspaceIds.has(r.workspaceId)
+				? { workspaceId: r.workspaceId }
+				: {}),
+		});
+	}
+	return out;
+}
+
+function sanitizeSchedule(raw: unknown): RoutineSchedule | null {
+	if (!raw || typeof raw !== "object") return null;
+	const s = raw as Record<string, unknown>;
+	if (s.kind === "every" && typeof s.intervalSeconds === "number" && Number.isFinite(s.intervalSeconds) && s.intervalSeconds >= 10) {
+		return { kind: "every", intervalSeconds: Math.round(s.intervalSeconds) };
+	}
+	if (s.kind === "daily" && typeof s.time === "string" && /^\d{1,2}:\d{2}/.test(s.time.trim())) {
+		return { kind: "daily", time: s.time.trim() };
+	}
+	if (s.kind === "weekly" && Array.isArray(s.days) && typeof s.time === "string" && /^\d{1,2}:\d{2}/.test(s.time.trim())) {
+		const days = s.days.filter((d): d is string => typeof d === "string" && d.trim().length > 0);
+		if (days.length > 0) return { kind: "weekly", days, time: s.time.trim() };
+	}
+	if (s.kind === "once" && typeof s.at === "string" && s.at.trim()) {
+		return { kind: "once", at: s.at.trim() };
+	}
+	return null;
+}
+
+function sanitizeRoutines(raw: unknown, workspaceIds: Set<string>): Routine[] {
+	if (!Array.isArray(raw)) return [];
+	const out: Routine[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const r = item as Record<string, unknown>;
+		if (typeof r.id !== "string" || !r.id.trim() || seen.has(r.id)) continue;
+		if (typeof r.name !== "string" || !r.name.trim()) continue;
+		if (typeof r.workspaceId !== "string" || !workspaceIds.has(r.workspaceId)) continue;
+		const schedule = sanitizeSchedule(r.schedule);
+		if (!schedule) continue;
+		seen.add(r.id);
+		out.push({
+			id: r.id.trim(),
+			workspaceId: r.workspaceId,
+			name: r.name.trim(),
+			command: typeof r.command === "string" ? r.command : "",
+			schedule,
+			...(typeof r.targetNodeId === "string" && r.targetNodeId.trim() ? { targetNodeId: r.targetNodeId.trim() } : {}),
+			...(r.reminder ? { reminder: true } : {}),
+			...(typeof r.preRun === "string" && r.preRun.trim() ? { preRun: r.preRun.trim() } : {}),
+			skipIfBusy: r.skipIfBusy !== false,
+			notify: r.notify !== false,
+			enabled: r.enabled !== false,
+			runsCount: typeof r.runsCount === "number" && Number.isInteger(r.runsCount) && r.runsCount >= 0 ? r.runsCount : 0,
+			...(typeof r.maxRuns === "number" && Number.isInteger(r.maxRuns) && r.maxRuns > 0 ? { maxRuns: r.maxRuns } : {}),
+			...(typeof r.until === "string" && r.until.trim() ? { until: r.until.trim() } : {}),
+			...(typeof r.lastRunAt === "string" ? { lastRunAt: r.lastRunAt } : {}),
+			...(typeof r.nextFireAt === "string" ? { nextFireAt: r.nextFireAt } : {}),
+		});
+	}
+	return out;
+}
+
+function sanitizePartituras(raw: unknown, workspaceIds: Set<string>): Partitura[] {
+	if (!Array.isArray(raw)) return [];
+	const out: Partitura[] = [];
+	const seen = new Set<string>();
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const p = item as Record<string, unknown>;
+		if (typeof p.id !== "string" || !p.id.trim() || seen.has(p.id)) continue;
+		if (typeof p.name !== "string" || !p.name.trim()) continue;
+		if (!Array.isArray(p.nodes)) continue;
+		seen.add(p.id);
+		const scope = p.scope === "workspace" ? "workspace" : "global";
+		out.push({
+			id: p.id.trim(),
+			name: p.name.trim(),
+			description: typeof p.description === "string" ? p.description : "",
+			...(typeof p.icon === "string" && p.icon.trim() ? { icon: p.icon.trim() } : {}),
+			...(typeof p.color === "string" && HEX_RE.test(p.color) ? { color: p.color } : {}),
+			scope,
+			...(scope === "workspace" && typeof p.workspaceId === "string" && workspaceIds.has(p.workspaceId)
+				? { workspaceId: p.workspaceId }
+				: {}),
+			nodes: (() => {
+				const cleanNodes: Partitura["nodes"] = [];
+				for (let nIdx = 0; nIdx < p.nodes.length; nIdx++) {
+					const rawNode = p.nodes[nIdx];
+					if (!rawNode || typeof rawNode !== "object") continue;
+					const rec = rawNode as Record<string, unknown>;
+					const templateKey =
+						typeof rec.templateKey === "string" && rec.templateKey.trim()
+							? rec.templateKey.trim()
+							: `node-${nIdx + 1}`;
+					const sanitized = sanitizeNode(
+						{ ...rec, id: templateKey },
+						nIdx,
+						"floor-ground",
+						new Set(["floor-ground"]),
+					);
+					if (!sanitized) continue;
+					const { id: _id, floorId: _floorId, ...rest } = sanitized;
+					cleanNodes.push({ ...rest, templateKey });
+				}
+				return cleanNodes;
+			})(),
+			edges: Array.isArray(p.edges)
+				? p.edges
+						.filter(
+							(e): e is { fromKey: string; toKey: string } =>
+								Boolean(e && typeof e === "object") &&
+								typeof (e as Record<string, unknown>).fromKey === "string" &&
+								typeof (e as Record<string, unknown>).toKey === "string",
+						)
+						.map((e) => ({ fromKey: e.fromKey, toKey: e.toKey }))
+				: [],
+			createdAt: typeof p.createdAt === "string" ? p.createdAt : new Date().toISOString(),
+		});
+	}
+	return out;
+}
+
 export function sanitizeState(raw: unknown, homeDir: string): AppState {
 	const fallback = createDefaultState(homeDir);
 	if (!raw || typeof raw !== "object") return fallback;
@@ -318,8 +655,8 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 				.map((s, idx) => ({
 					id: typeof s.id === "string" && s.id.trim() ? s.id : `space-${idx + 1}`,
 					name: typeof s.name === "string" && s.name.trim() ? s.name.trim() : `Espaço ${idx + 1}`,
-					color:
-						typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : "#e879a0",
+					...(typeof s.icon === "string" && s.icon.trim() ? { icon: s.icon.trim() } : {}),
+					color: typeof s.color === "string" && HEX_RE.test(s.color) ? s.color : "#e879a0",
 				}))
 		: [];
 
@@ -362,11 +699,13 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 							typeof w.name === "string" && w.name.trim() ? w.name.trim() : `Workspace ${idx + 1}`,
 						rootDir,
 						folderColor:
-							typeof w.folderColor === "string" && /^#[0-9a-f]{6}$/i.test(w.folderColor)
+							typeof w.folderColor === "string" && HEX_RE.test(w.folderColor)
 								? w.folderColor
 								: "#e879a0",
 						activeFloorId,
 						floors,
+						bands: sanitizeBands(w.bands, floorIds, floors[0]!.id, nodeIds),
+						drawings: sanitizeDrawings(w.drawings, floorIds, floors[0]!.id),
 						viewport: sanitizeViewport(w.viewport),
 						nodes,
 						edges: sanitizeEdges(w.edges, nodeIds),
@@ -377,9 +716,9 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 		: [];
 
 	const validWorkspaces = workspaces.length > 0 ? workspaces : fallback.workspaces;
+	const workspaceIds = new Set(validWorkspaces.map((w) => w.id));
 	const activeWorkspaceId =
-		typeof data.activeWorkspaceId === "string" &&
-		validWorkspaces.some((w) => w.id === data.activeWorkspaceId)
+		typeof data.activeWorkspaceId === "string" && workspaceIds.has(data.activeWorkspaceId)
 			? data.activeWorkspaceId
 			: validWorkspaces[0]!.id;
 
@@ -389,27 +728,17 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 			? data.activeSpaceId
 			: activeWorkspace.spaceId;
 
-	const presets: TerminalPreset[] =
-		Array.isArray(data.presets) && data.presets.length > 0
-			? (data.presets as TerminalPreset[])
-			: fallback.presets;
-
-	const roles: AgentRole[] = Array.isArray(data.roles) ? (data.roles as AgentRole[]) : [];
-	const routines: Routine[] = Array.isArray(data.routines) ? (data.routines as Routine[]) : [];
-	const partituras: Partitura[] = Array.isArray(data.partituras)
-		? (data.partituras as Partitura[])
-		: [];
-
 	return {
 		schemaVersion: 2,
+		revision: typeof data.revision === "number" && Number.isInteger(data.revision) && data.revision > 0 ? data.revision : 1,
 		activeSpaceId,
 		activeWorkspaceId,
 		spaces: validSpaces,
 		workspaces: validWorkspaces,
-		presets,
-		roles,
-		routines,
-		partituras,
+		presets: sanitizePresets(data.presets, fallback.presets),
+		roles: sanitizeRoles(data.roles, workspaceIds),
+		routines: sanitizeRoutines(data.routines, workspaceIds),
+		partituras: sanitizePartituras(data.partituras, workspaceIds),
 	};
 }
 

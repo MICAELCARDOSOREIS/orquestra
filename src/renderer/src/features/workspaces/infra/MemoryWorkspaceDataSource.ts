@@ -1,5 +1,5 @@
 import type { ActivePtyInfo, AppState, PtyStatusEvent } from "../../../../../shared/types.ts";
-import type { IWorkspaceDataSource } from "../model/IWorkspaceDataSource.ts";
+import type { IWorkspaceDataSource, SaveStateResult } from "../model/IWorkspaceDataSource.ts";
 
 export class MemoryWorkspaceDataSource implements IWorkspaceDataSource {
 	state: AppState;
@@ -7,6 +7,9 @@ export class MemoryWorkspaceDataSource implements IWorkspaceDataSource {
 	activePtys: Record<string, ActivePtyInfo> = {};
 	unloadedWorkspaces: string[] = [];
 	killedNodes: string[] = [];
+	savedStates: AppState[] = [];
+	readonly #stateListeners = new Set<(state: AppState) => void>();
+	readonly #ptyStatusListeners = new Set<(ev: PtyStatusEvent) => void>();
 
 	constructor(initialState: AppState, homeDir = "/home/test") {
 		this.state = structuredClone(initialState);
@@ -17,12 +20,26 @@ export class MemoryWorkspaceDataSource implements IWorkspaceDataSource {
 		return structuredClone(this.state);
 	}
 
-	async saveState(state: AppState): Promise<void> {
-		this.state = structuredClone(state);
+	async saveState(state: AppState): Promise<SaveStateResult> {
+		const nextRevision = Math.max(this.state.revision ?? 1, state.revision ?? 1) + 1;
+		const cloned = structuredClone({ ...state, revision: nextRevision });
+		this.savedStates.push(structuredClone(state));
+		this.state = cloned;
+		return { ok: true, revision: nextRevision };
 	}
 
-	onStateChanged(_cb: (state: AppState) => void): () => void {
-		return () => {};
+	onStateChanged(cb: (state: AppState) => void): () => void {
+		this.#stateListeners.add(cb);
+		return () => {
+			this.#stateListeners.delete(cb);
+		};
+	}
+
+	emitStateChanged(nextState: AppState): void {
+		this.state = structuredClone(nextState);
+		for (const listener of this.#stateListeners) {
+			listener(structuredClone(nextState));
+		}
 	}
 
 	async getHomeDir(): Promise<string> {
@@ -54,7 +71,16 @@ export class MemoryWorkspaceDataSource implements IWorkspaceDataSource {
 		delete this.activePtys[nodeId];
 	}
 
-	onPtyStatus(_cb: (ev: PtyStatusEvent) => void): () => void {
-		return () => {};
+	onPtyStatus(cb: (ev: PtyStatusEvent) => void): () => void {
+		this.#ptyStatusListeners.add(cb);
+		return () => {
+			this.#ptyStatusListeners.delete(cb);
+		};
+	}
+
+	emitPtyStatus(ev: PtyStatusEvent): void {
+		for (const listener of this.#ptyStatusListeners) {
+			listener(ev);
+		}
 	}
 }

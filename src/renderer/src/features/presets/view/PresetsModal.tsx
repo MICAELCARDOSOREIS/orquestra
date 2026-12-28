@@ -1,13 +1,16 @@
 import {
 	Crown,
+	MessageSquare,
 	Pencil,
 	Plus,
 	RotateCcw,
 	SlidersHorizontal,
 	Sparkles,
 	Trash2,
+	User,
 	UserCog,
 	X,
+	Zap,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type {
@@ -16,11 +19,7 @@ import type {
 	TerminalPreset,
 	TerminalPresetId,
 } from "../../../../../shared/types.ts";
-import {
-	PRESET_ACCENT_PALETTE,
-	type RoleScope,
-	TERMINAL_PRESET_IDS,
-} from "../model/preset-model.ts";
+import { PRESET_ACCENT_PALETTE, type RoleScope } from "../model/preset-model.ts";
 import type { IPresetUseCases } from "../usecase/IPresetUseCases.ts";
 import { usePresetsViewModel } from "../viewmodel/usePresetsViewModel.ts";
 
@@ -43,14 +42,17 @@ export function PresetsModal({
 }: PresetsModalProps) {
 	const vm = usePresetsViewModel({ state, workspaceId, onStateChange }, useCases);
 
-	// Form de preset
-	const [editingPreset, setEditingPreset] = useState(false);
-	const [presetId, setPresetId] = useState<TerminalPresetId>("custom");
+	// Form de preset (editingPresetId === null => novo preset com slug único gerado automaticamente)
+	const [showPresetForm, setShowPresetForm] = useState(false);
+	const [editingPresetId, setEditingPresetId] = useState<TerminalPresetId | null>(null);
 	const [presetLabel, setPresetLabel] = useState("");
 	const [presetCommand, setPresetCommand] = useState("");
 	const [presetAccent, setPresetAccent] = useState("#3b82f6");
 	const [presetDescription, setPresetDescription] = useState("");
+	const [presetAccount, setPresetAccount] = useState("");
 	const [presetMaestro, setPresetMaestro] = useState(false);
+	const [presetChat, setPresetChat] = useState(false);
+	const [presetQuickStart, setPresetQuickStart] = useState(true);
 
 	// Form de role
 	const [showRoleForm, setShowRoleForm] = useState(false);
@@ -73,21 +75,27 @@ export function PresetsModal({
 	const openPresetEditor = (preset?: TerminalPreset) => {
 		vm.clearFeedback();
 		if (preset) {
-			setPresetId(preset.id);
+			setEditingPresetId(preset.id);
 			setPresetLabel(preset.label);
 			setPresetCommand(preset.command);
 			setPresetAccent(preset.accent);
 			setPresetDescription(preset.description);
+			setPresetAccount(preset.account ?? "");
 			setPresetMaestro(Boolean(preset.maestro));
+			setPresetChat(Boolean(preset.chat));
+			setPresetQuickStart(preset.quickStart !== false);
 		} else {
-			setPresetId("custom");
+			setEditingPresetId(null);
 			setPresetLabel("");
 			setPresetCommand("");
 			setPresetAccent("#3b82f6");
 			setPresetDescription("");
+			setPresetAccount("");
 			setPresetMaestro(false);
+			setPresetChat(false);
+			setPresetQuickStart(true);
 		}
-		setEditingPreset(true);
+		setShowPresetForm(true);
 	};
 
 	const openRoleEditor = (role?: AgentRole) => {
@@ -109,14 +117,20 @@ export function PresetsModal({
 	const handlePresetSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
 		const saved = vm.savePreset({
-			id: presetId,
+			id: editingPresetId ?? undefined,
 			label: presetLabel,
 			command: presetCommand,
 			accent: presetAccent,
 			description: presetDescription,
+			account: presetAccount.trim() || undefined,
 			maestro: presetMaestro,
+			chat: presetChat,
+			quickStart: presetQuickStart,
 		});
-		if (saved) setEditingPreset(false);
+		if (saved) {
+			setShowPresetForm(false);
+			setEditingPresetId(null);
+		}
 	};
 
 	const handleRoleSubmit = (e: React.FormEvent) => {
@@ -152,7 +166,7 @@ export function PresetsModal({
 			<div
 				className="modal-card"
 				style={{
-					maxWidth: 700,
+					maxWidth: 720,
 					background: "#1c1c1c",
 					maxHeight: "86vh",
 					display: "flex",
@@ -174,7 +188,7 @@ export function PresetsModal({
 						<div>
 							<h3 style={{ margin: 0, fontSize: 15 }}>Presets &amp; Roles de Agentes</h3>
 							<div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-								Personalize os comandos rápidos da dock e os papéis (system prompts) dos agentes
+								Crie presets ilimitados para seus agentes CLI e gerencie roles reutilizáveis
 							</div>
 						</div>
 					</div>
@@ -273,7 +287,7 @@ export function PresetsModal({
 									onClick={() => openPresetEditor()}
 								>
 									<Plus size={14} />
-									Editar / Novo
+									Novo preset
 								</button>
 							</>
 						) : (
@@ -321,7 +335,7 @@ export function PresetsModal({
 					</div>
 				)}
 
-				{vm.activeTab === "presets" && editingPreset && (
+				{vm.activeTab === "presets" && showPresetForm && (
 					<form
 						onSubmit={handlePresetSubmit}
 						style={{
@@ -329,34 +343,53 @@ export function PresetsModal({
 							borderRadius: 10,
 							background: "#232323",
 							border: "1px solid var(--border-subtle)",
+							overflowY: "auto",
 						}}
 					>
-						<div style={{ display: "grid", gridTemplateColumns: "150px 1fr", gap: 10 }}>
-							<div className="field">
-								<label htmlFor="preset-id-select">Slot / ID</label>
-								<select
-									id="preset-id-select"
-									className="text-input"
-									value={presetId}
-									onChange={(e) => setPresetId(e.target.value as TerminalPresetId)}
-								>
-									{TERMINAL_PRESET_IDS.map((id) => (
-										<option key={id} value={id}>
-											{id}
-										</option>
-									))}
-								</select>
-							</div>
+						<div
+							style={{
+								display: "flex",
+								alignItems: "center",
+								justifyContent: "space-between",
+								marginBottom: 10,
+							}}
+						>
+							<strong style={{ fontSize: 13, color: "#ececec" }}>
+								{editingPresetId ? "Editar preset" : "Novo preset customizado"}
+							</strong>
+							{editingPresetId ? (
+								<span className="card-status-chip" style={{ fontFamily: "var(--font-mono)" }}>
+									id: {editingPresetId}
+								</span>
+							) : (
+								<span style={{ fontSize: 11, color: "var(--text-muted)" }}>
+									ID slug único gerado automaticamente
+								</span>
+							)}
+						</div>
+
+						<div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
 							<div className="field">
 								<label htmlFor="preset-label-input">Rótulo</label>
 								<input
 									id="preset-label-input"
 									type="text"
 									className="text-input"
-									placeholder="ex.: Antigravity, Claude Code..."
+									placeholder="ex.: Claude Opus, Codex Fast..."
 									value={presetLabel}
 									autoFocus
 									onChange={(e) => setPresetLabel(e.target.value)}
+								/>
+							</div>
+							<div className="field">
+								<label htmlFor="preset-account-input">Conta / Perfil (opcional)</label>
+								<input
+									id="preset-account-input"
+									type="text"
+									className="text-input"
+									placeholder="ex.: trabalho, pessoal"
+									value={presetAccount}
+									onChange={(e) => setPresetAccount(e.target.value)}
 								/>
 							</div>
 						</div>
@@ -368,7 +401,7 @@ export function PresetsModal({
 								type="text"
 								className="text-input"
 								style={{ fontFamily: "var(--font-mono)" }}
-								placeholder="ex.: agy, claude, codex (vazio = shell padrão)"
+								placeholder="ex.: claude --model opus, agy, codex (vazio = shell padrão)"
 								value={presetCommand}
 								onChange={(e) => setPresetCommand(e.target.value)}
 							/>
@@ -380,6 +413,7 @@ export function PresetsModal({
 								id="preset-desc-input"
 								type="text"
 								className="text-input"
+								placeholder="Breve resumo de quando usar este preset"
 								value={presetDescription}
 								onChange={(e) => setPresetDescription(e.target.value)}
 							/>
@@ -417,29 +451,46 @@ export function PresetsModal({
 							</div>
 						</div>
 
-						<label
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 6,
-								fontSize: 12,
-								color: "var(--text-secondary)",
-							}}
-						>
-							<input
-								type="checkbox"
-								checked={presetMaestro}
-								onChange={(e) => setPresetMaestro(e.target.checked)}
-							/>
-							Marcar como perfil Maestro (orquestrador)
-						</label>
+						<div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12 }}>
+							<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+								<input
+									type="checkbox"
+									checked={presetMaestro}
+									onChange={(e) => setPresetMaestro(e.target.checked)}
+								/>
+								Perfil Maestro (orquestrador)
+							</label>
+							<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+								<input
+									type="checkbox"
+									checked={presetChat}
+									onChange={(e) => setPresetChat(e.target.checked)}
+								/>
+								Iniciar em modo Chat
+							</label>
+							<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+								<input
+									type="checkbox"
+									checked={presetQuickStart}
+									onChange={(e) => setPresetQuickStart(e.target.checked)}
+								/>
+								Exibir no Quick Start
+							</label>
+						</div>
 
 						<div className="modal-actions" style={{ marginTop: 10 }}>
-							<button type="button" className="btn" onClick={() => setEditingPreset(false)}>
+							<button
+								type="button"
+								className="btn"
+								onClick={() => {
+									setShowPresetForm(false);
+									setEditingPresetId(null);
+								}}
+							>
 								Cancelar
 							</button>
 							<button type="submit" className="btn accent">
-								Salvar preset
+								{editingPresetId ? "Atualizar preset" : "Criar preset"}
 							</button>
 						</div>
 					</form>
@@ -556,7 +607,7 @@ export function PresetsModal({
 										}}
 									/>
 									<div style={{ minWidth: 0 }}>
-										<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+										<div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
 											<strong style={{ fontSize: 13.5 }}>{preset.label}</strong>
 											<span className="card-status-chip" style={{ fontFamily: "var(--font-mono)" }}>
 												{preset.command || "(shell)"}
@@ -571,6 +622,30 @@ export function PresetsModal({
 												>
 													<Crown size={10} style={{ marginRight: 3 }} />
 													Maestro
+												</span>
+											)}
+											{preset.chat && (
+												<span
+													className="card-status-chip"
+													style={{
+														background: "rgba(168, 85, 247, 0.16)",
+														color: "#d8b4fe",
+													}}
+												>
+													<MessageSquare size={10} style={{ marginRight: 3 }} />
+													Chat
+												</span>
+											)}
+											{preset.quickStart !== false && (
+												<span className="card-status-chip">
+													<Zap size={10} style={{ marginRight: 2 }} />
+													Quick
+												</span>
+											)}
+											{preset.account && (
+												<span className="card-status-chip">
+													<User size={10} style={{ marginRight: 3 }} />
+													{preset.account}
 												</span>
 											)}
 										</div>

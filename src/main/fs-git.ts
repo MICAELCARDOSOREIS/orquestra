@@ -20,12 +20,55 @@ export interface GitDiffResult {
 	diff: string;
 }
 
-export async function listDir(dirPath: string): Promise<DirEntry[]> {
+export async function assertInsideAllowedRoots(
+	targetPath: string,
+	allowedRoots?: readonly string[],
+): Promise<string> {
+	const resolved = path.resolve(targetPath);
+	if (!allowedRoots || allowedRoots.length === 0) {
+		return resolved;
+	}
+
+	const realTarget = await fs.realpath(resolved).catch(async () => {
+		// Para escrita em arquivo que ainda não existe, valida o diretório pai real
+		const parentReal = await fs.realpath(path.dirname(resolved));
+		return path.join(parentReal, path.basename(resolved));
+	});
+	const resolvedRoots = await Promise.all(
+		allowedRoots.map(async (root) => {
+			const trimmed = root.trim();
+			if (!trimmed) return null;
+			try {
+				return await fs.realpath(path.resolve(trimmed));
+			} catch {
+				return path.resolve(trimmed);
+			}
+		}),
+	);
+
+	const allowed = resolvedRoots.some((root) => {
+		if (!root) return false;
+		if (realTarget === root) return true;
+		const rel = path.relative(root, realTarget);
+		return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+	});
+
+	if (!allowed) {
+		throw new Error(`Acesso negado: caminho fora das raízes permitidas (${targetPath}).`);
+	}
+
+	return realTarget;
+}
+
+export async function listDir(
+	dirPath: string,
+	allowedRoots?: string[],
+): Promise<DirEntry[]> {
 	const trimmed = dirPath.trim();
 	if (!trimmed) {
 		throw new Error("Caminho de diretório vazio.");
 	}
-	const resolved = path.resolve(trimmed);
+	const resolved = await assertInsideAllowedRoots(trimmed, allowedRoots);
 	const dirents = await fs.readdir(resolved, { withFileTypes: true });
 
 	const entries = await Promise.all(
@@ -71,13 +114,14 @@ export async function listDir(dirPath: string): Promise<DirEntry[]> {
 export async function readFileSnippet(
 	filePath: string,
 	maxBytes = DEFAULT_MAX_BYTES,
+	allowedRoots?: string[],
 ): Promise<{ content: string; truncated: boolean }> {
 	const trimmed = filePath.trim();
 	if (!trimmed) {
 		throw new Error("Caminho de arquivo vazio.");
 	}
 	const limit = Math.max(1, Math.floor(Number.isFinite(maxBytes) ? maxBytes : DEFAULT_MAX_BYTES));
-	const resolved = path.resolve(trimmed);
+	const resolved = await assertInsideAllowedRoots(trimmed, allowedRoots);
 
 	const handle = await fs.open(resolved, "r");
 	try {
@@ -115,12 +159,15 @@ async function runGitSafe(dirPath: string, args: string[]): Promise<{ ok: boolea
 	}
 }
 
-export async function gitDiff(dirPath: string): Promise<GitDiffResult> {
+export async function gitDiff(
+	dirPath: string,
+	allowedRoots?: string[],
+): Promise<GitDiffResult> {
 	const trimmed = dirPath.trim();
 	if (!trimmed) {
 		return { branch: "", status: "", diff: "" };
 	}
-	const resolved = path.resolve(trimmed);
+	const resolved = await assertInsideAllowedRoots(trimmed, allowedRoots);
 
 	const inside = await runGitSafe(resolved, ["rev-parse", "--is-inside-work-tree"]);
 	if (!inside.ok || inside.stdout.trim() !== "true") {

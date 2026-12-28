@@ -22,6 +22,76 @@ export const ROUTINE_WEEKDAYS: readonly { id: string; label: string }[] = [
 
 const VALID_WEEKDAY_SET = new Set(ROUTINE_WEEKDAYS.map((d) => d.id));
 const TIME_HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const DURATION_TOKEN_RE = /(\d+)\s*(d|h|m|s)/gi;
+
+/**
+ * Converte durações legíveis por humanos (ex.: "30m", "2h", "1h30m", "45s", "1d", "300")
+ * para segundos inteiros positivos. Retorna `null` se o formato for inválido.
+ */
+export function parseHumanDuration(raw: string): number | null {
+	const trimmed = raw.trim().toLowerCase();
+	if (!trimmed) return null;
+
+	if (/^\d+$/.test(trimmed)) {
+		const seconds = Number(trimmed);
+		return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : null;
+	}
+
+	const compact = trimmed.replace(/\s+/g, "");
+	let consumed = "";
+	let total = 0;
+
+	for (const match of compact.matchAll(DURATION_TOKEN_RE)) {
+		const amount = Number(match[1]);
+		const unit = match[2]!.toLowerCase();
+		consumed += match[0];
+		if (!Number.isFinite(amount) || amount <= 0) return null;
+		if (unit === "d") total += amount * 86400;
+		else if (unit === "h") total += amount * 3600;
+		else if (unit === "m") total += amount * 60;
+		else if (unit === "s") total += amount;
+	}
+
+	if (consumed.length !== compact.length || total <= 0) {
+		return null;
+	}
+	return total;
+}
+
+export function formatHumanDuration(seconds: number): string {
+	const safe = Math.max(1, Math.round(seconds));
+	const parts: string[] = [];
+	let rest = safe;
+	const d = Math.floor(rest / 86400);
+	if (d > 0) {
+		parts.push(`${d}d`);
+		rest %= 86400;
+	}
+	const h = Math.floor(rest / 3600);
+	if (h > 0) {
+		parts.push(`${h}h`);
+		rest %= 3600;
+	}
+	const m = Math.floor(rest / 60);
+	if (m > 0) {
+		parts.push(`${m}m`);
+		rest %= 60;
+	}
+	if (rest > 0 || parts.length === 0) {
+		parts.push(`${rest}s`);
+	}
+	return parts.join("");
+}
+
+export function validateRoutineUntil(until?: string): string | null {
+	if (until === undefined) return null;
+	const trimmed = until.trim();
+	if (!trimmed) return null;
+	if (Number.isNaN(Date.parse(trimmed))) {
+		return "Informe uma data limite (until) válida.";
+	}
+	return null;
+}
 
 export function validateRoutineSchedule(schedule: RoutineSchedule): string | null {
 	if (schedule.kind === "every") {
@@ -68,15 +138,7 @@ export function validateRoutineSchedule(schedule: RoutineSchedule): string | nul
 
 export function formatRoutineSchedule(schedule: RoutineSchedule): string {
 	if (schedule.kind === "every") {
-		if (schedule.intervalSeconds % 3600 === 0) {
-			const h = schedule.intervalSeconds / 3600;
-			return `A cada ${h}h`;
-		}
-		if (schedule.intervalSeconds % 60 === 0) {
-			const m = schedule.intervalSeconds / 60;
-			return `A cada ${m} min`;
-		}
-		return `A cada ${schedule.intervalSeconds}s`;
+		return `A cada ${formatHumanDuration(schedule.intervalSeconds)}`;
 	}
 	if (schedule.kind === "daily") {
 		return `Diariamente às ${schedule.time}`;

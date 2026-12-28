@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import os from "node:os";
 import test from "node:test";
-import { computeNextFireAt, parseCommandArgs, RoutineScheduler } from "../src/main/routines.ts";
+import { computeNextFireAt, parseCommandArgs, parseHumanDuration, RoutineScheduler } from "../src/main/routines.ts";
 import { createDefaultState } from "../src/main/store.ts";
 import type { AppState, Routine } from "../src/shared/types.ts";
 
@@ -179,4 +179,78 @@ test("RoutineScheduler pula execução quando preRun falha e suporta runNow(id)"
 	const missing = await scheduler.runNow("nao-existe");
 	assert.equal(missing.ok, false);
 	assert.equal(missing.reason, "not_found");
+});
+
+test("parseHumanDuration converte durações humanas e rejeita formatos inválidos", () => {
+	assert.equal(parseHumanDuration(90), 90);
+	assert.equal(parseHumanDuration("45s"), 45);
+	assert.equal(parseHumanDuration("30m"), 1800);
+	assert.equal(parseHumanDuration("2h"), 7200);
+	assert.equal(parseHumanDuration("1h30m"), 5400);
+	assert.equal(parseHumanDuration("1h 2m 3s"), 3723);
+	assert.equal(parseHumanDuration("120"), 120);
+	assert.equal(parseHumanDuration("0s"), null);
+	assert.equal(parseHumanDuration(""), null);
+	assert.equal(parseHumanDuration("abc"), null);
+	assert.equal(parseHumanDuration("10x"), null);
+});
+
+test("RoutineScheduler desativa rotina após data until e injeta env vars no preRun", async () => {
+	const baseTime = new Date("2026-12-28T15:00:00.000Z");
+	let state = createTestState([
+		{
+			id: "r-expired",
+			workspaceId: "ws-principal",
+			name: "Expirada",
+			command: "echo oi",
+			schedule: { kind: "every", intervalSeconds: 60 },
+			targetNodeId: "term-inicial",
+			skipIfBusy: false,
+			notify: false,
+			enabled: true,
+			runsCount: 0,
+			until: new Date(baseTime.getTime() - 10_000).toISOString(),
+			nextFireAt: new Date(baseTime.getTime() - 1_000).toISOString(),
+		},
+		{
+			id: "r-env",
+			workspaceId: "ws-principal",
+			name: "Checar Env",
+			command: "res={{output}}",
+			schedule: { kind: "every", intervalSeconds: 60 },
+			targetNodeId: "term-inicial",
+			preRun: `node -e "process.stdout.write([process.env.ORQUESTRA_WORKSPACE_NAME, process.env.ORQUESTRA_ROUTINE_NAME, process.env.ORQUESTRA_TERMINAL_NAME, process.env.ORQUESTRA_WORKSPACE_DIR].join('|'))"`,
+			skipIfBusy: false,
+			notify: false,
+			enabled: true,
+			runsCount: 0,
+		},
+	]);
+
+	const sent: string[] = [];
+	const scheduler = new RoutineScheduler({
+		getState: () => state,
+		saveState: (next) => {
+			state = next;
+		},
+		sendCommand: ({ command }) => {
+			sent.push(command);
+		},
+		now: () => baseTime,
+	});
+
+	await scheduler.tick(baseTime);
+	const expired = state.routines.find((r) => r.id === "r-expired");
+	assert.equal(expired?.enabled, false);
+	assert.equal(expired?.nextFireAt, undefined);
+	assert.equal(sent.length, 0);
+
+	const envRes = await scheduler.runNow("r-env", baseTime);
+	assert.equal(envRes.ok, true);
+	const ws = state.workspaces[0]!;
+	const term = ws.nodes.find((n) => n.id === "term-inicial")!;
+	assert.equal(
+		sent[0],
+		`res=${ws.name}|Checar Env|${term.name}|${ws.rootDir}`,
+	);
 });

@@ -4,6 +4,7 @@ import type { PartituraScope } from "../model/partitura-model.ts";
 import type {
 	IPartituraUseCases,
 	SavePartituraInput,
+	UpdatePartituraInput,
 } from "../usecase/IPartituraUseCases.ts";
 import { PartituraUseCases } from "../usecase/PartituraUseCases.ts";
 
@@ -24,6 +25,10 @@ export interface PartiturasViewModel {
 	readonly error: string | null;
 	readonly notice: string | null;
 	readonly saveFromCurrentWorkspace: (input: SavePartituraInput) => Partitura | null;
+	readonly updatePartitura: (
+		partituraId: string,
+		patch: Omit<UpdatePartituraInput, "workspaceId">,
+	) => boolean;
 	readonly applyPartitura: (partituraId: string) => boolean;
 	readonly deletePartitura: (partituraId: string) => void;
 	readonly clearFeedback: () => void;
@@ -73,6 +78,30 @@ export function usePartiturasViewModel(
 		[onStateChange, state, useCases, workspaceId],
 	);
 
+	const updatePartitura = useCallback(
+		(partituraId: string, patch: Omit<UpdatePartituraInput, "workspaceId">): boolean => {
+			setError(null);
+			setNotice(null);
+			try {
+				const nextState = useCases.updatePartitura(state, partituraId, {
+					...patch,
+					workspaceId,
+				});
+				onStateChange(nextState);
+				setNotice(
+					patch.refreshFromWorkspace
+						? "Partitura atualizada com o layout atual do canvas."
+						: "Partitura atualizada.",
+				);
+				return true;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível atualizar a partitura.");
+				return false;
+			}
+		},
+		[onStateChange, state, useCases, workspaceId],
+	);
+
 	const applyPartitura = useCallback(
 		(partituraId: string): boolean => {
 			setError(null);
@@ -80,8 +109,9 @@ export function usePartiturasViewModel(
 			try {
 				const res = useCases.applyToWorkspace(state, workspaceId, partituraId);
 				onStateChange(res.state);
+				const bandsSuffix = res.addedBands.length > 0 ? ` e ${res.addedBands.length} banda(s)` : "";
 				setNotice(
-					`Partitura aplicada: ${res.addedNodes.length} card(s) e ${res.addedEdges.length} conexão(ões) adicionados.`,
+					`Partitura aplicada: ${res.addedNodes.length} card(s), ${res.addedEdges.length} conexão(ões)${bandsSuffix}.`,
 				);
 				return true;
 			} catch (err) {
@@ -114,6 +144,7 @@ export function usePartiturasViewModel(
 		error,
 		notice,
 		saveFromCurrentWorkspace,
+		updatePartitura,
 		applyPartitura,
 		deletePartitura,
 		clearFeedback,

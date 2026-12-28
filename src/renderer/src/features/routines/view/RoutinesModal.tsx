@@ -1,12 +1,15 @@
-import { Bell, Clock, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { Bell, Clock, Pause, Pencil, Play, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type {
 	AppState,
+	Routine,
 	RoutineSchedule,
 	TerminalNode,
 } from "../../../../../shared/types.ts";
 import {
+	formatHumanDuration,
 	formatRoutineSchedule,
+	parseHumanDuration,
 	ROUTINE_WEEKDAYS,
 } from "../model/IRoutineDataSource.ts";
 import type { IRoutineUseCases } from "../usecase/IRoutineUseCases.ts";
@@ -23,6 +26,18 @@ export interface RoutinesModalProps {
 
 type ScheduleKind = RoutineSchedule["kind"];
 
+function toDatetimeLocalValue(raw?: string): string {
+	if (!raw) return "";
+	const trimmed = raw.trim();
+	if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(trimmed)) {
+		return trimmed.slice(0, 16);
+	}
+	const parsed = new Date(trimmed);
+	if (Number.isNaN(parsed.getTime())) return "";
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+}
+
 export function RoutinesModal({
 	open,
 	state,
@@ -33,19 +48,22 @@ export function RoutinesModal({
 }: RoutinesModalProps) {
 	const vm = useRoutinesViewModel({ state, workspaceId, onStateChange }, useCases);
 	const [showForm, setShowForm] = useState(false);
+	const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
 	const [name, setName] = useState("");
 	const [command, setCommand] = useState("");
 	const [scheduleKind, setScheduleKind] = useState<ScheduleKind>("every");
-	const [intervalSeconds, setIntervalSeconds] = useState("300");
+	const [intervalInput, setIntervalInput] = useState("5m");
 	const [time, setTime] = useState("09:00");
 	const [days, setDays] = useState<string[]>(["mon", "wed", "fri"]);
 	const [onceAt, setOnceAt] = useState("");
 	const [targetNodeId, setTargetNodeId] = useState("");
 	const [preRun, setPreRun] = useState("");
 	const [maxRuns, setMaxRuns] = useState("");
+	const [until, setUntil] = useState("");
 	const [reminder, setReminder] = useState(false);
 	const [skipIfBusy, setSkipIfBusy] = useState(true);
 	const [notify, setNotify] = useState(true);
+	const [formError, setFormError] = useState<string | null>(null);
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
 	const workspace = useMemo(
@@ -69,15 +87,74 @@ export function RoutinesModal({
 
 	if (!open) return null;
 
+	const resetForm = () => {
+		setEditingRoutineId(null);
+		setName("");
+		setCommand("");
+		setScheduleKind("every");
+		setIntervalInput("5m");
+		setTime("09:00");
+		setDays(["mon", "wed", "fri"]);
+		setOnceAt("");
+		setTargetNodeId("");
+		setPreRun("");
+		setMaxRuns("");
+		setUntil("");
+		setReminder(false);
+		setSkipIfBusy(true);
+		setNotify(true);
+		setFormError(null);
+	};
+
+	const openCreateForm = () => {
+		vm.clearFeedback();
+		resetForm();
+		setShowForm(true);
+	};
+
+	const openEditForm = (routine: Routine) => {
+		vm.clearFeedback();
+		setFormError(null);
+		setEditingRoutineId(routine.id);
+		setName(routine.name);
+		setCommand(routine.command);
+		setScheduleKind(routine.schedule.kind);
+		if (routine.schedule.kind === "every") {
+			setIntervalInput(formatHumanDuration(routine.schedule.intervalSeconds));
+		} else if (routine.schedule.kind === "daily") {
+			setTime(routine.schedule.time);
+		} else if (routine.schedule.kind === "weekly") {
+			setDays([...routine.schedule.days]);
+			setTime(routine.schedule.time);
+		} else if (routine.schedule.kind === "once") {
+			setOnceAt(toDatetimeLocalValue(routine.schedule.at));
+		}
+		setTargetNodeId(routine.targetNodeId ?? "");
+		setPreRun(routine.preRun ?? "");
+		setMaxRuns(routine.maxRuns !== undefined ? String(routine.maxRuns) : "");
+		setUntil(toDatetimeLocalValue(routine.until));
+		setReminder(Boolean(routine.reminder));
+		setSkipIfBusy(routine.skipIfBusy);
+		setNotify(routine.notify);
+		setShowForm(true);
+	};
+
 	const toggleWeekday = (dayId: string) => {
 		setDays((prev) =>
 			prev.includes(dayId) ? prev.filter((d) => d !== dayId) : [...prev, dayId],
 		);
 	};
 
-	const buildSchedule = (): RoutineSchedule => {
+	const parsedDurationSeconds = parseHumanDuration(intervalInput);
+
+	const buildSchedule = (): RoutineSchedule | null => {
 		if (scheduleKind === "every") {
-			return { kind: "every", intervalSeconds: Number(intervalSeconds) };
+			const seconds = parseHumanDuration(intervalInput);
+			if (seconds === null) {
+				setFormError("Duração inválida. Use formatos como 30m, 2h, 1h30m ou 45s.");
+				return null;
+			}
+			return { kind: "every", intervalSeconds: seconds };
 		}
 		if (scheduleKind === "daily") {
 			return { kind: "daily", time };
@@ -90,26 +167,52 @@ export function RoutinesModal({
 
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
+		setFormError(null);
+		const schedule = buildSchedule();
+		if (!schedule) return;
+
 		const parsedMaxRuns = maxRuns.trim() ? Number(maxRuns.trim()) : undefined;
+		const cleanUntil = until.trim() || undefined;
+
+		if (editingRoutineId) {
+			const ok = vm.updateRoutine(editingRoutineId, {
+				name,
+				command,
+				schedule,
+				targetNodeId: targetNodeId || "",
+				preRun: preRun.trim(),
+				reminder,
+				skipIfBusy,
+				notify,
+				maxRuns: parsedMaxRuns ?? null,
+				until: cleanUntil ?? "",
+			});
+			if (ok) {
+				resetForm();
+				setShowForm(false);
+			}
+			return;
+		}
+
 		const created = vm.createRoutine({
 			name,
 			command,
-			schedule: buildSchedule(),
+			schedule,
 			targetNodeId: targetNodeId || undefined,
 			preRun: preRun.trim() || undefined,
 			reminder,
 			skipIfBusy,
 			notify,
 			maxRuns: parsedMaxRuns,
+			until: cleanUntil,
 		});
 		if (created) {
-			setName("");
-			setCommand("");
-			setPreRun("");
-			setMaxRuns("");
+			resetForm();
 			setShowForm(false);
 		}
 	};
+
+	const activeError = formError ?? vm.error;
 
 	return (
 		<div
@@ -153,8 +256,12 @@ export function RoutinesModal({
 							type="button"
 							className="btn accent"
 							onClick={() => {
-								vm.clearFeedback();
-								setShowForm((v) => !v);
+								if (showForm && !editingRoutineId) {
+									setShowForm(false);
+									resetForm();
+								} else {
+									openCreateForm();
+								}
 							}}
 						>
 							<Plus size={14} />
@@ -171,7 +278,7 @@ export function RoutinesModal({
 					</div>
 				</div>
 
-				{vm.error && (
+				{activeError && (
 					<div
 						role="alert"
 						style={{
@@ -183,7 +290,7 @@ export function RoutinesModal({
 							fontSize: 12.5,
 						}}
 					>
-						{vm.error}
+						{activeError}
 					</div>
 				)}
 
@@ -214,6 +321,10 @@ export function RoutinesModal({
 							overflowY: "auto",
 						}}
 					>
+						<div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: "#ececec" }}>
+							{editingRoutineId ? "Editar rotina" : "Nova rotina"}
+						</div>
+
 						<div className="field">
 							<label htmlFor="routine-name-input">Nome da rotina</label>
 							<input
@@ -285,15 +396,23 @@ export function RoutinesModal({
 
 						{scheduleKind === "every" && (
 							<div className="field">
-								<label htmlFor="routine-interval-input">Intervalo em segundos (mín. 10)</label>
+								<label htmlFor="routine-interval-input">
+									Intervalo (ex.: 30m, 2h, 1h30m, 45s ou segundos)
+								</label>
 								<input
 									id="routine-interval-input"
-									type="number"
-									min={10}
+									type="text"
 									className="text-input"
-									value={intervalSeconds}
-									onChange={(e) => setIntervalSeconds(e.target.value)}
+									style={{ fontFamily: "var(--font-mono)" }}
+									placeholder="ex.: 30m, 2h, 1h30m"
+									value={intervalInput}
+									onChange={(e) => setIntervalInput(e.target.value)}
 								/>
+								<div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
+									{parsedDurationSeconds !== null
+										? `Equivale a ${parsedDurationSeconds}s (${formatHumanDuration(parsedDurationSeconds)})`
+										: "Formato inválido — use combinações como 30m, 2h ou 1h30m."}
+								</div>
 							</div>
 						)}
 
@@ -358,7 +477,7 @@ export function RoutinesModal({
 						<div
 							style={{
 								display: "grid",
-								gridTemplateColumns: "1fr 140px",
+								gridTemplateColumns: "1fr 120px 1fr",
 								gap: 10,
 								marginBottom: 10,
 							}}
@@ -384,6 +503,16 @@ export function RoutinesModal({
 									placeholder="Ilimitado"
 									value={maxRuns}
 									onChange={(e) => setMaxRuns(e.target.value)}
+								/>
+							</div>
+							<div className="field" style={{ marginBottom: 0 }}>
+								<label htmlFor="routine-until-input">Válida até (until)</label>
+								<input
+									id="routine-until-input"
+									type="datetime-local"
+									className="text-input"
+									value={until}
+									onChange={(e) => setUntil(e.target.value)}
 								/>
 							</div>
 						</div>
@@ -416,11 +545,18 @@ export function RoutinesModal({
 						</div>
 
 						<div className="modal-actions" style={{ marginTop: 12 }}>
-							<button type="button" className="btn" onClick={() => setShowForm(false)}>
+							<button
+								type="button"
+								className="btn"
+								onClick={() => {
+									resetForm();
+									setShowForm(false);
+								}}
+							>
 								Cancelar
 							</button>
 							<button type="submit" className="btn accent">
-								Salvar rotina
+								{editingRoutineId ? "Atualizar rotina" : "Salvar rotina"}
 							</button>
 						</div>
 					</form>
@@ -504,6 +640,15 @@ export function RoutinesModal({
 											<button
 												type="button"
 												className="icon-btn"
+												title="Editar rotina"
+												aria-label={`Editar rotina ${routine.name}`}
+												onClick={() => openEditForm(routine)}
+											>
+												<Pencil size={14} />
+											</button>
+											<button
+												type="button"
+												className="icon-btn"
 												title={routine.enabled ? "Pausar rotina" : "Ativar rotina"}
 												aria-label={routine.enabled ? "Pausar rotina" : "Ativar rotina"}
 												onClick={() => vm.toggleRoutine(routine.id)}
@@ -554,6 +699,9 @@ export function RoutinesModal({
 											{routine.maxRuns ? `/${routine.maxRuns}` : ""}
 										</span>
 										{targetName && <span>Alvo: {targetName}</span>}
+										{routine.until && (
+											<span>Até: {new Date(routine.until).toLocaleString("pt-BR")}</span>
+										)}
 										{routine.lastRunAt && (
 											<span>Última: {new Date(routine.lastRunAt).toLocaleString("pt-BR")}</span>
 										)}

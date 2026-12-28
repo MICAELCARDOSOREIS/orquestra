@@ -1,13 +1,13 @@
 import type { ActivePtyInfo, AppState, PtyStatusEvent } from "../../../../../shared/types.ts";
-import type { IWorkspaceDataSource } from "../model/IWorkspaceDataSource.ts";
+import type { IWorkspaceDataSource, SaveStateResult } from "../model/IWorkspaceDataSource.ts";
 
 export class ElectronWorkspaceDataSource implements IWorkspaceDataSource {
 	loadState(): Promise<AppState> {
 		return window.orquestra.loadState();
 	}
 
-	async saveState(state: AppState): Promise<void> {
-		await window.orquestra.saveState(state);
+	saveState(state: AppState): Promise<SaveStateResult> {
+		return window.orquestra.saveState(state);
 	}
 
 	onStateChanged(cb: (state: AppState) => void): () => void {

@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from "electron";
 import type {
 	AppState,
 	OrquestraApi,
+	PortalCommandRequest,
+	PortalCommandResponse,
 	PtyDataEvent,
 	PtyStartRequest,
 	PtyStatusEvent,
@@ -18,6 +20,7 @@ const api: OrquestraApi = {
 		};
 	},
 	pickDirectory: (defaultPath?: string) => ipcRenderer.invoke("dialog:pick-dir", defaultPath),
+	pickFiles: (defaultPath?: string) => ipcRenderer.invoke("dialog:pick-files", defaultPath),
 	getHomeDir: () => ipcRenderer.invoke("app:home-dir"),
 	getCliInfo: () => ipcRenderer.invoke("app:cli-info"),
 	listDir: (dirPath: string) => ipcRenderer.invoke("fs:list-dir", dirPath),
@@ -26,13 +29,24 @@ const api: OrquestraApi = {
 	floorCreate: (req) => ipcRenderer.invoke("floor:create", req),
 	floorLand: (req) => ipcRenderer.invoke("floor:land", req),
 	floorDelete: (req) => ipcRenderer.invoke("floor:delete", req),
+	floorUnload: (req) => ipcRenderer.invoke("floor:unload", req),
 	routineRunNow: (routineId: string) => ipcRenderer.invoke("routine:run-now", routineId),
 	notify: (title: string, body: string) => ipcRenderer.invoke("app:notify", { title, body }),
+	onPortalCommand: (cb: (req: PortalCommandRequest) => void) => {
+		const listener = (_event: Electron.IpcRendererEvent, payload: PortalCommandRequest) => cb(payload);
+		ipcRenderer.on("portal:command", listener);
+		return () => {
+			ipcRenderer.removeListener("portal:command", listener);
+		};
+	},
+	sendPortalCommandResult: (res: PortalCommandResponse) =>
+		ipcRenderer.send("portal:command-result", res),
 	ptyStart: (req: PtyStartRequest) => ipcRenderer.invoke("pty:start", req),
 	ptyWrite: (nodeId: string, data: string) => ipcRenderer.send("pty:write", { nodeId, data }),
 	ptyResize: (nodeId: string, cols: number, rows: number) =>
 		ipcRenderer.send("pty:resize", { nodeId, cols, rows }),
 	ptyKill: (nodeId: string) => ipcRenderer.invoke("pty:kill", nodeId),
+	ptyKillMany: (nodeIds: string[]) => ipcRenderer.invoke("pty:kill-many", nodeIds),
 	ptyUnloadWorkspace: (workspaceId: string) =>
 		ipcRenderer.invoke("pty:unload-workspace", workspaceId),
 	ptyListActive: () => ipcRenderer.invoke("pty:list-active"),

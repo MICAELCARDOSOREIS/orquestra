@@ -4,7 +4,10 @@ export interface CreateFloorRequest {
 	readonly workspaceId: string;
 	readonly name: string;
 	readonly branch?: string;
+	readonly existingBranch?: boolean;
 	readonly noGit?: boolean;
+	readonly copyMode?: boolean;
+	readonly dirPath?: string;
 }
 
 export interface LandFloorRequest {
@@ -12,18 +15,27 @@ export interface LandFloorRequest {
 	readonly floorId: string;
 	readonly intoBranch?: string;
 	readonly deleteBranch?: boolean;
+	readonly keepFloor?: boolean;
 }
 
 export interface DeleteFloorRequest {
 	readonly workspaceId: string;
 	readonly floorId: string;
 	readonly keepBranch?: boolean;
+	readonly keepFolder?: boolean;
+}
+
+export interface UnloadFloorRequest {
+	readonly workspaceId: string;
+	readonly floorId: string;
 }
 
 export interface IFloorDataSource {
 	createFloor(req: CreateFloorRequest): Promise<FloorActionResult>;
 	landFloor(req: LandFloorRequest): Promise<FloorActionResult>;
 	deleteFloor(req: DeleteFloorRequest): Promise<FloorActionResult>;
+	floorUnload(req: UnloadFloorRequest): Promise<number>;
+	killPtys(nodeIds: string[]): Promise<number>;
 }
 
 export const FLOOR_STATUS_OPTIONS: readonly FloorStatusState[] = [

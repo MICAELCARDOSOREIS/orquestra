@@ -8,7 +8,7 @@
 import net from "node:net";
 import process from "node:process";
 
-const HELP_TEXT = `Orquestra CLI — Controle do canvas espacial, agentes, floors, rotinas e partituras.
+const HELP_TEXT = `Orquestra CLI — Controle do canvas espacial, agentes, bands, chat, floors, rotinas, portais e partituras.
 
 Variáveis de ambiente:
   ORQUESTRA_SOCKET    Caminho do Unix Domain Socket do Orquestra (obrigatório)
@@ -23,20 +23,29 @@ Opções globais:
 
 Comandos disponíveis:
   list [--floor <id>]
-      Lista você, cards conectados, demais cards e conexões do workspace.
+      Lista você, cards conectados (incluindo membros de band), árvore de notas e conexões.
 
-  ask <alvo> <prompt> [--raw]
-      Envia um prompt (ou entrada bruta com --raw) para um terminal alvo.
+  ask <alvo> <prompt> [--raw] [--no-wait] [--timeout <ms>] [--batch '<json>']
+      Envia um prompt síncrono (ou paralelo com --batch) para terminais alvo.
+      Suporta endereçamento cross-workspace: "Nome @ Workspace".
 
   check <alvo> [--lines <n>]
       Lê as últimas linhas do buffer de saída de um terminal alvo.
 
+  say [mensagem] [--thread <cor>] [--progress] [--attach <arquivo>] [--file <caminho>]
+                 [--question <texto>] [--option <label>] [--detail <texto>] [--recommended]
+      Envia uma mensagem estruturada no histórico de chat do terminal.
+
+  recall [list] [--target <alvo>] [--thread <cor>] [--turns <n>] [--last <n>] [--all] [--json]
+      Consulta mensagens anteriores ou lista threads do chat do terminal.
+
   notify <mensagem> [--title <titulo>]
       Envia uma notificação ao usuário.
 
-  recruit <nome> [--preset <id>] [--command <cmd>] [--role <id>] [--floor <id>]
-                 [--accent <hex>] [--no-connect]
-      Cria um novo card de terminal no canvas (conectado ao chamador por padrão).
+  recruit <nome> [--preset <id>] [--command <cmd>] [--role <id>] [--account <conta>]
+                 [--band <nome>] [--floor <id>] [--replace <antigo>] [--accent <hex>]
+                 [--maestro] [--no-connect]
+      Cria (ou substitui in-place com --replace) um card de terminal no canvas.
 
   dismiss <alvo>
       Encerra e remove um card do canvas.
@@ -44,51 +53,95 @@ Comandos disponíveis:
   connect [de] <para> [--band <nome>] [--disconnect]
       Conecta (ou desconecta com --disconnect) dois cards no canvas.
 
-  arrange <alvo> [--name <novo>] [--x <n>] [--y <n>] [--width <n>] [--height <n>]
+  band list
+  band create <nome> <membros...> [--without-me] [--floor <id>] [--icon <icone>] [--color <hex>]
+  band add <band> <membro>
+  band remove <band> <membro>
+  band dissolve <band>
+      Gerencia grupos colaborativos (bands) entre cards.
+
+  arrange [alvo] [--map] [--name <novo>] [--x <n>] [--y <n>] [--width <n>] [--height <n>]
+                 [--size <LxA|default>] [--right-of <ref>] [--left-of <ref>]
+                 [--above <ref>] [--below <ref>] [--icon <icone>] [--color <hex>]
                  [--accent <hex>] [--stack <nome>] [--floor <id>]
-      Renomeia, reposiciona, redimensiona ou estiliza um card.
+      Exibe mapa ASCII (--map) ou reposiciona/redimensiona/estiliza um card.
 
   note create <nome> [conteudo] [--locked] [--stack <nome>] [--accent <hex>] [--no-connect]
   note read <alvo> [linhaInicial] [qtdLinhas]
   note write <alvo> <conteudo>
   note edit <alvo> <textoAntigo> <textoNovo> [--all]
-  note delete <alvo>
-      Gerencia notas Markdown no canvas.
+  note stack <alvo> <fichario>
+  note unstack <alvo>
+  note import <arquivo> [--copy] [--name <nome>] [--no-connect]
+  note delete <alvo> [--stack]
+      Gerencia notas Markdown e fichários no canvas.
 
-  portal create <url> [--name <nome>] [--accent <hex>] [--no-connect]
+  portal create <url> [--name <nome>] [--accent <hex>] [--partition <p>] [--proxy <url>] [--ua <ua>] [--no-connect]
   portal navigate <alvo> <url>
-  portal close <alvo>
-      Gerencia portais web no canvas.
+  portal duplicate <alvo> [--name <nome>]
+  portal unload <alvo> | load <alvo>
+  portal stack <alvo> <fichario> | unstack <alvo>
+  portal edit <alvo> [--url <url>] [--proxy <url>] [--ua <ua>] [--name <nome>]
+  portal close <alvo> [--stack]
+  portal <snapshot|click|fill|type|key|hover|scroll|scrollintoview|select|check|uncheck|
+          text|html|evaluate|wait|screenshot|back|forward|reload|info|resize|ua|logs-start|logs> <alvo> [args...]
+      Gerencia portais web e automação integrada via browser.
+
+  space list
+  space create <nome> [--color <hex>] [--icon <icone>]
+  space edit <alvo> [--name <novo>] [--color <hex>] [--icon <icone>]
+  space move <alvo> <indice>
+  space delete <alvo>
+      Gerencia spaces de organização na barra lateral.
 
   workspace list
-  workspace create <nome> <diretorio> [--space <id>] [--color <hex>] [--activate]
+  workspace create <nome> <diretorio> [--space <id>] [--color <hex>] [--from <template>] [--activate]
   workspace rename <alvo> <novoNome>
+  workspace move <alvo> [--group <g>] [--folder <f>] [--root] [--space <sp>] [--pin] [--unpin]
+  workspace delete <alvo>
   workspace unload [alvo]
       Gerencia workspaces e descarga de PTYs inativos.
 
-  floor list
-  floor create <nome> [--branch <branch>] [--no-git] [--activate]
-  floor status [alvo] [--state <idle|working|blocked|review|done>] [--text <texto>]
-               [--progress <progresso>] [--activate]
-  floor land <alvo> [--into <branch>] [--delete-branch]
-  floor delete <alvo> [--keep-branch]
-      Gerencia floors (git worktree ou pastas locais com --no-git).
+  floor list [--all]
+  floor create <nome> [--branch <branch>] [--existing-branch] [--no-git] [--copy-mode] [--dir <caminho>] [--activate]
+  floor status [alvo] [--state <idle|working|blocked|review|done>] [--text <texto>] [--progress <p>] [--clear] [--activate]
+  floor load <alvo> [--activate] | unload <alvo>
+  floor set-dir <alvo> <caminho>
+  floor land <alvo> [--into <branch>] [--delete-branch] [--keep-floor]
+  floor delete <alvo> [--keep-branch] [--keep-folder]
+      Gerencia floors (git worktree, cópia isolada ou pastas locais).
 
   routine list
-  routine create <nome> <comando> (--every <seg> | --daily <HH:MM> | --weekly <dias> <HH:MM> | --once <iso>)
-                 [--target <nodeId>] [--pre-run <cmd>] [--reminder] [--notify]
-                 [--no-skip-if-busy] [--max-runs <n>] [--disabled]
-  routine enable <alvo>
-  routine disable <alvo>
-  routine run <alvo>
-  routine delete <alvo>
-      Gerencia rotinas agendadas e lembretes.
+  routine show <alvo>
+  routine create <nome> <comando> (--every <duracao|seg> | --daily <HH:MM> | --weekly <dias> <HH:MM> | --once <iso>)
+                 [--id <id>] [--target <nodeId>] [--pre-run <cmd>] [--until <iso>]
+                 [--reminder] [--notify] [--no-skip-if-busy] [--max-runs <n>] [--disabled]
+  routine edit <alvo> [--name <n>] [--command <c>] [--every <d>] [--daily <HH:MM>] [--until <iso>] [--pre-run <cmd>]
+  routine enable <alvo> | disable <alvo> | run <alvo> | delete <alvo>
+      Gerencia rotinas agendadas (ex.: --every 45s, 30m, 1h30m).
 
   partitura list [--scope <global|workspace>]
   partitura create <nome> [--description <texto>] [--scope <global|workspace>] [--floor <id>]
+                   [--without-me] [--no-commands] [--no-note-text] [--icon <icone>] [--color <hex>]
+  partitura update <alvo> [--name <n>] [--description <texto>] [--snapshot] [--without-me] [--icon <icone>] [--color <hex>]
   partitura insert <alvo> [--floor <id>] [--offset-x <n>] [--offset-y <n>]
   partitura delete <alvo>
       Gerencia partituras (templates reutilizáveis de cards e conexões).
+
+  preset list | show <alvo> | delete <alvo>
+  preset create <id> [--label <rotulo>] [--command <cmd>] [--accent <hex>] [--description <texto>] [--maestro] [--chat] [--account <c>]
+  preset set <alvo> [--label <rotulo>] [--command <cmd>] [--accent <hex>] [--description <texto>] [--maestro] [--chat] [--account <c>]
+      Gerencia presets de terminais/agentes.
+
+  role list | show <alvo> | delete <alvo>
+  role create <nome> <prompt> [--scope <global|workspace>] [--id <id>]
+  role write <alvo> <prompt>
+  role edit <alvo> <textoAntigo> <textoNovo>
+  role assign <alvo> <nodeId|me>
+      Gerencia papéis (roles) e sincronização de AGENTS.md.
+
+  debug
+      Exibe diagnóstico de conexão do socket IPC e variáveis de ambiente.
 `;
 
 const VALUE_FLAGS = new Set([
@@ -101,17 +154,30 @@ const VALUE_FLAGS = new Set([
 	"--preset",
 	"--command",
 	"--role",
+	"--account",
 	"--accent",
 	"--band",
 	"--name",
+	"--label",
+	"--id",
 	"--x",
 	"--y",
 	"--width",
 	"--height",
+	"--size",
+	"--right-of",
+	"--left-of",
+	"--above",
+	"--below",
+	"--icon",
 	"--stack",
 	"--space",
+	"--group",
+	"--folder",
+	"--from",
 	"--color",
 	"--branch",
+	"--dir",
 	"--state",
 	"--text",
 	"--progress",
@@ -119,6 +185,7 @@ const VALUE_FLAGS = new Set([
 	"--every",
 	"--daily",
 	"--once",
+	"--until",
 	"--target",
 	"--pre-run",
 	"--max-runs",
@@ -126,11 +193,32 @@ const VALUE_FLAGS = new Set([
 	"--scope",
 	"--offset-x",
 	"--offset-y",
+	"--thread",
+	"--attach",
+	"--file",
+	"--question",
+	"--detail",
+	"--turns",
+	"--last",
+	"--timeout",
+	"--batch",
+	"--replace",
+	"--url",
+	"--proxy",
+	"--ua",
+	"--partition",
+	"--selector",
+	"--value",
+	"--ms",
+	"--script",
 ]);
 
 function parseArgv(argv) {
 	const positionals = [];
 	const flags = {};
+	const options = [];
+	const attachments = [];
+	let currentOption = null;
 	let weeklyDays;
 	let weeklyTime;
 
@@ -139,6 +227,23 @@ function parseArgv(argv) {
 		if (arg === "--weekly") {
 			weeklyDays = argv[++i];
 			weeklyTime = argv[++i];
+			continue;
+		}
+		if (arg === "--option") {
+			currentOption = { label: argv[++i] ?? "" };
+			options.push(currentOption);
+			continue;
+		}
+		if (arg === "--detail" && currentOption) {
+			currentOption.detail = argv[++i] ?? "";
+			continue;
+		}
+		if (arg === "--recommended" && currentOption) {
+			currentOption.recommended = true;
+			continue;
+		}
+		if (arg === "--attach") {
+			attachments.push(argv[++i] ?? "");
 			continue;
 		}
 		if (VALUE_FLAGS.has(arg)) {
@@ -160,6 +265,8 @@ function parseArgv(argv) {
 		flags.weeklyDays = weeklyDays;
 		flags.weeklyTime = weeklyTime;
 	}
+	if (options.length > 0) flags._options = options;
+	if (attachments.length > 0) flags._attachments = attachments;
 
 	return { positionals, flags };
 }
@@ -170,12 +277,36 @@ function toNum(val) {
 	return Number.isFinite(n) ? n : undefined;
 }
 
+function buildSchedule(flags) {
+	if (flags.every !== undefined) {
+		const num = toNum(flags.every);
+		return { kind: "every", ...(num !== undefined ? { intervalSeconds: num } : { every: String(flags.every) }) };
+	}
+	if (typeof flags.daily === "string") {
+		return { kind: "daily", time: flags.daily };
+	}
+	if (typeof flags.weeklyDays === "string" && typeof flags.weeklyTime === "string") {
+		return {
+			kind: "weekly",
+			days: flags.weeklyDays.split(",").map((d) => d.trim()).filter(Boolean),
+			time: flags.weeklyTime,
+		};
+	}
+	if (typeof flags.once === "string") {
+		return { kind: "once", at: flags.once };
+	}
+	return undefined;
+}
+
 function buildRequest(positionals, flags) {
 	const [action, sub, ...rest] = positionals;
 	const baseParams = {};
 	if (typeof flags.workspace === "string") baseParams.workspaceId = flags.workspace;
 
 	switch (action) {
+		case "debug":
+			return { action: "debug", params: baseParams };
+
 		case "list":
 			return {
 				action: "list",
@@ -186,11 +317,31 @@ function buildRequest(positionals, flags) {
 			};
 
 		case "ask": {
+			if (typeof flags.batch === "string") {
+				const parsedBatch = JSON.parse(flags.batch);
+				return {
+					action: "ask",
+					params: {
+						...baseParams,
+						batch: parsedBatch,
+						raw: Boolean(flags.raw),
+						noWait: Boolean(flags["no-wait"]),
+						...(toNum(flags.timeout) !== undefined ? { timeoutMs: toNum(flags.timeout) } : {}),
+					},
+				};
+			}
 			const target = sub;
 			const prompt = rest.join(" ");
 			return {
 				action: "ask",
-				params: { ...baseParams, target, prompt, raw: Boolean(flags.raw) },
+				params: {
+					...baseParams,
+					target,
+					prompt,
+					raw: Boolean(flags.raw),
+					noWait: Boolean(flags["no-wait"]),
+					...(toNum(flags.timeout) !== undefined ? { timeoutMs: toNum(flags.timeout) } : {}),
+				},
 			};
 		}
 
@@ -201,6 +352,38 @@ function buildRequest(positionals, flags) {
 					...baseParams,
 					target: sub,
 					...(toNum(flags.lines) !== undefined ? { lines: toNum(flags.lines) } : {}),
+				},
+			};
+
+		case "say": {
+			const message = [sub, ...rest].filter(Boolean).join(" ");
+			return {
+				action: "say",
+				params: {
+					...baseParams,
+					message,
+					...(typeof flags.target === "string" ? { target: flags.target } : {}),
+					...(typeof flags.thread === "string" ? { thread: flags.thread } : {}),
+					...(flags.progress ? { progress: true } : {}),
+					...(typeof flags.file === "string" ? { file: flags.file } : {}),
+					...(typeof flags.question === "string" ? { question: flags.question } : {}),
+					...(Array.isArray(flags._options) ? { options: flags._options } : {}),
+					...(Array.isArray(flags._attachments) ? { attachments: flags._attachments } : {}),
+				},
+			};
+		}
+
+		case "recall":
+			return {
+				action: "recall",
+				subaction: sub === "list" ? "list" : undefined,
+				params: {
+					...baseParams,
+					...(typeof flags.target === "string" ? { target: flags.target } : {}),
+					...(typeof flags.thread === "string" ? { thread: flags.thread } : {}),
+					...(toNum(flags.turns) !== undefined ? { turns: toNum(flags.turns) } : {}),
+					...(toNum(flags.last) !== undefined ? { last: toNum(flags.last) } : {}),
+					...(flags.all ? { all: true } : {}),
 				},
 			};
 
@@ -224,8 +407,12 @@ function buildRequest(positionals, flags) {
 					...(typeof flags.preset === "string" ? { preset: flags.preset } : {}),
 					...(typeof flags.command === "string" ? { command: flags.command } : {}),
 					...(typeof flags.role === "string" ? { roleId: flags.role } : {}),
+					...(typeof flags.account === "string" ? { account: flags.account } : {}),
+					...(typeof flags.band === "string" ? { band: flags.band } : {}),
 					...(typeof flags.floor === "string" ? { floorId: flags.floor } : {}),
+					...(typeof flags.replace === "string" ? { replace: flags.replace } : {}),
 					...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
+					...(flags.maestro ? { maestro: true } : {}),
 					...(flags["no-connect"] ? { connectToCaller: false } : {}),
 				},
 			};
@@ -246,17 +433,55 @@ function buildRequest(positionals, flags) {
 			};
 		}
 
+		case "band": {
+			if (sub === "create") {
+				return {
+					action: "band",
+					subaction: "create",
+					params: {
+						...baseParams,
+						name: rest[0],
+						members: rest.slice(1),
+						withoutMe: Boolean(flags["without-me"]),
+						...(typeof flags.floor === "string" ? { floorId: flags.floor } : {}),
+						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
+					},
+				};
+			}
+			if (sub === "add" || sub === "remove") {
+				return {
+					action: "band",
+					subaction: sub,
+					params: { ...baseParams, target: rest[0], member: rest[1] },
+				};
+			}
+			return {
+				action: "band",
+				subaction: sub,
+				params: { ...baseParams, ...(rest[0] ? { target: rest[0] } : {}) },
+			};
+		}
+
 		case "arrange":
 			return {
 				action: "arrange",
 				params: {
 					...baseParams,
-					target: sub,
+					...(sub ? { target: sub } : {}),
+					...(flags.map ? { map: true } : {}),
 					...(typeof flags.name === "string" ? { name: flags.name } : {}),
 					...(toNum(flags.x) !== undefined ? { x: toNum(flags.x) } : {}),
 					...(toNum(flags.y) !== undefined ? { y: toNum(flags.y) } : {}),
 					...(toNum(flags.width) !== undefined ? { width: toNum(flags.width) } : {}),
 					...(toNum(flags.height) !== undefined ? { height: toNum(flags.height) } : {}),
+					...(typeof flags.size === "string" ? { size: flags.size } : {}),
+					...(typeof flags["right-of"] === "string" ? { rightOf: flags["right-of"] } : {}),
+					...(typeof flags["left-of"] === "string" ? { leftOf: flags["left-of"] } : {}),
+					...(typeof flags.above === "string" ? { above: flags.above } : {}),
+					...(typeof flags.below === "string" ? { below: flags.below } : {}),
+					...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+					...(typeof flags.color === "string" ? { color: flags.color } : {}),
 					...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
 					...(typeof flags.stack === "string" ? { stackName: flags.stack } : {}),
 					...(typeof flags.floor === "string" ? { floorId: flags.floor } : {}),
@@ -277,6 +502,26 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
 						...(flags["no-connect"] ? { connectToCaller: false } : {}),
 					},
+				};
+			}
+			if (sub === "import") {
+				return {
+					action: "note",
+					subaction: "import",
+					params: {
+						...baseParams,
+						file: rest[0],
+						copy: Boolean(flags.copy),
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+						...(flags["no-connect"] ? { connectToCaller: false } : {}),
+					},
+				};
+			}
+			if (sub === "stack") {
+				return {
+					action: "note",
+					subaction: "stack",
+					params: { ...baseParams, target: rest[0], stackName: rest[1] },
 				};
 			}
 			if (sub === "read") {
@@ -311,7 +556,20 @@ function buildRequest(positionals, flags) {
 					},
 				};
 			}
-			return { action: "note", subaction: sub, params: { ...baseParams, target: rest[0] } };
+			return {
+				action: "note",
+				subaction: sub,
+				params: {
+					...baseParams,
+					target: rest[0],
+					...(flags.stack
+						? {
+								stack: true,
+								...(typeof flags.stack === "string" ? { stackName: flags.stack } : {}),
+							}
+						: {}),
+				},
+			};
 		}
 
 		case "portal": {
@@ -324,6 +582,9 @@ function buildRequest(positionals, flags) {
 						url: rest[0],
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
 						...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
+						...(typeof flags.partition === "string" ? { partition: flags.partition } : {}),
+						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
+						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
 						...(flags["no-connect"] ? { connectToCaller: false } : {}),
 					},
 				};
@@ -335,7 +596,88 @@ function buildRequest(positionals, flags) {
 					params: { ...baseParams, target: rest[0], url: rest[1] },
 				};
 			}
-			return { action: "portal", subaction: sub, params: { ...baseParams, target: rest[0] } };
+			if (sub === "duplicate") {
+				return {
+					action: "portal",
+					subaction: "duplicate",
+					params: { ...baseParams, target: rest[0], ...(typeof flags.name === "string" ? { name: flags.name } : {}) },
+				};
+			}
+			if (sub === "stack") {
+				return {
+					action: "portal",
+					subaction: "stack",
+					params: { ...baseParams, target: rest[0], stackName: rest[1] },
+				};
+			}
+			if (sub === "edit") {
+				return {
+					action: "portal",
+					subaction: "edit",
+					params: {
+						...baseParams,
+						target: rest[0],
+						...(typeof flags.url === "string" ? { url: flags.url } : {}),
+						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
+						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+					},
+				};
+			}
+			return {
+				action: "portal",
+				subaction: sub,
+				params: {
+					...baseParams,
+					target: rest[0],
+					...(rest.length > 1 ? { args: rest.slice(1) } : {}),
+					...(flags.stack
+						? {
+								stack: true,
+								...(typeof flags.stack === "string" ? { stackName: flags.stack } : {}),
+							}
+						: {}),
+					...(typeof flags.selector === "string" ? { selector: flags.selector } : {}),
+					...(typeof flags.value === "string" ? { value: flags.value } : {}),
+					...(typeof flags.script === "string" ? { script: flags.script } : {}),
+					...(typeof flags.ms === "string" ? { ms: toNum(flags.ms) } : {}),
+					...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
+				},
+			};
+		}
+
+		case "space": {
+			if (sub === "create") {
+				return {
+					action: "space",
+					subaction: "create",
+					params: {
+						name: rest[0],
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
+						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+					},
+				};
+			}
+			if (sub === "edit") {
+				return {
+					action: "space",
+					subaction: "edit",
+					params: {
+						target: rest[0],
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
+						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+					},
+				};
+			}
+			if (sub === "move") {
+				return {
+					action: "space",
+					subaction: "move",
+					params: { target: rest[0], index: toNum(rest[1]) },
+				};
+			}
+			return { action: "space", subaction: sub, params: { ...(rest[0] ? { target: rest[0] } : {}) } };
 		}
 
 		case "workspace": {
@@ -348,15 +690,27 @@ function buildRequest(positionals, flags) {
 						rootDir: rest[1],
 						...(typeof flags.space === "string" ? { spaceId: flags.space } : {}),
 						...(typeof flags.color === "string" ? { folderColor: flags.color } : {}),
+						...(typeof flags.from === "string" ? { from: flags.from } : {}),
 						activate: Boolean(flags.activate),
 					},
 				};
 			}
 			if (sub === "rename") {
+				return { action: "workspace", subaction: "rename", params: { target: rest[0], name: rest[1] } };
+			}
+			if (sub === "move") {
 				return {
 					action: "workspace",
-					subaction: "rename",
-					params: { target: rest[0], name: rest[1] },
+					subaction: "move",
+					params: {
+						target: rest[0],
+						...(typeof flags.group === "string" ? { group: flags.group } : {}),
+						...(typeof flags.folder === "string" ? { folder: flags.folder } : {}),
+						...(flags.root ? { root: true } : {}),
+						...(typeof flags.space === "string" ? { spaceId: flags.space } : {}),
+						...(flags.pin ? { pin: true } : {}),
+						...(flags.unpin ? { unpin: true } : {}),
+					},
 				};
 			}
 			return {
@@ -367,6 +721,9 @@ function buildRequest(positionals, flags) {
 		}
 
 		case "floor": {
+			if (sub === "list") {
+				return { action: "floor", subaction: "list", params: { ...baseParams, ...(flags.all ? { all: true } : {}) } };
+			}
 			if (sub === "create") {
 				return {
 					action: "floor",
@@ -375,9 +732,19 @@ function buildRequest(positionals, flags) {
 						...baseParams,
 						name: rest[0],
 						...(typeof flags.branch === "string" ? { branch: flags.branch } : {}),
+						existingBranch: Boolean(flags["existing-branch"]),
 						noGit: Boolean(flags["no-git"]),
+						copyMode: Boolean(flags["copy-mode"]),
+						...(typeof flags.dir === "string" ? { dirPath: flags.dir } : {}),
 						activate: Boolean(flags.activate),
 					},
+				};
+			}
+			if (sub === "set-dir") {
+				return {
+					action: "floor",
+					subaction: "set-dir",
+					params: { ...baseParams, target: rest[0], dirPath: rest[1] },
 				};
 			}
 			if (sub === "status") {
@@ -390,6 +757,7 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.state === "string" ? { statusState: flags.state } : {}),
 						...(typeof flags.text === "string" ? { statusText: flags.text } : {}),
 						...(typeof flags.progress === "string" ? { progress: flags.progress } : {}),
+						...(flags.clear ? { clear: true } : {}),
 						...(flags.activate ? { activate: true } : {}),
 					},
 				};
@@ -403,6 +771,7 @@ function buildRequest(positionals, flags) {
 						target: rest[0],
 						...(typeof flags.into === "string" ? { intoBranch: flags.into } : {}),
 						deleteBranch: Boolean(flags["delete-branch"]),
+						keepFloor: Boolean(flags["keep-floor"]),
 					},
 				};
 			}
@@ -414,28 +783,19 @@ function buildRequest(positionals, flags) {
 						...baseParams,
 						target: rest[0],
 						keepBranch: Boolean(flags["keep-branch"]),
+						keepFolder: Boolean(flags["keep-folder"]),
 					},
 				};
 			}
-			return { action: "floor", subaction: sub, params: baseParams };
+			return {
+				action: "floor",
+				subaction: sub,
+				params: { ...baseParams, ...(rest[0] ? { target: rest[0] } : {}), ...(flags.activate ? { activate: true } : {}) },
+			};
 		}
 
 		case "routine": {
 			if (sub === "create") {
-				let schedule;
-				if (flags.every !== undefined) {
-					schedule = { kind: "every", intervalSeconds: toNum(flags.every) };
-				} else if (typeof flags.daily === "string") {
-					schedule = { kind: "daily", time: flags.daily };
-				} else if (typeof flags.weeklyDays === "string" && typeof flags.weeklyTime === "string") {
-					schedule = {
-						kind: "weekly",
-						days: flags.weeklyDays.split(",").map((d) => d.trim()).filter(Boolean),
-						time: flags.weeklyTime,
-					};
-				} else if (typeof flags.once === "string") {
-					schedule = { kind: "once", at: flags.once };
-				}
 				return {
 					action: "routine",
 					subaction: "create",
@@ -443,14 +803,32 @@ function buildRequest(positionals, flags) {
 						...baseParams,
 						name: rest[0],
 						command: rest[1],
-						schedule,
+						schedule: buildSchedule(flags),
+						...(typeof flags.id === "string" ? { id: flags.id } : {}),
 						...(typeof flags.target === "string" ? { targetNodeId: flags.target } : {}),
 						...(typeof flags["pre-run"] === "string" ? { preRun: flags["pre-run"] } : {}),
+						...(typeof flags.until === "string" ? { until: flags.until } : {}),
 						reminder: Boolean(flags.reminder),
 						notify: Boolean(flags.notify),
 						skipIfBusy: !flags["no-skip-if-busy"],
 						enabled: !flags.disabled,
 						...(toNum(flags["max-runs"]) !== undefined ? { maxRuns: toNum(flags["max-runs"]) } : {}),
+					},
+				};
+			}
+			if (sub === "edit") {
+				const sched = buildSchedule(flags);
+				return {
+					action: "routine",
+					subaction: "edit",
+					params: {
+						...baseParams,
+						target: rest[0],
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+						...(typeof flags.command === "string" ? { command: flags.command } : {}),
+						...(sched ? { schedule: sched } : {}),
+						...(typeof flags.until === "string" ? { until: flags.until } : {}),
+						...(typeof flags["pre-run"] === "string" ? { preRun: flags["pre-run"] } : {}),
 					},
 				};
 			}
@@ -472,6 +850,27 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.description === "string" ? { description: flags.description } : {}),
 						...(typeof flags.scope === "string" ? { scope: flags.scope } : {}),
 						...(typeof flags.floor === "string" ? { floorId: flags.floor } : {}),
+						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
+						...(flags["without-me"] ? { withoutMe: true } : {}),
+						...(flags["no-commands"] ? { commands: false } : {}),
+						...(flags["no-note-text"] ? { noteText: false } : {}),
+					},
+				};
+			}
+			if (sub === "update") {
+				return {
+					action: "partitura",
+					subaction: "update",
+					params: {
+						...baseParams,
+						target: rest[0],
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+						...(typeof flags.description === "string" ? { description: flags.description } : {}),
+						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
+						...(flags.snapshot ? { snapshot: true } : {}),
+						...(flags["without-me"] ? { withoutMe: true } : {}),
 					},
 				};
 			}
@@ -499,6 +898,52 @@ function buildRequest(positionals, flags) {
 			};
 		}
 
+		case "preset": {
+			if (sub === "create" || sub === "set") {
+				return {
+					action: "preset",
+					subaction: sub,
+					params: {
+						...(sub === "create" ? { id: rest[0] } : { target: rest[0] }),
+						...(typeof flags.label === "string" ? { label: flags.label } : {}),
+						...(typeof flags.command === "string" ? { command: flags.command } : {}),
+						...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
+						...(typeof flags.description === "string" ? { description: flags.description } : {}),
+						...(flags.maestro ? { maestro: true } : {}),
+						...(flags.chat ? { chat: true } : {}),
+						...(typeof flags.account === "string" ? { account: flags.account } : {}),
+					},
+				};
+			}
+			return { action: "preset", subaction: sub, params: { ...(rest[0] ? { target: rest[0] } : {}) } };
+		}
+
+		case "role": {
+			if (sub === "create") {
+				return {
+					action: "role",
+					subaction: "create",
+					params: {
+						...baseParams,
+						name: rest[0],
+						prompt: rest.slice(1).join(" "),
+						...(typeof flags.id === "string" ? { id: flags.id } : {}),
+						...(typeof flags.scope === "string" ? { scope: flags.scope } : {}),
+					},
+				};
+			}
+			if (sub === "write") {
+				return { action: "role", subaction: "write", params: { target: rest[0], prompt: rest.slice(1).join(" ") } };
+			}
+			if (sub === "edit") {
+				return { action: "role", subaction: "edit", params: { target: rest[0], oldText: rest[1], newText: rest[2] } };
+			}
+			if (sub === "assign") {
+				return { action: "role", subaction: "assign", params: { ...baseParams, target: rest[0], node: rest[1] ?? "me" } };
+			}
+			return { action: "role", subaction: sub, params: { ...(rest[0] ? { target: rest[0] } : {}) } };
+		}
+
 		default:
 			return { action: action ?? "", subaction: sub, params: baseParams };
 	}
@@ -513,7 +958,7 @@ function sendRequest(socketPath, payload) {
 		const timer = setTimeout(() => {
 			socket.destroy();
 			reject(new Error("Tempo esgotado aguardando resposta do Orquestra."));
-		}, 15_000);
+		}, 65_000);
 		timer.unref();
 
 		socket.on("connect", () => {
@@ -561,7 +1006,14 @@ async function main() {
 	const callerNodeId =
 		(typeof flags.node === "string" ? flags.node : undefined) ?? process.env.ORQUESTRA_NODE_ID;
 
-	const req = buildRequest(positionals, flags);
+	let req;
+	try {
+		req = buildRequest(positionals, flags);
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		process.stderr.write(`Erro ao montar requisição: ${msg}\n`);
+		process.exit(1);
+	}
 	if (callerNodeId) req.callerNodeId = callerNodeId;
 
 	try {

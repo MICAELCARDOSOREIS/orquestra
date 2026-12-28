@@ -1,8 +1,14 @@
 import {
 	BarChart2,
+	ChevronDown,
+	ChevronRight,
+	Copy,
 	Folder,
+	FolderOpen,
 	GitBranch,
 	Pencil,
+	Pin,
+	PinOff,
 	Plus,
 	PowerOff,
 	Search,
@@ -20,6 +26,8 @@ const FLOOR_DOT: Record<FloorStatusState, string> = {
 	done: "#34d399",
 };
 
+const SPACE_COLORS = ["#e879a0", "#60a5fa", "#34d399", "#f59e0b", "#a855f7", "#38bdf8"];
+
 interface SidebarProps {
 	spaces: readonly Space[];
 	activeSpaceId: string;
@@ -28,10 +36,14 @@ interface SidebarProps {
 	activePtys: Readonly<Record<string, ActivePtyInfo>>;
 	onSelectSpace: (spaceId: string) => void;
 	onCreateSpace: () => void;
+	onEditSpace?: (spaceId: string, patch: { name?: string; color?: string }) => void;
+	onDeleteSpace?: (spaceId: string) => void;
 	onSelectWorkspace: (workspaceId: string) => void;
 	onSelectFloor: (workspaceId: string, floorId: string) => void;
 	onOpenNewWorkspace: () => void;
 	onRenameWorkspace: (workspaceId: string, nextName: string) => void;
+	onTogglePinWorkspace?: (workspaceId: string) => void;
+	onDuplicateWorkspace?: (workspaceId: string) => void;
 	onDeleteWorkspace: (workspaceId: string) => void;
 	onUnloadWorkspace: (workspaceId: string) => void;
 }
@@ -44,16 +56,23 @@ export function Sidebar({
 	activePtys,
 	onSelectSpace,
 	onCreateSpace,
+	onEditSpace,
+	onDeleteSpace,
 	onSelectWorkspace,
 	onSelectFloor,
 	onOpenNewWorkspace,
 	onRenameWorkspace,
+	onTogglePinWorkspace,
+	onDuplicateWorkspace,
 	onDeleteWorkspace,
 	onUnloadWorkspace,
 }: SidebarProps) {
 	const [query, setQuery] = useState("");
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const [renameDraft, setRenameDraft] = useState("");
+	const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+	const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
+	const [spaceNameDraft, setSpaceNameDraft] = useState("");
 
 	const filtered = workspaces.filter((ws) => {
 		if (ws.spaceId !== activeSpaceId) return false;
@@ -62,14 +81,238 @@ export function Sidebar({
 		return (
 			ws.name.toLowerCase().includes(q) ||
 			ws.rootDir.toLowerCase().includes(q) ||
-			(ws.groupName?.toLowerCase().includes(q) ?? false)
+			(ws.groupName?.toLowerCase().includes(q) ?? false) ||
+			(ws.folderName?.toLowerCase().includes(q) ?? false)
 		);
 	});
+
+	const pinnedList = filtered.filter((ws) => ws.pinned);
+	const unpinned = filtered.filter((ws) => !ws.pinned);
+
+	// Agrupa não-fixados por groupName (ou raiz)
+	const rootItems = unpinned.filter((ws) => !ws.groupName);
+	const groupMap = new Map<string, Workspace[]>();
+	for (const ws of unpinned) {
+		if (!ws.groupName) continue;
+		const bucket = groupMap.get(ws.groupName) ?? [];
+		bucket.push(ws);
+		groupMap.set(ws.groupName, bucket);
+	}
 
 	const countLivePtys = (workspaceId: string): number =>
 		Object.values(activePtys).filter((p) => p.workspaceId === workspaceId).length;
 
 	const totalLivePtys = Object.keys(activePtys).length;
+
+	const renderWorkspaceRow = (ws: Workspace) => {
+		const live = countLivePtys(ws.id);
+		const termCount = ws.nodes.filter((n) => n.kind === "terminal").length;
+		const isActive = ws.id === activeWorkspaceId;
+		const isRenaming = renamingId === ws.id;
+		const showFloors = isActive && (ws.floors.length > 1 || ws.floors.some((f) => f.statusText));
+
+		return (
+			<div key={ws.id} role="listitem">
+				<div
+					className={`workspace-item ${isActive ? "active" : ""}`}
+					onClick={() => {
+						if (!isRenaming) onSelectWorkspace(ws.id);
+					}}
+					onKeyDown={(e) => {
+						if (!isRenaming && (e.key === "Enter" || e.key === " ")) {
+							e.preventDefault();
+							onSelectWorkspace(ws.id);
+						}
+					}}
+					tabIndex={0}
+				>
+					<Folder
+						size={15}
+						style={{ color: ws.folderColor ?? "#e879a0", flexShrink: 0 }}
+						aria-hidden="true"
+					/>
+					<div className="workspace-meta">
+						{isRenaming ? (
+							<input
+								type="text"
+								className="inline-title-input"
+								style={{ width: "100%" }}
+								value={renameDraft}
+								autoFocus
+								onClick={(e) => e.stopPropagation()}
+								onChange={(e) => setRenameDraft(e.target.value)}
+								onBlur={() => {
+									if (renameDraft.trim()) onRenameWorkspace(ws.id, renameDraft.trim());
+									setRenamingId(null);
+								}}
+								onKeyDown={(e) => {
+									e.stopPropagation();
+									if (e.key === "Enter") {
+										if (renameDraft.trim()) onRenameWorkspace(ws.id, renameDraft.trim());
+										setRenamingId(null);
+									} else if (e.key === "Escape") {
+										setRenamingId(null);
+									}
+								}}
+							/>
+						) : (
+							<>
+								<div className="workspace-name" title={ws.rootDir}>
+									{ws.name}
+								</div>
+								{ws.folderName && (
+									<div className="workspace-sublabel">
+										<FolderOpen size={10} /> {ws.folderName}
+									</div>
+								)}
+							</>
+						)}
+					</div>
+
+					<div className="workspace-actions" onClick={(e) => e.stopPropagation()}>
+						{onTogglePinWorkspace && (
+							<button
+								type="button"
+								className="icon-btn"
+								title={ws.pinned ? "Desafixar" : "Fixar no topo"}
+								aria-label={ws.pinned ? `Desafixar ${ws.name}` : `Fixar ${ws.name}`}
+								onClick={() => onTogglePinWorkspace(ws.id)}
+							>
+								{ws.pinned ? <PinOff size={12} /> : <Pin size={12} />}
+							</button>
+						)}
+						{onDuplicateWorkspace && (
+							<button
+								type="button"
+								className="icon-btn"
+								title="Clonar layout do workspace"
+								aria-label={`Clonar ${ws.name}`}
+								onClick={() => onDuplicateWorkspace(ws.id)}
+							>
+								<Copy size={12} />
+							</button>
+						)}
+						{live > 0 && !isActive && (
+							<button
+								type="button"
+								className="icon-btn"
+								title="Descarregar terminais (economizar RAM)"
+								aria-label={`Descarregar ${ws.name}`}
+								onClick={() => onUnloadWorkspace(ws.id)}
+							>
+								<PowerOff size={12} />
+							</button>
+						)}
+						<button
+							type="button"
+							className="icon-btn"
+							title="Renomear"
+							aria-label={`Renomear ${ws.name}`}
+							onClick={() => {
+								setRenamingId(ws.id);
+								setRenameDraft(ws.name);
+							}}
+						>
+							<Pencil size={12} />
+						</button>
+						{workspaces.length > 1 && (
+							<button
+								type="button"
+								className="icon-btn danger"
+								title="Excluir"
+								aria-label={`Excluir ${ws.name}`}
+								onClick={() => onDeleteWorkspace(ws.id)}
+							>
+								<Trash2 size={12} />
+							</button>
+						)}
+					</div>
+
+					<span
+						className="workspace-count"
+						title={`${live} ativo(s) de ${termCount} terminal(is)`}
+					>
+						<Terminal size={12} aria-hidden="true" />
+						{live > 0 ? live : termCount}
+					</span>
+				</div>
+
+				{showFloors && (
+					<div
+						style={{
+							paddingLeft: 18,
+							paddingTop: 2,
+							display: "flex",
+							flexDirection: "column",
+							gap: 2,
+						}}
+					>
+						{ws.floors.map((floor) => {
+							const activeFloor = floor.id === ws.activeFloorId;
+							return (
+								<button
+									key={floor.id}
+									type="button"
+									onClick={() => onSelectFloor(ws.id, floor.id)}
+									style={{
+										display: "flex",
+										alignItems: "center",
+										gap: 6,
+										width: "100%",
+										padding: "4px 8px",
+										borderRadius: 7,
+										border: "none",
+										background: activeFloor ? "rgba(59, 130, 246, 0.14)" : "transparent",
+										color: activeFloor ? "var(--text-primary)" : "var(--text-secondary)",
+										fontSize: 11.5,
+										textAlign: "left",
+									}}
+								>
+									<span
+										style={{
+											width: 6,
+											height: 6,
+											borderRadius: "50%",
+											background: FLOOR_DOT[floor.statusState],
+											flexShrink: 0,
+										}}
+									/>
+									<GitBranch size={11} style={{ opacity: 0.7, flexShrink: 0 }} />
+									<span
+										style={{
+											flex: 1,
+											overflow: "hidden",
+											textOverflow: "ellipsis",
+											whiteSpace: "nowrap",
+										}}
+									>
+										{floor.name}
+										{floor.unloaded ? " (adormecido)" : ""}
+									</span>
+									{floor.statusText && (
+										<span
+											style={{
+												fontSize: 10,
+												color: "var(--text-muted)",
+												maxWidth: 80,
+												overflow: "hidden",
+												textOverflow: "ellipsis",
+												whiteSpace: "nowrap",
+											}}
+										>
+											{floor.statusText}
+										</span>
+									)}
+								</button>
+							);
+						})}
+					</div>
+				)}
+			</div>
+		);
+	};
+
+	const activeSpace = spaces.find((s) => s.id === activeSpaceId);
 
 	return (
 		<aside className="sidebar" aria-label="Espaços de trabalho">
@@ -79,7 +322,7 @@ export function Sidebar({
 					<input
 						type="search"
 						className="search-input"
-						placeholder="Filtrar"
+						placeholder="Filtrar (Ctrl+K)"
 						aria-label="Filtrar workspaces"
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
@@ -96,7 +339,7 @@ export function Sidebar({
 				</button>
 			</div>
 
-			{spaces.length > 1 && (
+			{spaces.length >= 1 && (
 				<div className="spaces-bar" role="tablist" aria-label="Espaços">
 					{spaces.map((space) => (
 						<button
@@ -106,6 +349,12 @@ export function Sidebar({
 							aria-selected={space.id === activeSpaceId}
 							className={`space-chip ${space.id === activeSpaceId ? "active" : ""}`}
 							onClick={() => onSelectSpace(space.id)}
+							onDoubleClick={() => {
+								if (!onEditSpace) return;
+								setEditingSpaceId(space.id);
+								setSpaceNameDraft(space.name);
+							}}
+							title="Clique duplo para editar este espaço"
 						>
 							<span className="space-dot" style={{ background: space.color }} />
 							<span>{space.name}</span>
@@ -114,168 +363,111 @@ export function Sidebar({
 				</div>
 			)}
 
-			<div className="sidebar-section-label">ESPAÇOS DE TRABALHO</div>
+			{editingSpaceId && activeSpace && editingSpaceId === activeSpace.id && onEditSpace && (
+				<div className="space-edit-popover">
+					<input
+						type="text"
+						className="inline-title-input"
+						style={{ width: "100%" }}
+						value={spaceNameDraft}
+						autoFocus
+						onChange={(e) => setSpaceNameDraft(e.target.value)}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && spaceNameDraft.trim()) {
+								onEditSpace(activeSpace.id, { name: spaceNameDraft.trim() });
+								setEditingSpaceId(null);
+							} else if (e.key === "Escape") {
+								setEditingSpaceId(null);
+							}
+						}}
+					/>
+					<div className="space-edit-row">
+						<div className="color-dot-row">
+							{SPACE_COLORS.map((c) => (
+								<button
+									key={c}
+									type="button"
+									className={`color-dot-btn ${activeSpace.color === c ? "active" : ""}`}
+									style={{ background: c }}
+									onClick={() => onEditSpace(activeSpace.id, { color: c })}
+								/>
+							))}
+						</div>
+						<div style={{ display: "flex", gap: 4 }}>
+							{spaces.length > 1 && onDeleteSpace && (
+								<button
+									type="button"
+									className="icon-btn danger"
+									title="Excluir espaço"
+									onClick={() => {
+										onDeleteSpace(activeSpace.id);
+										setEditingSpaceId(null);
+									}}
+								>
+									<Trash2 size={12} />
+								</button>
+							)}
+							<button
+								type="button"
+								className="btn"
+								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+								onClick={() => {
+									if (spaceNameDraft.trim()) {
+										onEditSpace(activeSpace.id, { name: spaceNameDraft.trim() });
+									}
+									setEditingSpaceId(null);
+								}}
+							>
+								OK
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
 
 			<div className="workspace-list" role="list">
+				{pinnedList.length > 0 && (
+					<>
+						<div className="sidebar-section-label">FIXADOS</div>
+						{pinnedList.map(renderWorkspaceRow)}
+					</>
+				)}
+
+				<div className="sidebar-section-label">ESPAÇOS DE TRABALHO</div>
+
 				{filtered.length === 0 ? (
 					<div style={{ padding: "12px 10px", color: "var(--text-muted)", fontSize: 12 }}>
 						{query.trim() ? "Nenhum workspace encontrado." : "Nenhum workspace neste espaço."}
 					</div>
 				) : (
-					filtered.map((ws) => {
-						const live = countLivePtys(ws.id);
-						const termCount = ws.nodes.filter((n) => n.kind === "terminal").length;
-						const isActive = ws.id === activeWorkspaceId;
-						const isRenaming = renamingId === ws.id;
-						const showFloors =
-							isActive && (ws.floors.length > 1 || ws.floors.some((f) => f.statusText));
+					<>
+						{rootItems.map(renderWorkspaceRow)}
 
-						return (
-							<div key={ws.id} role="listitem">
-								<div
-									className={`workspace-item ${isActive ? "active" : ""}`}
-									onClick={() => {
-										if (!isRenaming) onSelectWorkspace(ws.id);
-									}}
-									onKeyDown={(e) => {
-										if (!isRenaming && (e.key === "Enter" || e.key === " ")) {
-											e.preventDefault();
-											onSelectWorkspace(ws.id);
+						{[...groupMap.entries()].map(([groupName, groupItems]) => {
+							const collapsed = Boolean(collapsedGroups[groupName]);
+							return (
+								<div key={groupName} className="sidebar-group">
+									<button
+										type="button"
+										className="sidebar-group-header"
+										onClick={() =>
+											setCollapsedGroups((prev) => ({
+												...prev,
+												[groupName]: !prev[groupName],
+											}))
 										}
-									}}
-									tabIndex={0}
-								>
-									<Folder
-										size={15}
-										style={{ color: ws.folderColor ?? "#e879a0", flexShrink: 0 }}
-										aria-hidden="true"
-									/>
-									<div className="workspace-meta">
-										{isRenaming ? (
-											<input
-												type="text"
-												className="inline-title-input"
-												style={{ width: "100%" }}
-												value={renameDraft}
-												autoFocus
-												onClick={(e) => e.stopPropagation()}
-												onChange={(e) => setRenameDraft(e.target.value)}
-												onBlur={() => {
-													if (renameDraft.trim()) onRenameWorkspace(ws.id, renameDraft.trim());
-													setRenamingId(null);
-												}}
-												onKeyDown={(e) => {
-													e.stopPropagation();
-													if (e.key === "Enter") {
-														if (renameDraft.trim()) onRenameWorkspace(ws.id, renameDraft.trim());
-														setRenamingId(null);
-													} else if (e.key === "Escape") {
-														setRenamingId(null);
-													}
-												}}
-											/>
-										) : (
-											<div className="workspace-name" title={ws.rootDir}>
-												{ws.name}
-											</div>
-										)}
-									</div>
-
-									<div className="workspace-actions" onClick={(e) => e.stopPropagation()}>
-										{live > 0 && !isActive && (
-											<button
-												type="button"
-												className="icon-btn"
-												title="Descarregar terminais (economizar RAM)"
-												aria-label={`Descarregar ${ws.name}`}
-												onClick={() => onUnloadWorkspace(ws.id)}
-											>
-												<PowerOff size={12} />
-											</button>
-										)}
-										<button
-											type="button"
-											className="icon-btn"
-											title="Renomear"
-											aria-label={`Renomear ${ws.name}`}
-											onClick={() => {
-												setRenamingId(ws.id);
-												setRenameDraft(ws.name);
-											}}
-										>
-											<Pencil size={12} />
-										</button>
-										{workspaces.length > 1 && (
-											<button
-												type="button"
-												className="icon-btn danger"
-												title="Excluir"
-												aria-label={`Excluir ${ws.name}`}
-												onClick={() => onDeleteWorkspace(ws.id)}
-											>
-												<Trash2 size={12} />
-											</button>
-										)}
-									</div>
-
-									<span
-										className="workspace-count"
-										title={`${live} ativo(s) de ${termCount} terminal(is)`}
 									>
-										<Terminal size={12} aria-hidden="true" />
-										{live > 0 ? live : termCount}
-									</span>
+										{collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+										<span>{groupName}</span>
+										<span className="sidebar-group-count">{groupItems.length}</span>
+									</button>
+									{!collapsed && (
+										<div className="sidebar-group-body">{groupItems.map(renderWorkspaceRow)}</div>
+									)}
 								</div>
-
-								{showFloors && (
-									<div style={{ paddingLeft: 18, paddingTop: 2, display: "flex", flexDirection: "column", gap: 2 }}>
-										{ws.floors.map((floor) => {
-											const activeFloor = floor.id === ws.activeFloorId;
-											return (
-												<button
-													key={floor.id}
-													type="button"
-													onClick={() => onSelectFloor(ws.id, floor.id)}
-													style={{
-														display: "flex",
-														alignItems: "center",
-														gap: 6,
-														width: "100%",
-														padding: "4px 8px",
-														borderRadius: 7,
-														border: "none",
-														background: activeFloor ? "rgba(59, 130, 246, 0.14)" : "transparent",
-														color: activeFloor ? "var(--text-primary)" : "var(--text-secondary)",
-														fontSize: 11.5,
-														textAlign: "left",
-													}}
-												>
-													<span
-														style={{
-															width: 6,
-															height: 6,
-															borderRadius: "50%",
-															background: FLOOR_DOT[floor.statusState],
-															flexShrink: 0,
-														}}
-													/>
-													<GitBranch size={11} style={{ opacity: 0.7, flexShrink: 0 }} />
-													<span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-														{floor.name}
-													</span>
-													{floor.statusText && (
-														<span style={{ fontSize: 10, color: "var(--text-muted)", maxWidth: 80, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-															{floor.statusText}
-														</span>
-													)}
-												</button>
-											);
-										})}
-									</div>
-								)}
-							</div>
-						);
-					})
+							);
+						})}
+					</>
 				)}
 			</div>
 

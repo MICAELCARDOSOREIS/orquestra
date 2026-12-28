@@ -19,7 +19,10 @@ export interface CreateFloorWorktreeOptions {
 	rootDir: string;
 	name: string;
 	branch?: string;
+	existingBranch?: boolean;
 	noGit?: boolean;
+	copyMode?: boolean;
+	dirPath?: string;
 	baseDir?: string;
 }
 
@@ -28,12 +31,18 @@ export interface LandFloorWorktreeOptions {
 	floor: Floor;
 	intoBranch?: string;
 	deleteBranch?: boolean;
+	keepFloor?: boolean;
+	callerFloorId?: string;
+	groundFloorId?: string;
 }
 
 export interface DeleteFloorWorktreeOptions {
 	rootDir: string;
 	floor: Floor;
 	keepBranch?: boolean;
+	keepFolder?: boolean;
+	callerFloorId?: string;
+	groundFloorId?: string;
 }
 
 export function slugifyFloorName(name: string): string {
@@ -111,6 +120,39 @@ async function allocateUniqueDir(baseDir: string, slug: string): Promise<string>
 	return path.join(baseDir, `${slug}-${crypto.randomBytes(3).toString("hex")}`);
 }
 
+async function copyEnvFiles(fromDir: string, toDir: string): Promise<void> {
+	for (const envName of [".env", ".env.local"]) {
+		const src = path.join(fromDir, envName);
+		const dest = path.join(toDir, envName);
+		try {
+			const stat = await fs.stat(src);
+			if (stat.isFile()) {
+				const destExists = await fs
+					.stat(dest)
+					.then(() => true)
+					.catch(() => false);
+				if (!destExists) {
+					await fs.copyFile(src, dest);
+				}
+			}
+		} catch {
+			// Arquivo .env opcional não existe
+		}
+	}
+}
+
+function isCallerBlockedOutsideGround(callerFloorId?: string, groundFloorId?: string): boolean {
+	if (!callerFloorId) return false;
+	if (groundFloorId) return callerFloorId !== groundFloorId;
+	return callerFloorId !== "floor-ground" && !callerFloorId.startsWith("floor-ground-");
+}
+
+async function safeSwitchBranch(cwd: string, targetBranch: string): Promise<{ ok: true; stdout: string } | { ok: false; error: string }> {
+	const sw = await runGit(cwd, ["switch", targetBranch]);
+	if (sw.ok) return sw;
+	return runGit(cwd, ["checkout", targetBranch, "--"]);
+}
+
 export async function createFloorWorktree(
 	opts: CreateFloorWorktreeOptions,
 ): Promise<FloorActionResult> {
@@ -123,12 +165,59 @@ export async function createFloorWorktree(
 	const rootDir = path.resolve(opts.rootDir);
 	const baseDir = opts.baseDir ? path.resolve(opts.baseDir) : path.join(rootDir, FLOORS_DIR_NAME);
 	const floorId = `floor-${slug}-${crypto.randomBytes(3).toString("hex")}`;
+	const customDir = opts.dirPath?.trim() ? path.resolve(opts.dirPath.trim()) : undefined;
+
+	if (opts.copyMode) {
+		const dirPath = customDir ?? (await allocateUniqueDir(baseDir, slug));
+		const floorsRoot = path.join(rootDir, FLOORS_DIR_NAME);
+		const relToRoot = path.relative(rootDir, dirPath);
+		const insideRoot = relToRoot !== "" && !relToRoot.startsWith("..") && !path.isAbsolute(relToRoot);
+		const relToFloors = path.relative(floorsRoot, dirPath);
+		const insideFloors = relToFloors !== "" && !relToFloors.startsWith("..") && !path.isAbsolute(relToFloors);
+		if (dirPath === rootDir || (insideRoot && !insideFloors)) {
+			return {
+				ok: false,
+				error: "Em modo cópia, 'dirPath' não pode ser a própria raiz nem subpasta direta fora de .orquestra-floors.",
+			};
+		}
+		if (!opts.baseDir && !customDir) {
+			await ensureLocalGitExclude(rootDir);
+		}
+		await fs.mkdir(dirPath, { recursive: true });
+		const entries = await fs.readdir(rootDir, { withFileTypes: true });
+		for (const entry of entries) {
+			if (entry.name === FLOORS_DIR_NAME) continue;
+			const src = path.join(rootDir, entry.name);
+			const dest = path.join(dirPath, entry.name);
+			if (path.resolve(dest) === path.resolve(src)) continue;
+			await fs.cp(src, dest, { recursive: true });
+		}
+		await copyEnvFiles(rootDir, dirPath);
+		await fs.writeFile(path.join(dirPath, ".orquestra-floor-marker"), floorId, "utf8").catch(() => {});
+		const floor: Floor = {
+			id: floorId,
+			name,
+			dirPath,
+			branch: opts.branch?.trim(),
+			isWorktree: false,
+			isGround: false,
+			statusState: "idle",
+			statusText: "",
+		};
+		return {
+			ok: true,
+			floor,
+			message: `Floor '${name}' criado em cópia isolada em ${dirPath}.`,
+		};
+	}
 
 	const useGit = !opts.noGit && (await isGitRepo(rootDir));
 
 	if (!useGit) {
-		const dirPath = await allocateUniqueDir(baseDir, slug);
+		const dirPath = customDir ?? (await allocateUniqueDir(baseDir, slug));
 		await fs.mkdir(dirPath, { recursive: true });
+		await copyEnvFiles(rootDir, dirPath);
+		await fs.writeFile(path.join(dirPath, ".orquestra-floor-marker"), floorId, "utf8").catch(() => {});
 		const floor: Floor = {
 			id: floorId,
 			name,
@@ -150,12 +239,19 @@ export async function createFloorWorktree(
 		return { ok: false, error: `Nome de branch inválido: '${branch}'.` };
 	}
 
-	if (!opts.baseDir) {
+	if (!opts.baseDir && !customDir) {
 		await ensureLocalGitExclude(rootDir);
 	}
 
-	const dirPath = await allocateUniqueDir(baseDir, slug);
+	const dirPath = customDir ?? (await allocateUniqueDir(baseDir, slug));
+	if (customDir) {
+		await fs.mkdir(path.dirname(customDir), { recursive: true });
+	}
 	const branchExists = (await runGit(rootDir, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).ok;
+
+	if (opts.existingBranch && !branchExists) {
+		return { ok: false, error: `Branch existente '${branch}' não encontrada.` };
+	}
 
 	const addArgs = branchExists
 		? ["worktree", "add", dirPath, branch]
@@ -165,6 +261,8 @@ export async function createFloorWorktree(
 	if (!addRes.ok) {
 		return { ok: false, error: `Falha ao criar worktree Git: ${addRes.error}` };
 	}
+
+	await copyEnvFiles(rootDir, dirPath);
 
 	const floor: Floor = {
 		id: floorId,
@@ -188,6 +286,9 @@ export async function landFloorWorktree(
 	opts: LandFloorWorktreeOptions,
 ): Promise<FloorActionResult> {
 	const { floor } = opts;
+	if (isCallerBlockedOutsideGround(opts.callerFloorId, opts.groundFloorId)) {
+		return { ok: false, error: "Operação bloqueada: apenas agentes no Ground podem fazer land de floors." };
+	}
 	if (floor.isGround) {
 		return { ok: false, error: "Não é possível fazer land do floor principal (Ground)." };
 	}
@@ -246,7 +347,7 @@ export async function landFloorWorktree(
 	}
 
 	if (targetBranch !== currentBranch) {
-		const switchRes = await runGit(rootDir, ["checkout", targetBranch]);
+		const switchRes = await safeSwitchBranch(rootDir, targetBranch);
 		if (!switchRes.ok) {
 			return { ok: false, error: `Falha ao alternar para '${targetBranch}': ${switchRes.error}` };
 		}
@@ -264,13 +365,17 @@ export async function landFloorWorktree(
 		return { ok: false, error: `Conflito ao mesclar '${floor.branch}' em '${targetBranch}': ${mergeRes.error}` };
 	}
 
-	const removeRes = await runGit(rootDir, ["worktree", "remove", floorDir]);
-	if (!removeRes.ok) {
-		await runGit(rootDir, ["worktree", "remove", "--force", floorDir]);
+	let worktreeRemoved = false;
+	if (!opts.keepFloor) {
+		const removeRes = await runGit(rootDir, ["worktree", "remove", floorDir]);
+		if (!removeRes.ok) {
+			await runGit(rootDir, ["worktree", "remove", "--force", floorDir]);
+		}
+		await runGit(rootDir, ["worktree", "prune"]);
+		worktreeRemoved = true;
 	}
-	await runGit(rootDir, ["worktree", "prune"]);
 
-	if (opts.deleteBranch) {
+	if (opts.deleteBranch && !opts.keepFloor) {
 		await runGit(rootDir, ["branch", "-d", floor.branch]);
 	}
 
@@ -283,6 +388,7 @@ export async function landFloorWorktree(
 	return {
 		ok: true,
 		floor: updated,
+		worktreeRemoved,
 		message: `Floor '${floor.name}' mesclado em '${targetBranch}'.`,
 	};
 }
@@ -291,6 +397,9 @@ export async function deleteFloorWorktree(
 	opts: DeleteFloorWorktreeOptions,
 ): Promise<FloorActionResult> {
 	const { floor } = opts;
+	if (isCallerBlockedOutsideGround(opts.callerFloorId, opts.groundFloorId)) {
+		return { ok: false, error: "Operação bloqueada: apenas agentes no Ground podem remover floors." };
+	}
 	if (floor.isGround) {
 		return { ok: false, error: "Não é possível remover o floor principal (Ground)." };
 	}
@@ -301,23 +410,51 @@ export async function deleteFloorWorktree(
 		return { ok: false, error: "Operação bloqueada: diretório do floor coincide com a raiz do workspace." };
 	}
 
+	let worktreeRemoved = false;
+	if (opts.keepFolder) {
+		return {
+			ok: true,
+			floor,
+			worktreeRemoved: false,
+			message: `Floor '${floor.name}' removido do estado mantendo a pasta ${floorDir}.`,
+		};
+	}
+
+	const floorsRoot = path.join(rootDir, FLOORS_DIR_NAME);
+	const relToFloors = path.relative(floorsRoot, floorDir);
+	const isInsideFloorsDir =
+		relToFloors !== "" && !relToFloors.startsWith("..") && !path.isAbsolute(relToFloors);
+	const hasFloorMarker = await fs
+		.access(path.join(floorDir, ".orquestra-floor-marker"))
+		.then(() => true)
+		.catch(() => false);
+
 	if (floor.isWorktree) {
 		const rmRes = await runGit(rootDir, ["worktree", "remove", "--force", floorDir]);
-		if (!rmRes.ok) {
+		if (!rmRes.ok && (isInsideFloorsDir || hasFloorMarker)) {
 			await fs.rm(floorDir, { recursive: true, force: true });
 		}
 		await runGit(rootDir, ["worktree", "prune"]);
+		worktreeRemoved = true;
 
 		if (!opts.keepBranch && floor.branch && isValidBranchName(floor.branch)) {
 			await runGit(rootDir, ["branch", "-D", floor.branch]);
 		}
 	} else {
+		if (!isInsideFloorsDir && !hasFloorMarker) {
+			return {
+				ok: false,
+				error: `Operação bloqueada: recusando apagar pasta externa não gerenciada (${floorDir}). Use --keep-folder.`,
+			};
+		}
 		await fs.rm(floorDir, { recursive: true, force: true });
+		worktreeRemoved = true;
 	}
 
 	return {
 		ok: true,
 		floor,
+		worktreeRemoved,
 		message: `Floor '${floor.name}' removido.`,
 	};
 }

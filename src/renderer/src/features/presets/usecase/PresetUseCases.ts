@@ -6,7 +6,11 @@ import {
 	type TerminalPresetId,
 } from "../../../../../shared/types.ts";
 import { DomainError, ValidationError } from "../../../shared/errors/domain-errors.ts";
-import { validatePresetFields, validateRoleFields } from "../model/preset-model.ts";
+import {
+	generatePresetSlug,
+	validatePresetFields,
+	validateRoleFields,
+} from "../model/preset-model.ts";
 import type {
 	CreateRoleInput,
 	IPresetUseCases,
@@ -33,13 +37,25 @@ export class PresetUseCases implements IPresetUseCases {
 		const error = validatePresetFields(input);
 		if (error) throw new ValidationError(error);
 
+		const explicitId = input.id?.trim();
+		const id = explicitId
+			? explicitId.toLowerCase()
+			: generatePresetSlug(
+					input.label,
+					state.presets.map((p) => p.id),
+				);
+
+		const account = input.account?.trim();
 		const preset: TerminalPreset = {
-			id: input.id,
+			id,
 			label: input.label.trim(),
 			command: input.command.trim(),
 			accent: input.accent.trim().toLowerCase(),
 			description: input.description?.trim() ?? "",
 			...(input.maestro ? { maestro: true } : {}),
+			...(input.chat ? { chat: true } : {}),
+			quickStart: input.quickStart !== false,
+			...(account ? { account } : {}),
 		};
 
 		const exists = state.presets.some((p) => p.id === preset.id);

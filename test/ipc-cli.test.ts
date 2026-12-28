@@ -107,6 +107,10 @@ async function createTestHarness() {
 	const stateFile = path.join(dir, "state.json");
 	const store = new WorkspaceStore(stateFile, repoDir);
 	let state = createDefaultState(repoDir);
+	const initialTerm = state.workspaces[0]?.nodes.find((n) => n.id === "term-inicial");
+	if (initialTerm && initialTerm.kind === "terminal") {
+		initialTerm.maestro = true;
+	}
 	await store.save(state);
 
 	let nextPid = 2000;
@@ -137,6 +141,9 @@ async function createTestHarness() {
 		},
 	});
 
+	const portalCalls: Array<{ nodeId: string; verb: string; args: Record<string, unknown> }> = [];
+	const syncedRoles: Array<{ workspaceRoot: string; roleName: string }> = [];
+
 	const socketPath = path.join(dir, "orq.sock");
 	const server = new IpcSocketServer({
 		socketPath,
@@ -149,6 +156,14 @@ async function createTestHarness() {
 		notify: (title, body) => {
 			notifications.push({ title, body });
 		},
+		executePortalCommand: async (nodeId, verb, args) => {
+			portalCalls.push({ nodeId, verb, args });
+			return { ok: true, data: { verb, echoed: true } };
+		},
+		syncRoleFiles: async (workspaceRoot, role) => {
+			syncedRoles.push({ workspaceRoot, roleName: role.name });
+			return path.join(workspaceRoot, "AGENTS.md");
+		},
 	});
 	await server.start();
 
@@ -160,6 +175,8 @@ async function createTestHarness() {
 		ptyManager,
 		ptys,
 		notifications,
+		portalCalls,
+		syncedRoles,
 		getState: () => state,
 		async cleanup() {
 			await server.close();
@@ -199,7 +216,7 @@ test("IpcSocketServer cria socket Unix 0600, valida JSON e expõe todas as açõ
 		const asked = await sendNdjson(h.socketPath, {
 			action: "ask",
 			callerNodeId: "term-inicial",
-			params: { target: "Agente QA", prompt: "rodar testes" },
+			params: { target: "Agente QA", prompt: "rodar testes", noWait: true },
 		});
 		assert.equal(asked.ok, true);
 
@@ -326,6 +343,7 @@ test("IpcSocketServer cria socket Unix 0600, valida JSON e expõe todas as açõ
 		const wsCreated = await sendNdjson(h.socketPath, {
 			action: "workspace",
 			subaction: "create",
+			callerNodeId: "term-inicial",
 			params: { name: "Secundario", rootDir: h.repoDir },
 		});
 		assert.equal(wsCreated.ok, true);
@@ -376,6 +394,7 @@ test("IpcSocketServer cria socket Unix 0600, valida JSON e expõe todas as açõ
 		const floorLand = await sendNdjson(h.socketPath, {
 			action: "floor",
 			subaction: "land",
+			callerNodeId: "term-inicial",
 			params: { target: floorId },
 		});
 		assert.equal(floorLand.ok, true);
@@ -389,6 +408,7 @@ test("IpcSocketServer cria socket Unix 0600, valida JSON e expõe todas as açõ
 		const floorDel = await sendNdjson(h.socketPath, {
 			action: "floor",
 			subaction: "delete",
+			callerNodeId: "term-inicial",
 			params: { target: floor2Id },
 		});
 		assert.equal(floorDel.ok, true);
@@ -427,7 +447,7 @@ test("IpcSocketServer cria socket Unix 0600, valida JSON e expõe todas as açõ
 		assert.equal((routineList.data as { routines: unknown[] }).routines.length, 1);
 
 		assert.equal(
-			(await sendNdjson(h.socketPath, { action: "routine", subaction: "delete", params: { target: routineId } })).ok,
+			(await sendNdjson(h.socketPath, { action: "routine", subaction: "delete", callerNodeId: "term-inicial", params: { target: routineId } })).ok,
 			true,
 		);
 
@@ -460,6 +480,7 @@ test("IpcSocketServer cria socket Unix 0600, valida JSON e expõe todas as açõ
 		// dismiss agente recrutado
 		const dismissed = await sendNdjson(h.socketPath, {
 			action: "dismiss",
+			callerNodeId: "term-inicial",
 			params: { target: recruitedId },
 		});
 		assert.equal(dismissed.ok, true);
@@ -504,6 +525,335 @@ test("bin/orquestra-cli.mjs exibe --help em português e conversa com o socket r
 		const routineRun = await runCli(["routine", "run", "Ping", "--json"], env);
 		assert.equal(routineRun.exitCode, 0, routineRun.stderr);
 		assert.deepEqual(h.notifications.at(-1), { title: "Ping", body: "echo ok" });
+
+		const debugRes = await runCli(["debug", "--json"], env);
+		assert.equal(debugRes.exitCode, 0, debugRes.stderr);
+		const parsedDebug = JSON.parse(debugRes.stdout) as { ok: boolean; data: { status: string; socketPath: string } };
+		assert.equal(parsedDebug.data.status, "ok");
+		assert.equal(parsedDebug.data.socketPath, h.socketPath);
+	} finally {
+		await h.cleanup();
+	}
+});
+
+test("Onda 2 IPC: Maestro guard, ask sincrono/batch, say/recall, band, stacks, preset/role/space, recruit --replace, arrange --map e debug", async () => {
+	const h = await createTestHarness();
+	try {
+		// 1. Recruta dois agentes (como Maestro)
+		const r1 = await sendNdjson(h.socketPath, {
+			action: "recruit",
+			callerNodeId: "term-inicial",
+			params: { name: "Alpha", preset: "shell", x: 100, y: 100 },
+		});
+		const r2 = await sendNdjson(h.socketPath, {
+			action: "recruit",
+			callerNodeId: "term-inicial",
+			params: { name: "Beta", preset: "shell", x: 520, y: 100 },
+		});
+		assert.equal(r1.ok, true);
+		assert.equal(r2.ok, true);
+		const alphaId = (r1.data as { node: { id: string } }).node.id;
+		const betaId = (r2.data as { node: { id: string } }).node.id;
+
+		// 2. Enforcement real de modo Maestro: Alpha (sem maestro: true) deve ser bloqueado
+		const blockedActions: IpcRequest[] = [
+			{ action: "recruit", callerNodeId: alphaId, params: { name: "Intruso" } },
+			{ action: "dismiss", callerNodeId: alphaId, params: { target: betaId } },
+			{ action: "band", subaction: "create", callerNodeId: alphaId, params: { name: "X", members: [alphaId, betaId] } },
+			{ action: "floor", subaction: "delete", callerNodeId: alphaId, params: { target: "floor-ground" } },
+			{ action: "workspace", subaction: "create", callerNodeId: alphaId, params: { name: "W", rootDir: h.repoDir } },
+			{ action: "routine", subaction: "delete", callerNodeId: alphaId, params: { target: "r1" } },
+			{ action: "space", subaction: "create", callerNodeId: alphaId, params: { name: "Sp" } },
+			{ action: "preset", subaction: "create", callerNodeId: alphaId, params: { id: "p1", label: "P1" } },
+			{ action: "role", subaction: "create", callerNodeId: alphaId, params: { name: "R1", prompt: "x" } },
+		];
+		for (const req of blockedActions) {
+			const res = await sendNdjson(h.socketPath, req);
+			assert.equal(res.ok, false, `Esperava bloqueio para ${req.action} ${req.subaction ?? ""}`);
+			assert.match(res.error ?? "", /Maestro/i);
+		}
+
+		// 3. ask síncrono + ask batch paralelo
+		const syncAsk = await sendNdjson(h.socketPath, {
+			action: "ask",
+			callerNodeId: "term-inicial",
+			params: { target: "Alpha", prompt: "ola-sincrono", idleMs: 200, timeoutMs: 3000 },
+		});
+		assert.equal(syncAsk.ok, true);
+		assert.match((syncAsk.data as { output: string }).output, /ola-sincrono/);
+
+		const batchAsk = await sendNdjson(h.socketPath, {
+			action: "ask",
+			callerNodeId: "term-inicial",
+			params: {
+				batch: [
+					{ target: "Alpha", prompt: "batch-1" },
+					{ target: "Beta", prompt: "batch-2" },
+				],
+				idleMs: 200,
+				timeoutMs: 3000,
+			},
+		});
+		assert.equal(batchAsk.ok, true);
+		const batchResults = (batchAsk.data as { results: Array<{ ok: boolean; output: string }> }).results;
+		assert.equal(batchResults.length, 2);
+		assert.match(batchResults[0]!.output, /batch-1/);
+		assert.match(batchResults[1]!.output, /batch-2/);
+
+		// 4. say e recall
+		const sayRes = await sendNdjson(h.socketPath, {
+			action: "say",
+			callerNodeId: alphaId,
+			params: {
+				thread: "purple",
+				message: "Progresso 50%",
+				progress: true,
+				attachments: ["/tmp/a.png"],
+				question: "Prosseguir?",
+				options: [{ label: "Sim", detail: "continua", recommended: true }, { label: "Não" }],
+			},
+		});
+		assert.equal(sayRes.ok, true);
+
+		const recallList = await sendNdjson(h.socketPath, {
+			action: "recall",
+			subaction: "list",
+			callerNodeId: alphaId,
+		});
+		assert.equal(recallList.ok, true);
+		assert.equal((recallList.data as { threads: Array<{ thread: string; count: number }> }).threads[0]?.thread, "purple");
+
+		const recallMsgs = await sendNdjson(h.socketPath, {
+			action: "recall",
+			callerNodeId: alphaId,
+			params: { thread: "purple", last: 1 },
+		});
+		assert.equal(recallMsgs.ok, true);
+		const msgs = (recallMsgs.data as { messages: Array<{ text: string; progress?: boolean; question?: { prompt: string } }> }).messages;
+		assert.equal(msgs.length, 1);
+		assert.equal(msgs[0]?.text, "Progresso 50%");
+		assert.equal(msgs[0]?.progress, true);
+		assert.equal(msgs[0]?.question?.prompt, "Prosseguir?");
+
+		// 5. band create / list visibility / remove auto-dissolve
+		const bandCreate = await sendNdjson(h.socketPath, {
+			action: "band",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: { name: "Time Core", members: [alphaId, betaId], withoutMe: true, color: "#22c55e" },
+		});
+		assert.equal(bandCreate.ok, true);
+
+		const alphaList = await sendNdjson(h.socketPath, {
+			action: "list",
+			callerNodeId: alphaId,
+		});
+		assert.ok((alphaList.data as { connected: Array<{ id: string }> }).connected.some((n) => n.id === betaId));
+
+		const bandRemove = await sendNdjson(h.socketPath, {
+			action: "band",
+			subaction: "remove",
+			callerNodeId: "term-inicial",
+			params: { target: "Time Core", member: betaId },
+		});
+		assert.equal(bandRemove.ok, true);
+		assert.equal((bandRemove.data as { dissolved: boolean }).dissolved, true);
+
+		// 6. note: auto-title, stack/unstack, import 2 vias, delete --stack
+		const autoNote = await sendNdjson(h.socketPath, {
+			action: "note",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: { content: "# Titulo Auto\ncorpo" },
+		});
+		assert.equal(autoNote.ok, true);
+		assert.equal((autoNote.data as { node: { name: string } }).node.name, "Titulo Auto");
+		const autoNoteId = (autoNote.data as { node: { id: string } }).node.id;
+
+		assert.equal(
+			(await sendNdjson(h.socketPath, { action: "note", subaction: "stack", params: { target: autoNoteId, stackName: "Specs" } })).ok,
+			true,
+		);
+		const delStack = await sendNdjson(h.socketPath, {
+			action: "note",
+			subaction: "delete",
+			params: { target: "Specs", stack: true },
+		});
+		assert.equal(delStack.ok, true);
+		assert.equal((delStack.data as { deletedCount: number }).deletedCount, 1);
+
+		const linkedFile = path.join(h.repoDir, "nota-link.md");
+		await fs.writeFile(linkedFile, "conteudo original", "utf8");
+		const imported = await sendNdjson(h.socketPath, {
+			action: "note",
+			subaction: "import",
+			callerNodeId: "term-inicial",
+			params: { file: linkedFile },
+		});
+		assert.equal(imported.ok, true);
+		const impId = (imported.data as { node: { id: string } }).node.id;
+		await sendNdjson(h.socketPath, {
+			action: "note",
+			subaction: "write",
+			params: { target: impId, content: "conteudo sincronizado" },
+		});
+		assert.equal(await fs.readFile(linkedFile, "utf8"), "conteudo sincronizado");
+
+		// v3: bloqueio fail-closed do sandbox em note import e say --file fora de allowedRoots
+		const blockedImport = await sendNdjson(h.socketPath, {
+			action: "note",
+			subaction: "import",
+			callerNodeId: "term-inicial",
+			params: { file: "/etc/passwd" },
+		});
+		assert.equal(blockedImport.ok, false);
+		assert.match(blockedImport.error ?? "", /negado|raízes/i);
+
+		const blockedSay = await sendNdjson(h.socketPath, {
+			action: "say",
+			callerNodeId: alphaId,
+			params: { file: "/etc/passwd" },
+		});
+		assert.equal(blockedSay.ok, false);
+		assert.match(blockedSay.error ?? "", /negado|raízes/i);
+
+		// v3: Maestro Guard fail-closed (sem callerNodeId e ID inexistente)
+		const deniedNoCaller = await sendNdjson(h.socketPath, {
+			action: "recruit",
+			params: { name: "Intruso" },
+		});
+		assert.equal(deniedNoCaller.ok, false);
+		assert.match(deniedNoCaller.error ?? "", /Acesso negado/i);
+
+		const deniedUnknownCaller = await sendNdjson(h.socketPath, {
+			action: "dismiss",
+			callerNodeId: "term-inexistente",
+			params: { target: alphaId },
+		});
+		assert.equal(deniedUnknownCaller.ok, false);
+		assert.match(deniedUnknownCaller.error ?? "", /Acesso negado/i);
+
+		// v3: ask --batch aceita formato objeto JSON ({ "Agente": "prompt" }) e não dá deadlock com list concorrente
+		const [objBatch, concurrentList] = await Promise.all([
+			sendNdjson(h.socketPath, {
+				action: "ask",
+				callerNodeId: "term-inicial",
+				params: {
+					batch: { Alpha: "obj-1", Beta: "obj-2" },
+					idleMs: 180,
+					timeoutMs: 3000,
+				},
+			}),
+			sendNdjson(h.socketPath, {
+				action: "list",
+				callerNodeId: "term-inicial",
+			}),
+		]);
+		assert.equal(objBatch.ok, true);
+		assert.equal(concurrentList.ok, true);
+		assert.equal((objBatch.data as { results: unknown[] }).results.length, 2);
+
+		// 7. portal duplicate, unload/load, edit, bridge
+		const pCreate = await sendNdjson(h.socketPath, {
+			action: "portal",
+			subaction: "create",
+			params: { name: "Painel", url: "https://example.com" },
+		});
+		const pId = (pCreate.data as { node: { id: string } }).node.id;
+		const pDup = await sendNdjson(h.socketPath, {
+			action: "portal",
+			subaction: "duplicate",
+			params: { target: pId },
+		});
+		assert.equal(pDup.ok, true);
+		const p1After = h.getState().workspaces[0]!.nodes.find((n) => n.id === pId);
+		assert.equal(
+			p1After?.kind === "portal" ? p1After.partition : undefined,
+			(pDup.data as { node: { partition?: string } }).node.partition,
+		);
+		assert.equal((await sendNdjson(h.socketPath, { action: "portal", subaction: "unload", params: { target: pId } })).ok, true);
+		assert.equal((await sendNdjson(h.socketPath, { action: "portal", subaction: "load", params: { target: pId } })).ok, true);
+		assert.equal(
+			(await sendNdjson(h.socketPath, { action: "portal", subaction: "snapshot", params: { target: pId } })).ok,
+			true,
+		);
+		assert.equal(h.portalCalls.at(-1)?.verb, "snapshot");
+
+		// 8. preset / role (com assign me + syncRoleFiles) / space
+		assert.equal(
+			(await sendNdjson(h.socketPath, {
+				action: "preset",
+				subaction: "create",
+				callerNodeId: "term-inicial",
+				params: { id: "claude-opus", label: "Claude Opus", command: "claude", maestro: true },
+			})).ok,
+			true,
+		);
+		assert.equal(
+			(await sendNdjson(h.socketPath, {
+				action: "preset",
+				subaction: "set",
+				callerNodeId: "term-inicial",
+				params: { target: "claude-opus", label: "Claude Opus 4" },
+			})).ok,
+			true,
+		);
+
+		const roleCreate = await sendNdjson(h.socketPath, {
+			action: "role",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: { name: "Engenheiro Backend", prompt: "Foque em TDD" },
+		});
+		assert.equal(roleCreate.ok, true);
+		const roleAssign = await sendNdjson(h.socketPath, {
+			action: "role",
+			subaction: "assign",
+			callerNodeId: alphaId,
+			params: { target: "Engenheiro Backend", node: "me" },
+		});
+		assert.equal(roleAssign.ok, true);
+		assert.equal(h.syncedRoles.length, 1);
+		assert.equal(h.syncedRoles[0]?.roleName, "Engenheiro Backend");
+
+		const spCreate = await sendNdjson(h.socketPath, {
+			action: "space",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: { name: "Clientes", color: "#f97316" },
+		});
+		assert.equal(spCreate.ok, true);
+		const spId = (spCreate.data as { space: { id: string } }).space.id;
+		assert.equal(
+			(await sendNdjson(h.socketPath, { action: "space", subaction: "edit", callerNodeId: "term-inicial", params: { target: spId, name: "Projetos" } })).ok,
+			true,
+		);
+
+		// 9. recruit --replace preserva ID, posição e conexões
+		const edgesBefore = h.getState().workspaces[0]!.edges.filter((e) => e.fromId === alphaId || e.toId === alphaId).length;
+		const replaced = await sendNdjson(h.socketPath, {
+			action: "recruit",
+			callerNodeId: "term-inicial",
+			params: { name: "Alpha v2", replace: alphaId, preset: "claude-opus", account: "work" },
+		});
+		assert.equal(replaced.ok, true);
+		assert.equal((replaced.data as { node: { id: string; x: number; account?: string } }).node.id, alphaId);
+		assert.equal((replaced.data as { node: { x: number } }).node.x, 100);
+		assert.equal((replaced.data as { node: { account?: string } }).node.account, "work");
+		const edgesAfter = h.getState().workspaces[0]!.edges.filter((e) => e.fromId === alphaId || e.toId === alphaId).length;
+		assert.equal(edgesAfter, edgesBefore);
+
+		// 10. arrange --map e debug
+		const mapRes = await sendNdjson(h.socketPath, {
+			action: "arrange",
+			params: { map: true },
+		});
+		assert.equal(mapRes.ok, true);
+		assert.match((mapRes.data as { map: string }).map, /\[T:/);
+
+		const dbg = await sendNdjson(h.socketPath, { action: "debug", callerNodeId: "term-inicial" });
+		assert.equal(dbg.ok, true);
+		assert.equal((dbg.data as { status: string }).status, "ok");
 	} finally {
 		await h.cleanup();
 	}

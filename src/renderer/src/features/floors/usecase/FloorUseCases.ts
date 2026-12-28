@@ -19,6 +19,34 @@ import type {
 	UpdateFloorStatusInput,
 } from "./IFloorUseCases.ts";
 
+function removeFloorFromWorkspace(workspace: Workspace, floorId: string): Workspace {
+	const remainingFloors = workspace.floors.filter((f) => f.id !== floorId);
+	const fallbackFloor = remainingFloors.find((f) => isGroundFloor(f)) ?? remainingFloors[0]!;
+	const removedNodeIds = new Set(
+		workspace.nodes.filter((n) => n.floorId === floorId).map((n) => n.id),
+	);
+
+	return {
+		...workspace,
+		activeFloorId:
+			workspace.activeFloorId === floorId ? fallbackFloor.id : workspace.activeFloorId,
+		floors: remainingFloors,
+		nodes: workspace.nodes.filter((n) => !removedNodeIds.has(n.id)),
+		edges: workspace.edges.filter(
+			(e) => !removedNodeIds.has(e.fromId) && !removedNodeIds.has(e.toId),
+		),
+		bands: (workspace.bands ?? [])
+			.filter((b) => b.floorId !== floorId)
+			.map((b) => ({
+				...b,
+				memberIds: b.memberIds.filter((id) => !removedNodeIds.has(id)),
+			}))
+			.filter((b) => b.memberIds.length >= 2),
+		drawings: (workspace.drawings ?? []).filter((d) => d.floorId !== floorId),
+		updatedAt: new Date().toISOString(),
+	};
+}
+
 export class FloorUseCases implements IFloorUseCases {
 	readonly #dataSource: IFloorDataSource;
 
@@ -45,15 +73,22 @@ export class FloorUseCases implements IFloorUseCases {
 			throw new ValidationError(`Já existe um floor chamado "${name}" neste workspace.`);
 		}
 
-		const branch = input.noGit ? undefined : input.branch?.trim() || undefined;
+		const branch = input.noGit || input.copyMode ? undefined : input.branch?.trim() || undefined;
 		const branchError = validateBranchName(branch);
 		if (branchError) throw new ValidationError(branchError);
+
+		if (input.existingBranch && !branch) {
+			throw new ValidationError("Informe o nome da branch existente para criar o floor.");
+		}
 
 		const res = await this.#dataSource.createFloor({
 			workspaceId: workspace.id,
 			name,
 			branch,
+			existingBranch: Boolean(input.existingBranch),
 			noGit: Boolean(input.noGit),
+			copyMode: Boolean(input.copyMode),
+			dirPath: input.dirPath?.trim() || undefined,
 		});
 
 		if (!res.ok || !res.floor) {
@@ -101,6 +136,7 @@ export class FloorUseCases implements IFloorUseCases {
 			floorId: target.id,
 			intoBranch,
 			deleteBranch: Boolean(input.deleteBranch),
+			keepFloor: Boolean(input.keepFloor),
 		});
 
 		if (!res.ok) {
@@ -108,6 +144,27 @@ export class FloorUseCases implements IFloorUseCases {
 		}
 
 		const message = res.message ?? `Floor "${target.name}" integrado com sucesso.`;
+
+		// Bug #5: quando o worktree foi removido (e !keepFloor), encerrar PTYs dos nós do floor
+		// e remover o floor + seus nós do estado, retornando ao Ground.
+		if (res.worktreeRemoved && !input.keepFloor) {
+			const floorNodeIds = workspace.nodes
+				.filter((n) => n.floorId === target.id)
+				.map((n) => n.id);
+			if (floorNodeIds.length > 0) {
+				await this.#dataSource.killPtys(floorNodeIds);
+			}
+			const cleaned = removeFloorFromWorkspace(workspace, target.id);
+			const ground = cleaned.floors.find((f) => isGroundFloor(f)) ?? cleaned.floors[0]!;
+			return {
+				workspace: {
+					...cleaned,
+					activeFloorId: ground.id,
+				},
+				message,
+			};
+		}
+
 		const nextWorkspace: Workspace = {
 			...workspace,
 			floors: workspace.floors.map((f) =>
@@ -137,44 +194,85 @@ export class FloorUseCases implements IFloorUseCases {
 			);
 		}
 
+		// Bug #5: encerrar PTYs do floor antes de remover worktree/floor para não deixar processos órfãos.
+		const floorNodeIds = workspace.nodes
+			.filter((n) => n.floorId === target.id)
+			.map((n) => n.id);
+		if (floorNodeIds.length > 0) {
+			await this.#dataSource.killPtys(floorNodeIds);
+		}
+
 		const res = await this.#dataSource.deleteFloor({
 			workspaceId: workspace.id,
 			floorId: target.id,
 			keepBranch: Boolean(input.keepBranch),
+			keepFolder: Boolean(input.keepFolder),
 		});
 
 		if (!res.ok) {
 			throw new InfrastructureError(res.error ?? "Não foi possível excluir o floor.");
 		}
 
-		const remainingFloors = workspace.floors.filter((f) => f.id !== target.id);
-		const fallbackFloor = remainingFloors.find((f) => isGroundFloor(f)) ?? remainingFloors[0]!;
-		const removedNodeIds = new Set(
-			workspace.nodes.filter((n) => n.floorId === target.id).map((n) => n.id),
-		);
+		return removeFloorFromWorkspace(workspace, target.id);
+	}
+
+	async unloadFloor(
+		workspace: Workspace,
+		floorId: string,
+	): Promise<{ workspace: Workspace; killedCount: number }> {
+		const target = workspace.floors.find((f) => f.id === floorId);
+		if (!target) {
+			throw new DomainError("Floor não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+		}
+
+		const killedCount = await this.#dataSource.floorUnload({
+			workspaceId: workspace.id,
+			floorId,
+		});
+
+		const nextWorkspace: Workspace = {
+			...workspace,
+			floors: workspace.floors.map((f) => (f.id === floorId ? { ...f, unloaded: true } : f)),
+			nodes: workspace.nodes.map((n) =>
+				n.kind === "portal" && (n.floorId ?? "floor-ground") === floorId
+					? { ...n, unloaded: true }
+					: n,
+			),
+			updatedAt: new Date().toISOString(),
+		};
+
+		return { workspace: nextWorkspace, killedCount };
+	}
+
+	loadFloor(workspace: Workspace, floorId: string): Workspace {
+		const target = workspace.floors.find((f) => f.id === floorId);
+		if (!target) {
+			throw new DomainError("Floor não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+		}
 
 		return {
 			...workspace,
-			activeFloorId:
-				workspace.activeFloorId === target.id ? fallbackFloor.id : workspace.activeFloorId,
-			floors: remainingFloors,
-			nodes: workspace.nodes.filter((n) => !removedNodeIds.has(n.id)),
-			edges: workspace.edges.filter(
-				(e) => !removedNodeIds.has(e.fromId) && !removedNodeIds.has(e.toId),
+			activeFloorId: floorId,
+			floors: workspace.floors.map((f) => (f.id === floorId ? { ...f, unloaded: false } : f)),
+			nodes: workspace.nodes.map((n) =>
+				n.kind === "portal" && (n.floorId ?? "floor-ground") === floorId
+					? { ...n, unloaded: false }
+					: n,
 			),
 			updatedAt: new Date().toISOString(),
 		};
 	}
 
 	switchFloor(workspace: Workspace, floorId: string): Workspace {
-		const exists = workspace.floors.some((f) => f.id === floorId);
-		if (!exists) {
+		const target = workspace.floors.find((f) => f.id === floorId);
+		if (!target) {
 			throw new DomainError("Floor selecionado não existe neste workspace.", "FLOOR_NOT_FOUND");
 		}
-		if (workspace.activeFloorId === floorId) return workspace;
+		if (workspace.activeFloorId === floorId && !target.unloaded) return workspace;
 		return {
 			...workspace,
 			activeFloorId: floorId,
+			floors: workspace.floors.map((f) => (f.id === floorId ? { ...f, unloaded: false } : f)),
 			updatedAt: new Date().toISOString(),
 		};
 	}

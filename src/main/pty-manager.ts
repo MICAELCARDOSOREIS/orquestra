@@ -43,6 +43,7 @@ interface ManagedSession {
 	workspaceId: string;
 	pty: PtyProcess;
 	replay: string;
+	totalChars: number;
 	lastOutputAt: number;
 }
 
@@ -158,12 +159,14 @@ export class PtyManager {
 				workspaceId: req.workspaceId,
 				pty,
 				replay: "",
+				totalChars: 0,
 				lastOutputAt: Date.now(),
 			};
 			this.#sessions.set(req.nodeId, session);
 
 			pty.onData((data) => {
 				session.lastOutputAt = Date.now();
+				session.totalChars += data.length;
 				session.replay = (session.replay + data).slice(-MAX_REPLAY_CHARS);
 				this.#callbacks.onData({ nodeId: req.nodeId, data });
 			});
@@ -229,6 +232,65 @@ export class PtyManager {
 			// já encerrado
 		}
 		return true;
+	}
+
+	killMany(nodeIds: Iterable<string>): number {
+		let count = 0;
+		for (const id of nodeIds) {
+			if (this.kill(id)) count++;
+		}
+		return count;
+	}
+
+	isRunning(nodeId: string): boolean {
+		return this.#sessions.has(nodeId);
+	}
+
+	getOffset(nodeId: string): number {
+		return this.#sessions.get(nodeId)?.totalChars ?? 0;
+	}
+
+	/**
+	 * Aguarda nova saída no PTY e estabilização de silêncio (`idleMs`), retornando
+	 * apenas o trecho emitido após `offset` (contador monotônico, seguro após 120 KB).
+	 */
+	async waitForResponse(
+		nodeId: string,
+		offset: number,
+		{ timeoutMs = 60_000, idleMs = 1_200, pollMs = 120 }: { timeoutMs?: number; idleMs?: number; pollMs?: number } = {},
+	): Promise<{ output: string; timedOut: boolean }> {
+		const deadline = Date.now() + Math.max(500, timeoutMs);
+		let sawNewOutput = false;
+		let lastTotal = offset;
+		let quietSince = Date.now();
+
+		const sliceSince = (session: ManagedSession): string => {
+			const delta = session.totalChars - offset;
+			if (delta <= 0) return "";
+			if (delta >= session.replay.length) return session.replay;
+			return session.replay.slice(session.replay.length - delta);
+		};
+
+		while (Date.now() < deadline) {
+			const session = this.#sessions.get(nodeId);
+			if (!session) {
+				return { output: "", timedOut: false };
+			}
+			if (session.totalChars !== lastTotal) {
+				sawNewOutput = true;
+				lastTotal = session.totalChars;
+				quietSince = Date.now();
+			} else if (sawNewOutput && Date.now() - quietSince >= idleMs) {
+				return { output: sliceSince(session), timedOut: false };
+			}
+			await new Promise((r) => setTimeout(r, pollMs));
+		}
+
+		const session = this.#sessions.get(nodeId);
+		return {
+			output: session ? sliceSince(session) : "",
+			timedOut: true,
+		};
 	}
 
 	unloadWorkspace(workspaceId: string): number {

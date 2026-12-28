@@ -213,3 +213,105 @@ test("createFloorWorktree suporta modo noGit (fallback de pasta) e rejeita branc
 		await deleteFloorWorktree({ rootDir: dir, floor: dirtyFloor.floor });
 	});
 });
+
+test("createFloorWorktree suporta existingBranch, copyMode, dirPath, copia .env e bloqueia land/delete fora do Ground", async () => {
+	await withTempDir(async (dir) => {
+		await initGitRepo(dir);
+		await fs.writeFile(path.join(dir, ".gitignore"), ".env\n.env.local\n", "utf8");
+		await execFile("git", ["add", ".gitignore"], { cwd: dir });
+		await execFile("git", ["commit", "-m", "chore: ignora env"], { cwd: dir });
+		await fs.writeFile(path.join(dir, ".env"), "FOO=bar\n", "utf8");
+		await fs.writeFile(path.join(dir, ".env.local"), "LOCAL=1\n", "utf8");
+
+		// Cria uma branch existente antes do floor
+		await execFile("git", ["branch", "feat/existente"], { cwd: dir });
+
+		// Falha se existingBranch=true e branch não existe
+		const missingBranch = await createFloorWorktree({
+			rootDir: dir,
+			name: "Inexistente",
+			branch: "feat/nao-existe",
+			existingBranch: true,
+		});
+		assert.equal(missingBranch.ok, false);
+		assert.match(missingBranch.error ?? "", /não encontrada/i);
+
+		// Sucesso com existingBranch=true e dirPath customizado
+		const customDir = path.join(dir, "..", `custom-floor-${Date.now()}`);
+		try {
+			const created = await createFloorWorktree({
+				rootDir: dir,
+				name: "Existente",
+				branch: "feat/existente",
+				existingBranch: true,
+				dirPath: customDir,
+			});
+			assert.equal(created.ok, true);
+			assert.ok(created.floor);
+			assert.equal(created.floor.dirPath, path.resolve(customDir));
+			assert.equal(await fs.readFile(path.join(customDir, ".env"), "utf8"), "FOO=bar\n");
+			assert.equal(await fs.readFile(path.join(customDir, ".env.local"), "utf8"), "LOCAL=1\n");
+
+			// Bloqueia land e delete quando callerFloorId não é Ground
+			const blockedLand = await landFloorWorktree({
+				rootDir: dir,
+				floor: created.floor,
+				callerFloorId: created.floor.id,
+				groundFloorId: "floor-ground",
+			});
+			assert.equal(blockedLand.ok, false);
+			assert.match(blockedLand.error ?? "", /Ground/i);
+
+			const blockedDelete = await deleteFloorWorktree({
+				rootDir: dir,
+				floor: created.floor,
+				callerFloorId: created.floor.id,
+				groundFloorId: "floor-ground",
+			});
+			assert.equal(blockedDelete.ok, false);
+			assert.match(blockedDelete.error ?? "", /Ground/i);
+
+			// Land com keepFloor mantém worktree
+			const landedKeep = await landFloorWorktree({
+				rootDir: dir,
+				floor: created.floor,
+				keepFloor: true,
+				callerFloorId: "floor-ground",
+				groundFloorId: "floor-ground",
+			});
+			assert.equal(landedKeep.ok, true);
+			assert.equal(landedKeep.worktreeRemoved, false);
+			assert.ok(await fs.stat(customDir));
+
+			// Delete com keepFolder mantém pasta no disco
+			const deletedKeepFolder = await deleteFloorWorktree({
+				rootDir: dir,
+				floor: created.floor,
+				keepFolder: true,
+				callerFloorId: "floor-ground",
+				groundFloorId: "floor-ground",
+			});
+			assert.equal(deletedKeepFolder.ok, true);
+			assert.equal(deletedKeepFolder.worktreeRemoved, false);
+			assert.ok(await fs.stat(customDir));
+
+			// Limpeza real do worktree
+			await execFile("git", ["worktree", "remove", "--force", customDir], { cwd: dir });
+		} finally {
+			await fs.rm(customDir, { recursive: true, force: true });
+		}
+
+		// copyMode cria cópia isolada do repositório com .env
+		const copied = await createFloorWorktree({
+			rootDir: dir,
+			name: "Copia Isolada",
+			copyMode: true,
+		});
+		assert.equal(copied.ok, true);
+		assert.ok(copied.floor);
+		assert.equal(copied.floor.isWorktree, false);
+		assert.equal(await fs.readFile(path.join(copied.floor.dirPath, "README.md"), "utf8"), "# Orquestra\n");
+		assert.equal(await fs.readFile(path.join(copied.floor.dirPath, ".env"), "utf8"), "FOO=bar\n");
+		await deleteFloorWorktree({ rootDir: dir, floor: copied.floor });
+	});
+});

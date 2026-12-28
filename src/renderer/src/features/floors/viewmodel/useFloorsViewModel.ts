@@ -28,6 +28,16 @@ const unconfiguredFloorUseCases: IFloorUseCases = {
 			"FloorUseCases não configurado. Injete via parâmetro ou registre no container DI.",
 		);
 	},
+	unloadFloor: async () => {
+		throw new InfrastructureError(
+			"FloorUseCases não configurado. Injete via parâmetro ou registre no container DI.",
+		);
+	},
+	loadFloor: () => {
+		throw new InfrastructureError(
+			"FloorUseCases não configurado. Injete via parâmetro ou registre no container DI.",
+		);
+	},
 	switchFloor: () => {
 		throw new InfrastructureError(
 			"FloorUseCases não configurado. Injete via parâmetro ou registre no container DI.",
@@ -63,6 +73,8 @@ export interface FloorsViewModel {
 	readonly createFloor: (input: CreateFloorInput) => Promise<Floor | null>;
 	readonly landFloor: (input: LandFloorInput) => Promise<boolean>;
 	readonly deleteFloor: (input: DeleteFloorInput) => Promise<boolean>;
+	readonly unloadFloor: (floorId: string) => Promise<boolean>;
+	readonly loadFloor: (floorId: string) => void;
 	readonly switchFloor: (floorId: string) => void;
 	readonly updateFloorStatus: (input: UpdateFloorStatusInput) => void;
 	readonly clearFeedback: () => void;
@@ -148,6 +160,48 @@ export function useFloorsViewModel(
 		[onWorkspaceChange, useCases, workspace],
 	);
 
+	const unloadFloor = useCallback(
+		async (floorId: string): Promise<boolean> => {
+			setBusyFloorId(floorId);
+			setError(null);
+			setNotice(null);
+			try {
+				const { workspace: nextWorkspace, killedCount } = await useCases.unloadFloor(
+					workspace,
+					floorId,
+				);
+				onWorkspaceChange(nextWorkspace);
+				setNotice(
+					killedCount > 0
+						? `Floor descarregado (${killedCount} processo(s) encerrado(s)).`
+						: "Floor descarregado para economizar memória.",
+				);
+				return true;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível descarregar o floor.");
+				return false;
+			} finally {
+				setBusyFloorId(null);
+			}
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
+	const loadFloor = useCallback(
+		(floorId: string) => {
+			setError(null);
+			setNotice(null);
+			try {
+				const nextWorkspace = useCases.loadFloor(workspace, floorId);
+				onWorkspaceChange(nextWorkspace);
+				setNotice("Floor reativado.");
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível reativar o floor.");
+			}
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
 	const switchFloor = useCallback(
 		(floorId: string) => {
 			setError(null);
@@ -186,6 +240,8 @@ export function useFloorsViewModel(
 		createFloor,
 		landFloor,
 		deleteFloor,
+		unloadFloor,
+		loadFloor,
 		switchFloor,
 		updateFloorStatus,
 		clearFeedback,

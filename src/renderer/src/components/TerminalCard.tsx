@@ -1,19 +1,38 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { ArrowUp, Folder, Paperclip, Rows2, Sparkles, Terminal as TerminalIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import {
-	expandNoteMentions,
-	MIN_NODE_HEIGHT,
-	MIN_NODE_WIDTH,
-} from "../../../shared/canvas-math.ts";
-import type { NoteNode, TerminalNode } from "../../../shared/types.ts";
+	ArrowUp,
+	Crown,
+	FileText,
+	Folder,
+	MessageSquareText,
+	Paperclip,
+	Rows2,
+	Sparkles,
+	Terminal as TerminalIcon,
+} from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
+import {
+	type AgentRole,
+	CHAT_THREAD_COLORS,
+	type ChatMessage,
+	type ChatThreadColor,
+	type NoteNode,
+	type TerminalNode,
+	type Workspace,
+} from "../../../shared/types.ts";
+import { formatBracketedPaste } from "../features/terminals/model/terminal-format.ts";
+import { useTerminalSessionViewModel } from "../features/terminals/viewmodel/useTerminalSessionViewModel.ts";
 
 interface TerminalCardProps {
 	node: TerminalNode;
 	workspaceId: string;
 	workspaceRootDir: string;
 	notes: readonly NoteNode[];
+	roles: readonly AgentRole[];
+	peerAgents: readonly TerminalNode[];
+	workspaces: readonly Workspace[];
 	zoom: number;
 	selected: boolean;
 	connecting: boolean;
@@ -22,20 +41,50 @@ interface TerminalCardProps {
 	renameSignal: number;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<TerminalNode>) => void;
+	onAnswerChatQuestion?: (messageId: string, selectedLabel: string) => void;
+	onAppendChatMessage?: (thread: ChatThreadColor, text: string, attachments?: string[]) => void;
 	onReleaseFocus: () => void;
 }
 
-type CardStatus =
-	| { kind: "starting" }
-	| { kind: "running"; pid?: number }
-	| { kind: "exited"; exitCode?: number }
-	| { kind: "error"; message: string };
+function renderChatInline(text: string): ReactNode[] {
+	const parts = text.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|`[^`]+`|\*\*[^*]+\*\*)/g);
+	return parts.map((part, idx) => {
+		if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4) {
+			return (
+				<div key={idx} className="md-code-block" style={{ fontStyle: "italic", textAlign: "center" }}>
+					{part.slice(2, -2).trim()}
+				</div>
+			);
+		}
+		if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
+			return (
+				<code key={idx} className="md-inline-code" style={{ fontStyle: "italic" }}>
+					{part.slice(1, -1)}
+				</code>
+			);
+		}
+		if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+			return (
+				<code key={idx} className="md-inline-code">
+					{part.slice(1, -1)}
+				</code>
+			);
+		}
+		if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+			return <strong key={idx}>{part.slice(2, -2)}</strong>;
+		}
+		return <span key={idx}>{part}</span>;
+	});
+}
 
 export function TerminalCard({
 	node,
 	workspaceId,
 	workspaceRootDir,
 	notes,
+	roles,
+	peerAgents,
+	workspaces,
 	zoom,
 	selected,
 	connecting,
@@ -44,19 +93,41 @@ export function TerminalCard({
 	renameSignal,
 	onSelect,
 	onUpdate,
+	onAnswerChatQuestion,
+	onAppendChatMessage,
 	onReleaseFocus,
 }: TerminalCardProps) {
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const termRef = useRef<XTerm | null>(null);
 	const fitRef = useRef<FitAddon | null>(null);
-	const [status, setStatus] = useState<CardStatus>({ kind: "starting" });
+	const chatEndRef = useRef<HTMLDivElement | null>(null);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
 	const [localRestart, setLocalRestart] = useState(0);
 	const [prompt, setPrompt] = useState("");
+	const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
 	const [showMentions, setShowMentions] = useState(false);
 
 	const effectiveCwd = node.cwd || workspaceRootDir;
+	const activeThread: ChatThreadColor = node.activeThread ?? "blue";
+	const threadMessages: readonly ChatMessage[] = node.threads?.[activeThread] ?? [];
+	const availableRoles = roles.filter(
+		(r) => r.scope === "global" || r.workspaceId === workspaceId,
+	);
+
+	const handleIncomingPtyData = useCallback((data: string) => {
+		termRef.current?.write(data);
+	}, []);
+
+	const session = useTerminalSessionViewModel({
+		nodeId: node.id,
+		onData: handleIncomingPtyData,
+	});
+	const onReleaseFocusRef = useRef(onReleaseFocus);
+	const sessionRef = useRef(session);
+	onReleaseFocusRef.current = onReleaseFocus;
+	sessionRef.current = session;
+	const prevRoleIdRef = useRef(node.roleId);
 
 	useEffect(() => {
 		if (renameSignal > 0) {
@@ -64,6 +135,12 @@ export function TerminalCard({
 			setEditingTitle(true);
 		}
 	}, [renameSignal, node.name]);
+
+	useEffect(() => {
+		if (node.chatMode) {
+			chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+		}
+	}, [node.chatMode, activeThread, threadMessages.length]);
 
 	useEffect(() => {
 		const host = hostRef.current;
@@ -107,7 +184,7 @@ export function TerminalCard({
 		void document.fonts?.ready.then(() => {
 			try {
 				fitAddon.fit();
-				window.orquestra.ptyResize(node.id, term.cols, term.rows);
+				session.resize(term.cols, term.rows);
 			} catch {
 				// ignora após unmount
 			}
@@ -117,86 +194,79 @@ export function TerminalCard({
 		fitRef.current = fitAddon;
 
 		term.attachCustomKeyEventHandler((ev) => {
+			if (ev.type !== "keydown") return true;
 			if (ev.ctrlKey && ev.shiftKey && ev.key === "Escape") {
-				onReleaseFocus();
+				onReleaseFocusRef.current();
+				return false;
+			}
+			// Ctrl+Shift+C: copiar seleção do terminal no Linux
+			if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "c") {
+				const sel = term.getSelection();
+				if (sel) {
+					void navigator.clipboard?.writeText(sel);
+				}
+				return false;
+			}
+			// Ctrl+Shift+V: colar da área de transferência com proteção bracketed paste
+			if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === "v") {
+				void navigator.clipboard?.readText().then((clip) => {
+					if (clip) sessionRef.current.write(formatBracketedPaste(clip));
+				});
 				return false;
 			}
 			return true;
 		});
 
 		const onDataDisposable = term.onData((data) => {
-			window.orquestra.ptyWrite(node.id, data);
-		});
-
-		const offPtyData = window.orquestra.onPtyData((ev) => {
-			if (ev.nodeId === node.id) {
-				term.write(ev.data);
-			}
-		});
-
-		const offPtyStatus = window.orquestra.onPtyStatus((ev) => {
-			if (ev.nodeId !== node.id) return;
-			if (ev.status === "running") {
-				setStatus({ kind: "running", pid: ev.pid });
-			} else if (ev.status === "exited") {
-				setStatus({ kind: "exited", exitCode: ev.exitCode });
-			} else if (ev.status === "error") {
-				setStatus({ kind: "error", message: ev.error ?? "Erro ao iniciar o terminal." });
-			}
+			sessionRef.current.write(data);
 		});
 
 		let cancelled = false;
-		setStatus({ kind: "starting" });
-		void window.orquestra
-			.ptyStart({
-				nodeId: node.id,
-				workspaceId,
-				cwd: effectiveCwd,
-				command: node.command,
-				cols: term.cols,
-				rows: term.rows,
-			})
-			.then((res) => {
-				if (cancelled) return;
-				if (!res.ok) {
-					setStatus({ kind: "error", message: res.error ?? "Falha ao abrir sessão PTY." });
-					return;
-				}
-				if (res.replay) {
-					term.write(res.replay);
-				}
-				setStatus({ kind: "running", pid: res.pid });
-			});
+		const roleChanged = prevRoleIdRef.current !== node.roleId;
+		prevRoleIdRef.current = node.roleId;
+		const boot = roleChanged ? sessionRef.current.restart : sessionRef.current.startSession;
+		void boot({
+			nodeId: node.id,
+			workspaceId,
+			cwd: effectiveCwd,
+			command: node.command,
+			roleId: node.roleId,
+			cols: term.cols,
+			rows: term.rows,
+		}).then((res) => {
+			if (cancelled || !res) return;
+			if (res.replay) {
+				term.write(res.replay);
+			}
+		});
 
 		return () => {
 			cancelled = true;
-			offPtyData();
-			offPtyStatus();
 			onDataDisposable.dispose();
 			term.dispose();
 			termRef.current = null;
 			fitRef.current = null;
 		};
-	}, [node.id, workspaceId, effectiveCwd, node.command, restartSignal, localRestart]);
+	}, [node.id, workspaceId, effectiveCwd, node.command, node.roleId, restartSignal, localRestart]);
 
 	useEffect(() => {
 		const fit = fitRef.current;
 		const term = termRef.current;
-		if (!fit || !term) return;
+		if (!fit || !term || node.chatMode) return;
 		const timer = window.setTimeout(() => {
 			try {
 				fit.fit();
-				window.orquestra.ptyResize(node.id, term.cols, term.rows);
+				session.resize(term.cols, term.rows);
 			} catch {
 				// ignora durante unmount
 			}
 		}, 40);
 		return () => window.clearTimeout(timer);
-	}, [node.width, node.height, node.id]);
+	}, [node.width, node.height, node.id, node.chatMode, session.resize]);
 
 	const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0 || editingTitle) return;
-		if ((e.target as HTMLElement).closest("button, input")) return;
+		if ((e.target as HTMLElement).closest("button, input, select")) return;
 		e.stopPropagation();
 		onSelect();
 		if (connecting) return;
@@ -244,26 +314,60 @@ export function TerminalCard({
 	};
 
 	const handleRestart = async () => {
-		await window.orquestra.ptyKill(node.id);
+		await session.kill();
 		setLocalRestart((n) => n + 1);
 	};
 
-	const handleSendPrompt = (e: React.FormEvent) => {
-		e.preventDefault();
-		const text = prompt.trim();
-		if (!text) return;
-		const payload = expandNoteMentions(text, notes);
-		window.orquestra.ptyWrite(node.id, `${payload}\r`);
+	const submitPrompt = () => {
+		const trimmed = prompt.trim();
+		if (!trimmed && attachedFiles.length === 0) return;
+		const filesText = attachedFiles.length > 0 ? `\n[Anexos: ${attachedFiles.join(", ")}]` : "";
+		const fullPrompt = `${trimmed}${filesText}`.trim();
+
+		// Envia para o PTY com expansão de @Nota e proteção de bracketed paste
+		session.sendPrompt(fullPrompt, notes);
+
+		// Se estiver em Modo Chat, registra a bolha na thread ativa
+		if (node.chatMode && onAppendChatMessage) {
+			onAppendChatMessage(activeThread, trimmed || "Anexos enviados", attachedFiles);
+		}
+
 		setPrompt("");
+		setAttachedFiles([]);
 		setShowMentions(false);
-		termRef.current?.focus();
+		if (!node.chatMode) {
+			termRef.current?.focus();
+		}
 	};
 
-	const handleAttachDir = async () => {
-		const picked = await window.orquestra.pickDirectory(effectiveCwd);
-		if (!picked) return;
-		setPrompt((prev) => (prev ? `${prev} ${picked}` : picked));
+	const handleAttach = async (pickFolder: boolean) => {
+		if (pickFolder) {
+			const picked = await window.orquestra.pickDirectory(effectiveCwd);
+			if (picked) setPrompt((prev) => (prev ? `${prev} ${picked}` : picked));
+			return;
+		}
+		const files = await window.orquestra.pickFiles(effectiveCwd);
+		if (files.length > 0) {
+			setAttachedFiles((prev) => [...new Set([...prev, ...files])]);
+		}
 	};
+
+	const mentionCandidates: Array<{ label: string; insert: string; kind: string }> = [
+		...notes.map((n) => ({ label: `@${n.name}`, insert: `@${n.name} `, kind: "nota" })),
+		...peerAgents.map((a) => ({ label: `@${a.name}`, insert: `@${a.name} `, kind: "agente" })),
+		...workspaces.map((w) => ({
+			label: `@Workspace:${w.name}`,
+			insert: `[Workspace ${w.name}: ${w.rootDir}] `,
+			kind: "ws",
+		})),
+		{ label: "@NovoFloor", insert: "crie um novo floor isolado com `orquestra floor create` ", kind: "ação" },
+	];
+
+	const mentionMatch = /@([^\s]*)$/.exec(prompt);
+	const mentionFilter = mentionMatch ? mentionMatch[1]!.toLowerCase() : "";
+	const filteredMentions = mentionCandidates.filter(
+		(m) => !mentionFilter || m.label.toLowerCase().includes(mentionFilter),
+	);
 
 	return (
 		<section
@@ -321,64 +425,236 @@ export function TerminalCard({
 						</span>
 					)}
 				</div>
-				{status.kind === "exited" && <span className="card-status-chip">encerrado</span>}
+
+				<div className="terminal-header-actions" onPointerDown={(e) => e.stopPropagation()}>
+					{availableRoles.length > 0 && (
+						<select
+							className="role-pill-select"
+							title="Papel (Role) atribuído a este agente"
+							aria-label="Selecionar papel do agente"
+							value={node.roleId ?? ""}
+							onChange={(e) => {
+								const nextRole = e.target.value || undefined;
+								onUpdate({ roleId: nextRole });
+							}}
+						>
+							<option value="">Sem papel</option>
+							{availableRoles.map((r) => (
+								<option key={r.id} value={r.id}>
+									{r.name}
+								</option>
+							))}
+						</select>
+					)}
+
+					<button
+						type="button"
+						className={`maestro-badge-btn ${node.maestro ? "active" : ""}`}
+						title={
+							node.maestro
+								? "Modo Maestro ATIVO (autorizado a recrutar, gerenciar floors e times)"
+								: "Ativar modo Maestro neste terminal"
+						}
+						aria-label="Alternar modo Maestro"
+						onClick={() => onUpdate({ maestro: !node.maestro })}
+					>
+						<Crown size={11} />
+						{node.maestro ? "Maestro" : ""}
+					</button>
+
+					<button
+						type="button"
+						className={`card-mini-btn ${node.chatMode ? "active" : ""}`}
+						title={node.chatMode ? "Alternar para Terminal PTY" : "Alternar para Modo Chat (7 threads)"}
+						aria-label={node.chatMode ? "Modo Terminal" : "Modo Chat"}
+						onClick={() => onUpdate({ chatMode: !node.chatMode })}
+					>
+						{node.chatMode ? <TerminalIcon size={12} /> : <MessageSquareText size={12} />}
+					</button>
+
+					{session.status.kind === "exited" && <span className="card-status-chip">encerrado</span>}
+				</div>
 			</div>
 
 			<div
 				className="terminal-body"
 				onClick={() => {
 					onSelect();
-					termRef.current?.focus();
+					if (!node.chatMode) termRef.current?.focus();
 				}}
 			>
-				<div ref={hostRef} className="terminal-xterm-host" />
+				{/* O xterm fica montado para manter a sessão PTY viva mesmo em Modo Chat */}
+				<div
+					ref={hostRef}
+					className="terminal-xterm-host"
+					style={{ display: node.chatMode ? "none" : "block" }}
+				/>
 
-				{selected && showComposer && status.kind === "running" && (
+				{node.chatMode && (
+					<div className="chat-mode-wrap" onPointerDown={(e) => e.stopPropagation()}>
+						<div className="chat-threads-bar" role="tablist" aria-label="Threads de chat">
+							{CHAT_THREAD_COLORS.map((th) => {
+								const count = node.threads?.[th.id]?.length ?? 0;
+								return (
+									<button
+										key={th.id}
+										type="button"
+										role="tab"
+										aria-selected={activeThread === th.id}
+										className={`thread-pill-btn ${activeThread === th.id ? "active" : ""}`}
+										title={`Thread ${th.label} (${count} msgs)`}
+										onClick={() => onUpdate({ activeThread: th.id })}
+									>
+										<span
+											style={{
+												width: 8,
+												height: 8,
+												borderRadius: "50%",
+												background: th.hex,
+											}}
+										/>
+										{count > 0 && <span>{count}</span>}
+									</button>
+								);
+							})}
+						</div>
+
+						<div className="chat-messages-scroll">
+							{threadMessages.length === 0 ? (
+								<div style={{ color: "var(--text-muted)", fontSize: 12.5, padding: 12 }}>
+									Nenhuma mensagem nesta thread ({activeThread}). Envie uma mensagem abaixo ou use{" "}
+									<code>orquestra say --thread {activeThread}</code> no agente.
+								</div>
+							) : (
+								threadMessages.map((msg) => (
+									<div
+										key={msg.id}
+										className={`chat-bubble ${msg.role} ${msg.progress ? "progress" : ""}`}
+									>
+										<div>{renderChatInline(msg.text)}</div>
+										{msg.attachments && msg.attachments.length > 0 && (
+											<div className="chat-attachments">
+												{msg.attachments.map((att, idx) => (
+													<span key={idx} className="chat-attachment-chip">
+														<FileText size={10} /> {att.split("/").pop() || att}
+													</span>
+												))}
+											</div>
+										)}
+										{msg.question && (
+											<div className="chat-question-options">
+												{msg.question.options.map((opt) => {
+													const isSelected = msg.question?.selected === opt.label;
+													return (
+														<button
+															key={opt.label}
+															type="button"
+															className={`chat-question-option ${isSelected ? "selected" : ""}`}
+															onClick={() => {
+																onAnswerChatQuestion?.(msg.id, opt.label);
+																session.sendPrompt(opt.label, notes);
+															}}
+														>
+															<strong>
+																{opt.label} {opt.recommended ? "★ Recomendado" : ""}
+															</strong>
+															{opt.detail && (
+																<span style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+																	{opt.detail}
+																</span>
+															)}
+														</button>
+													);
+												})}
+											</div>
+										)}
+									</div>
+								))
+							)}
+							<div ref={chatEndRef} />
+						</div>
+					</div>
+				)}
+
+				{selected && (showComposer || node.chatMode) && session.status.kind === "running" && (
 					<div
 						className="floating-composer-wrap"
 						onPointerDown={(e) => e.stopPropagation()}
 						onClick={(e) => e.stopPropagation()}
 					>
-						{showMentions && notes.length > 0 && (
-							<div className="mentions-popover" role="listbox" aria-label="Mencionar nota">
-								{notes.map((n) => (
+						{showMentions && filteredMentions.length > 0 && (
+							<div className="mentions-popover" role="listbox" aria-label="Mencionar contexto">
+								{filteredMentions.slice(0, 12).map((item) => (
 									<button
-										key={n.id}
+										key={`${item.kind}:${item.label}`}
 										type="button"
 										className="mention-item"
 										onClick={() => {
-											setPrompt((prev) => prev.replace(/@[^@\s]*$/, `@${n.name} `));
+											setPrompt((prev) => prev.replace(/@[^\s]*$/, item.insert));
 											setShowMentions(false);
 										}}
 									>
-										<span>@{n.name}</span>
+										<span>{item.label}</span>
 									</button>
 								))}
 							</div>
 						)}
 
-						<form className="floating-composer" onSubmit={handleSendPrompt}>
+						{attachedFiles.length > 0 && (
+							<div className="mentions-popover" style={{ gap: 6 }}>
+								{attachedFiles.map((f) => (
+									<span key={f} className="chat-attachment-chip">
+										<FileText size={10} />
+										{f.split("/").pop() || f}
+										<button
+											type="button"
+											style={{
+												border: "none",
+												background: "transparent",
+												color: "inherit",
+												cursor: "pointer",
+												padding: 0,
+											}}
+											onClick={() => setAttachedFiles((prev) => prev.filter((x) => x !== f))}
+										>
+											×
+										</button>
+									</span>
+								))}
+							</div>
+						)}
+
+						<form
+							className="floating-composer multiline"
+							onSubmit={(e) => {
+								e.preventDefault();
+								submitPrompt();
+							}}
+						>
 							<button
 								type="button"
 								className="composer-attach-btn"
-								title="Inserir caminho de pasta"
-								aria-label="Inserir caminho de pasta"
-								onClick={() => void handleAttachDir()}
+								title="Anexar arquivos (Shift+Clique para pasta)"
+								aria-label="Anexar arquivos"
+								onClick={(e) => void handleAttach(e.shiftKey)}
 							>
 								<Paperclip size={15} />
 							</button>
-							<input
-								type="text"
-								className="composer-input"
-								placeholder={`Mensagem para ${node.name}. @ para mencionar · Esc para sair`}
+							<textarea
+								rows={1}
+								className="composer-textarea"
+								placeholder={`Mensagem para ${node.name} · @Nota/@Agente · Shift+Enter nova linha`}
 								value={prompt}
 								onChange={(e) => {
 									const val = e.target.value;
 									setPrompt(val);
-									setShowMentions(/@[^@\s]*$/.test(val) && notes.length > 0);
+									setShowMentions(/@[^\s]*$/.test(val));
 								}}
 								onKeyDown={(e) => {
-									if (e.key === "Escape") {
+									if (e.key === "Enter" && !e.shiftKey) {
+										e.preventDefault();
+										submitPrompt();
+									} else if (e.key === "Escape") {
 										e.stopPropagation();
 										setShowMentions(false);
 										onReleaseFocus();
@@ -388,7 +664,7 @@ export function TerminalCard({
 							<button
 								type="submit"
 								className="composer-send-btn"
-								disabled={!prompt.trim()}
+								disabled={!prompt.trim() && attachedFiles.length === 0}
 								title="Enviar para o terminal"
 								aria-label="Enviar mensagem"
 							>
@@ -398,18 +674,18 @@ export function TerminalCard({
 					</div>
 				)}
 
-				{status.kind === "exited" && (
+				{session.status.kind === "exited" && (
 					<div className="terminal-banner" role="status">
-						<span>Sessão encerrada (código {status.exitCode ?? 0}).</span>
+						<span>Sessão encerrada (código {session.status.exitCode ?? 0}).</span>
 						<button type="button" className="btn accent" onClick={() => void handleRestart()}>
 							Reiniciar
 						</button>
 					</div>
 				)}
 
-				{status.kind === "error" && (
+				{session.status.kind === "error" && (
 					<div className="terminal-banner error" role="alert">
-						<span>{status.message}</span>
+						<span>{session.status.message}</span>
 						<button type="button" className="btn" onClick={() => void handleRestart()}>
 							Tentar novamente
 						</button>

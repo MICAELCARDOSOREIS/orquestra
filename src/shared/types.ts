@@ -4,7 +4,11 @@ export interface Viewport {
 	zoom: number;
 }
 
-export type TerminalPresetId = "shell" | "antigravity" | "claude" | "codex" | "opencode" | "custom";
+/**
+ * Aberto para presets customizados ilimitados (ex.: "claude-opus", "codex-fast"),
+ * mantendo os IDs padrão conhecidos.
+ */
+export type TerminalPresetId = string;
 
 export interface TerminalPreset {
 	readonly id: TerminalPresetId;
@@ -13,6 +17,9 @@ export interface TerminalPreset {
 	readonly accent: string;
 	readonly description: string;
 	readonly maestro?: boolean;
+	readonly chat?: boolean;
+	readonly quickStart?: boolean;
+	readonly account?: string;
 }
 
 export const DEFAULT_TERMINAL_PRESETS: readonly TerminalPreset[] = [
@@ -22,6 +29,7 @@ export const DEFAULT_TERMINAL_PRESETS: readonly TerminalPreset[] = [
 		command: "agy",
 		accent: "#60a5fa",
 		description: "Sessão interativa do Antigravity CLI",
+		quickStart: true,
 	},
 	{
 		id: "claude",
@@ -29,6 +37,7 @@ export const DEFAULT_TERMINAL_PRESETS: readonly TerminalPreset[] = [
 		command: "claude",
 		accent: "#f97316",
 		description: "Sessão interativa do Claude Code",
+		quickStart: true,
 	},
 	{
 		id: "codex",
@@ -36,6 +45,7 @@ export const DEFAULT_TERMINAL_PRESETS: readonly TerminalPreset[] = [
 		command: "codex",
 		accent: "#10b981",
 		description: "Sessão interativa do Codex CLI",
+		quickStart: true,
 	},
 	{
 		id: "opencode",
@@ -43,6 +53,7 @@ export const DEFAULT_TERMINAL_PRESETS: readonly TerminalPreset[] = [
 		command: "opencode",
 		accent: "#a855f7",
 		description: "Sessão interativa do OpenCode",
+		quickStart: true,
 	},
 	{
 		id: "shell",
@@ -50,10 +61,10 @@ export const DEFAULT_TERMINAL_PRESETS: readonly TerminalPreset[] = [
 		command: "",
 		accent: "#a3a3a3",
 		description: "Shell interativo no diretório do workspace",
+		quickStart: true,
 	},
 ];
 
-// Mantido para compatibilidade com código existente
 export const TERMINAL_PRESETS = DEFAULT_TERMINAL_PRESETS;
 
 export interface AgentRole {
@@ -64,11 +75,52 @@ export interface AgentRole {
 	workspaceId?: string;
 }
 
+export type ChatThreadColor =
+	| "blue"
+	| "purple"
+	| "pink"
+	| "red"
+	| "orange"
+	| "yellow"
+	| "green";
+
+export const CHAT_THREAD_COLORS: readonly { id: ChatThreadColor; label: string; hex: string }[] = [
+	{ id: "blue", label: "Azul", hex: "#3b82f6" },
+	{ id: "purple", label: "Roxo", hex: "#a855f7" },
+	{ id: "pink", label: "Rosa", hex: "#ec4899" },
+	{ id: "red", label: "Vermelho", hex: "#ef4444" },
+	{ id: "orange", label: "Laranja", hex: "#f97316" },
+	{ id: "yellow", label: "Amarelo", hex: "#eab308" },
+	{ id: "green", label: "Verde", hex: "#22c55e" },
+];
+
+export interface ChatQuestionOption {
+	label: string;
+	detail?: string;
+	recommended?: boolean;
+}
+
+export interface ChatMessage {
+	id: string;
+	role: "user" | "agent" | "system";
+	thread: ChatThreadColor;
+	text: string;
+	createdAt: string;
+	progress?: boolean;
+	attachments?: string[];
+	question?: {
+		prompt: string;
+		options: ChatQuestionOption[];
+		selected?: string;
+	};
+}
+
 interface BaseNode {
 	id: string;
 	name: string;
 	floorId?: string;
 	stackName?: string;
+	icon?: string;
 	x: number;
 	y: number;
 	width: number;
@@ -83,19 +135,28 @@ export interface TerminalNode extends BaseNode {
 	command: string;
 	cwd?: string;
 	roleId?: string;
+	account?: string;
 	maestro?: boolean;
+	chatMode?: boolean;
+	activeThread?: ChatThreadColor;
+	threads?: Partial<Record<ChatThreadColor, ChatMessage[]>>;
 }
 
 export interface NoteNode extends BaseNode {
 	kind: "note";
 	content: string;
 	locked: boolean;
+	pinnedName?: boolean;
 	linkedFilePath?: string;
 }
 
 export interface PortalNode extends BaseNode {
 	kind: "portal";
 	url: string;
+	partition?: string;
+	unloaded?: boolean;
+	userAgent?: string;
+	proxy?: string;
 }
 
 export interface FileTreeNode extends BaseNode {
@@ -104,13 +165,36 @@ export interface FileTreeNode extends BaseNode {
 	selectedFile?: string;
 }
 
-export type CanvasNode = TerminalNode | NoteNode | PortalNode | FileTreeNode;
+export interface TextNode extends BaseNode {
+	kind: "text";
+	text: string;
+	fontSize?: number;
+}
+
+export type CanvasNode = TerminalNode | NoteNode | PortalNode | FileTreeNode | TextNode;
 
 export interface CanvasEdge {
 	id: string;
 	fromId: string;
 	toId: string;
 	bandName?: string;
+}
+
+export interface Band {
+	id: string;
+	floorId: string;
+	name: string;
+	color: string;
+	icon?: string;
+	memberIds: string[];
+}
+
+export interface DrawingStroke {
+	id: string;
+	floorId: string;
+	color: string;
+	width: number;
+	points: Array<{ x: number; y: number }>;
 }
 
 export type FloorStatusState = "idle" | "working" | "blocked" | "review" | "done";
@@ -122,6 +206,7 @@ export interface Floor {
 	branch?: string;
 	isWorktree: boolean;
 	isGround?: boolean;
+	unloaded?: boolean;
 	statusState: FloorStatusState;
 	statusText: string;
 	progress?: string;
@@ -147,6 +232,7 @@ export interface Routine {
 	enabled: boolean;
 	runsCount: number;
 	maxRuns?: number;
+	until?: string;
 	lastRunAt?: string;
 	nextFireAt?: string;
 }
@@ -155,6 +241,8 @@ export interface Partitura {
 	id: string;
 	name: string;
 	description: string;
+	icon?: string;
+	color?: string;
 	scope: "global" | "workspace";
 	workspaceId?: string;
 	nodes: Array<Omit<CanvasNode, "id" | "floorId"> & { templateKey: string }>;
@@ -173,6 +261,8 @@ export interface Workspace {
 	folderColor?: string;
 	activeFloorId: string;
 	floors: Floor[];
+	bands: Band[];
+	drawings: DrawingStroke[];
 	viewport: Viewport;
 	nodes: CanvasNode[];
 	edges: CanvasEdge[];
@@ -183,11 +273,13 @@ export interface Workspace {
 export interface Space {
 	id: string;
 	name: string;
+	icon?: string;
 	color: string;
 }
 
 export interface AppState {
 	schemaVersion: 2;
+	revision?: number;
 	activeSpaceId: string;
 	activeWorkspaceId: string;
 	spaces: Space[];
@@ -203,6 +295,7 @@ export interface PtyStartRequest {
 	workspaceId: string;
 	cwd: string;
 	command?: string;
+	roleId?: string;
 	cols: number;
 	rows: number;
 	extraEnv?: Record<string, string>;
@@ -245,15 +338,31 @@ export interface DirEntry {
 export interface FloorActionResult {
 	ok: boolean;
 	floor?: Floor;
+	worktreeRemoved?: boolean;
 	message?: string;
+	error?: string;
+}
+
+export interface PortalCommandRequest {
+	requestId: string;
+	nodeId: string;
+	verb: string;
+	args: Record<string, unknown>;
+}
+
+export interface PortalCommandResponse {
+	requestId: string;
+	ok: boolean;
+	data?: unknown;
 	error?: string;
 }
 
 export interface OrquestraApi {
 	loadState(): Promise<AppState>;
-	saveState(state: AppState): Promise<{ ok: true }>;
+	saveState(state: AppState): Promise<{ ok: true; revision?: number }>;
 	onStateChanged(cb: (state: AppState) => void): () => void;
 	pickDirectory(defaultPath?: string): Promise<string | null>;
+	pickFiles(defaultPath?: string): Promise<string[]>;
 	getHomeDir(): Promise<string>;
 	getCliInfo(): Promise<{ socketPath: string; cliPath: string }>;
 	listDir(dirPath: string): Promise<DirEntry[]>;
@@ -263,25 +372,34 @@ export interface OrquestraApi {
 		workspaceId: string;
 		name: string;
 		branch?: string;
+		existingBranch?: boolean;
 		noGit?: boolean;
+		copyMode?: boolean;
+		dirPath?: string;
 	}): Promise<FloorActionResult>;
 	floorLand(req: {
 		workspaceId: string;
 		floorId: string;
 		intoBranch?: string;
 		deleteBranch?: boolean;
+		keepFloor?: boolean;
 	}): Promise<FloorActionResult>;
 	floorDelete(req: {
 		workspaceId: string;
 		floorId: string;
 		keepBranch?: boolean;
+		keepFolder?: boolean;
 	}): Promise<FloorActionResult>;
+	floorUnload(req: { workspaceId: string; floorId: string }): Promise<number>;
 	routineRunNow(routineId: string): Promise<{ ok: boolean; error?: string }>;
 	notify(title: string, body: string): Promise<void>;
+	onPortalCommand(cb: (req: PortalCommandRequest) => void): () => void;
+	sendPortalCommandResult(res: PortalCommandResponse): void;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;
 	ptyResize(nodeId: string, cols: number, rows: number): void;
 	ptyKill(nodeId: string): Promise<void>;
+	ptyKillMany(nodeIds: string[]): Promise<number>;
 	ptyUnloadWorkspace(workspaceId: string): Promise<number>;
 	ptyListActive(): Promise<Record<string, ActivePtyInfo>>;
 	onPtyData(cb: (ev: PtyDataEvent) => void): () => void;

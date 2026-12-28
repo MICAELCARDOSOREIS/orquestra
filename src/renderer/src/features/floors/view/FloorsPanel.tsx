@@ -4,6 +4,8 @@ import {
 	GitMerge,
 	Layers,
 	Plus,
+	Power,
+	PowerOff,
 	Trash2,
 	X,
 } from "lucide-react";
@@ -37,12 +39,16 @@ export function FloorsPanel({
 	const [showCreate, setShowCreate] = useState(false);
 	const [name, setName] = useState("");
 	const [branch, setBranch] = useState("");
+	const [existingBranch, setExistingBranch] = useState(false);
 	const [noGit, setNoGit] = useState(false);
+	const [copyMode, setCopyMode] = useState(false);
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const [keepBranch, setKeepBranch] = useState(false);
+	const [keepFolder, setKeepFolder] = useState(false);
 	const [landTarget, setLandTarget] = useState<Floor | null>(null);
 	const [intoBranch, setIntoBranch] = useState("");
 	const [deleteBranchOnLand, setDeleteBranchOnLand] = useState(false);
+	const [keepFloorOnLand, setKeepFloorOnLand] = useState(false);
 
 	useEffect(() => {
 		if (!open) return;
@@ -59,13 +65,17 @@ export function FloorsPanel({
 		e.preventDefault();
 		const created = await vm.createFloor({
 			name,
-			branch: noGit ? undefined : branch,
+			branch: noGit || copyMode ? undefined : branch,
+			existingBranch: !noGit && !copyMode && existingBranch,
 			noGit,
+			copyMode: !noGit && copyMode,
 		});
 		if (created) {
 			setName("");
 			setBranch("");
+			setExistingBranch(false);
 			setNoGit(false);
+			setCopyMode(false);
 			setShowCreate(false);
 		}
 	};
@@ -77,11 +87,13 @@ export function FloorsPanel({
 			floorId: landTarget.id,
 			intoBranch: intoBranch.trim() || undefined,
 			deleteBranch: deleteBranchOnLand,
+			keepFloor: keepFloorOnLand,
 		});
 		if (ok) {
 			setLandTarget(null);
 			setIntoBranch("");
 			setDeleteBranchOnLand(false);
+			setKeepFloorOnLand(false);
 		}
 	};
 
@@ -96,7 +108,7 @@ export function FloorsPanel({
 			<div
 				className="modal-card"
 				style={{
-					maxWidth: 640,
+					maxWidth: 660,
 					background: "#1c1c1c",
 					borderColor: "var(--border-strong)",
 					maxHeight: "84vh",
@@ -202,37 +214,94 @@ export function FloorsPanel({
 							/>
 						</div>
 
-						{!noGit && (
+						{!noGit && !copyMode && (
 							<div className="field">
-								<label htmlFor="floor-branch-input">Branch Git (opcional)</label>
+								<label htmlFor="floor-branch-input">
+									{existingBranch ? "Branch Git existente" : "Branch Git (opcional)"}
+								</label>
 								<input
 									id="floor-branch-input"
 									type="text"
 									className="text-input"
-									placeholder="Padrão automático baseado no nome"
+									placeholder={
+										existingBranch
+											? "ex.: feature/login-oauth"
+											: "Padrão automático baseado no nome"
+									}
 									value={branch}
 									onChange={(e) => setBranch(e.target.value)}
 								/>
 							</div>
 						)}
 
-						<label
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 8,
-								fontSize: 12,
-								color: "var(--text-secondary)",
-								cursor: "pointer",
-							}}
-						>
-							<input
-								type="checkbox"
-								checked={noGit}
-								onChange={(e) => setNoGit(e.target.checked)}
-							/>
-							Criar sem git worktree (apenas camada visual no mesmo diretório)
-						</label>
+						<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+							{!noGit && !copyMode && (
+								<label
+									style={{
+										display: "inline-flex",
+										alignItems: "center",
+										gap: 8,
+										fontSize: 12,
+										color: "var(--text-secondary)",
+										cursor: "pointer",
+									}}
+								>
+									<input
+										type="checkbox"
+										checked={existingBranch}
+										onChange={(e) => setExistingBranch(e.target.checked)}
+									/>
+									Usar branch existente no worktree
+								</label>
+							)}
+
+							{!noGit && (
+								<label
+									style={{
+										display: "inline-flex",
+										alignItems: "center",
+										gap: 8,
+										fontSize: 12,
+										color: "var(--text-secondary)",
+										cursor: "pointer",
+									}}
+								>
+									<input
+										type="checkbox"
+										checked={copyMode}
+										onChange={(e) => {
+											setCopyMode(e.target.checked);
+											if (e.target.checked) setExistingBranch(false);
+										}}
+									/>
+									Modo cópia isolada (duplica pasta sem git worktree)
+								</label>
+							)}
+
+							<label
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									gap: 8,
+									fontSize: 12,
+									color: "var(--text-secondary)",
+									cursor: "pointer",
+								}}
+							>
+								<input
+									type="checkbox"
+									checked={noGit}
+									onChange={(e) => {
+										setNoGit(e.target.checked);
+										if (e.target.checked) {
+											setCopyMode(false);
+											setExistingBranch(false);
+										}
+									}}
+								/>
+								Criar sem git worktree (apenas camada visual no mesmo diretório)
+							</label>
+						</div>
 
 						<div className="modal-actions" style={{ marginTop: 12 }}>
 							<button type="button" className="btn" onClick={() => setShowCreate(false)}>
@@ -269,23 +338,42 @@ export function FloorsPanel({
 								onChange={(e) => setIntoBranch(e.target.value)}
 							/>
 						</div>
-						<label
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 8,
-								fontSize: 12,
-								color: "var(--text-secondary)",
-								cursor: "pointer",
-							}}
-						>
-							<input
-								type="checkbox"
-								checked={deleteBranchOnLand}
-								onChange={(e) => setDeleteBranchOnLand(e.target.checked)}
-							/>
-							Remover branch após integrar
-						</label>
+						<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+							<label
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									gap: 8,
+									fontSize: 12,
+									color: "var(--text-secondary)",
+									cursor: "pointer",
+								}}
+							>
+								<input
+									type="checkbox"
+									checked={deleteBranchOnLand}
+									onChange={(e) => setDeleteBranchOnLand(e.target.checked)}
+								/>
+								Remover branch após integrar
+							</label>
+							<label
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									gap: 8,
+									fontSize: 12,
+									color: "var(--text-secondary)",
+									cursor: "pointer",
+								}}
+							>
+								<input
+									type="checkbox"
+									checked={keepFloorOnLand}
+									onChange={(e) => setKeepFloorOnLand(e.target.checked)}
+								/>
+								Manter floor e worktree abertos após integrar (keepFloor)
+							</label>
+						</div>
 						<div className="modal-actions" style={{ marginTop: 12 }}>
 							<button type="button" className="btn" onClick={() => setLandTarget(null)}>
 								Cancelar
@@ -330,6 +418,7 @@ export function FloorsPanel({
 									border: active
 										? "1px solid rgba(59, 130, 246, 0.55)"
 										: "1px solid var(--border-subtle)",
+									opacity: floor.unloaded ? 0.72 : 1,
 									display: "flex",
 									flexDirection: "column",
 									gap: 8,
@@ -357,7 +446,7 @@ export function FloorsPanel({
 											gap: 3,
 										}}
 									>
-										<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+										<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
 											<span
 												style={{
 													width: 8,
@@ -381,6 +470,17 @@ export function FloorsPanel({
 												>
 													<Check size={10} style={{ marginRight: 3 }} />
 													Ativo
+												</span>
+											)}
+											{floor.unloaded && (
+												<span
+													className="card-status-chip"
+													style={{
+														background: "rgba(245, 158, 11, 0.16)",
+														color: "#fcd34d",
+													}}
+												>
+													Descarregado
 												</span>
 											)}
 											<span className="card-status-chip">{nodeCount} card(s)</span>
@@ -441,6 +541,30 @@ export function FloorsPanel({
 											))}
 										</select>
 
+										{floor.unloaded ? (
+											<button
+												type="button"
+												className="icon-btn"
+												title="Reativar floor"
+												aria-label={`Reativar floor ${floor.name}`}
+												disabled={busy}
+												onClick={() => vm.loadFloor(floor.id)}
+											>
+												<Power size={14} />
+											</button>
+										) : (
+											<button
+												type="button"
+												className="icon-btn"
+												title="Descarregar processos do floor (economizar RAM)"
+												aria-label={`Descarregar floor ${floor.name}`}
+												disabled={busy}
+												onClick={() => void vm.unloadFloor(floor.id)}
+											>
+												<PowerOff size={14} />
+											</button>
+										)}
+
 										{!ground && floor.isWorktree && (
 											<button
 												type="button"
@@ -452,6 +576,7 @@ export function FloorsPanel({
 													setLandTarget(floor);
 													setIntoBranch("");
 													setDeleteBranchOnLand(false);
+													setKeepFloorOnLand(false);
 												}}
 											>
 												<GitMerge size={14} />
@@ -468,6 +593,7 @@ export function FloorsPanel({
 												onClick={() => {
 													setConfirmDeleteId(confirmDeleteId === floor.id ? null : floor.id);
 													setKeepBranch(false);
+													setKeepFolder(false);
 												}}
 											>
 												<Trash2 size={14} />
@@ -501,6 +627,7 @@ export function FloorsPanel({
 											display: "flex",
 											alignItems: "center",
 											justifyContent: "space-between",
+											flexWrap: "wrap",
 											gap: 8,
 											padding: "8px 10px",
 											borderRadius: 8,
@@ -508,22 +635,40 @@ export function FloorsPanel({
 											border: "1px solid rgba(248, 113, 113, 0.35)",
 										}}
 									>
-										<label
-											style={{
-												display: "inline-flex",
-												alignItems: "center",
-												gap: 6,
-												fontSize: 11.5,
-												color: "#fecaca",
-											}}
-										>
-											<input
-												type="checkbox"
-												checked={keepBranch}
-												onChange={(e) => setKeepBranch(e.target.checked)}
-											/>
-											Manter branch Git
-										</label>
+										<div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+											<label
+												style={{
+													display: "inline-flex",
+													alignItems: "center",
+													gap: 6,
+													fontSize: 11.5,
+													color: "#fecaca",
+												}}
+											>
+												<input
+													type="checkbox"
+													checked={keepBranch}
+													onChange={(e) => setKeepBranch(e.target.checked)}
+												/>
+												Manter branch Git
+											</label>
+											<label
+												style={{
+													display: "inline-flex",
+													alignItems: "center",
+													gap: 6,
+													fontSize: 11.5,
+													color: "#fecaca",
+												}}
+											>
+												<input
+													type="checkbox"
+													checked={keepFolder}
+													onChange={(e) => setKeepFolder(e.target.checked)}
+												/>
+												Manter pasta no disco
+											</label>
+										</div>
 										<div style={{ display: "flex", gap: 6 }}>
 											<button
 												type="button"
@@ -542,6 +687,7 @@ export function FloorsPanel({
 													const ok = await vm.deleteFloor({
 														floorId: floor.id,
 														keepBranch,
+														keepFolder,
 													});
 													if (ok) setConfirmDeleteId(null);
 												}}

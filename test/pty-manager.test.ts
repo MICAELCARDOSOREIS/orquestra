@@ -181,3 +181,26 @@ test("PtyManager bloqueia variáveis perigosas em extraEnv e ignora onExit de se
 	assert.equal(statusEvents.length, countBefore);
 	assert.equal(Object.keys(manager.listActive()).length, 1);
 });
+
+test("waitForResponse continua funcionando após replay ultrapassar 120 KB", async () => {
+	let activeFake: FakePty | null = null;
+	const manager = new PtyManager(
+		() => {
+			activeFake = new FakePty(300);
+			return activeFake;
+		},
+		{ onData: () => {}, onStatus: () => {} },
+	);
+
+	manager.start({ nodeId: "big", workspaceId: "ws1", cwd: os.homedir(), cols: 80, rows: 24 });
+	assert.ok(activeFake);
+	const fake = activeFake as FakePty;
+	fake.emitData("x".repeat(125_000));
+	const offset = manager.getOffset("big");
+	assert.equal(offset, 125_000);
+
+	setTimeout(() => fake.emitData("RESPOSTA_FINAL_120K"), 40);
+	const res = await manager.waitForResponse("big", offset, { idleMs: 120, timeoutMs: 2000, pollMs: 25 });
+	assert.equal(res.timedOut, false);
+	assert.equal(res.output, "RESPOSTA_FINAL_120K");
+});
