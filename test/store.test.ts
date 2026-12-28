@@ -19,7 +19,7 @@ test("WorkspaceStore cria estado padrão no primeiro load e persiste atomicament
 		const file = path.join(dir, "state.json");
 		const store = new WorkspaceStore(file, "/home/teste");
 		const initial = await store.load();
-		assert.equal(initial.schemaVersion, 1);
+		assert.equal(initial.schemaVersion, 2);
 		assert.equal(initial.spaces.length, 1);
 		assert.equal(initial.workspaces.length, 1);
 		assert.equal(initial.workspaces[0]?.rootDir, "/home/teste");

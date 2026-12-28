@@ -1,5 +1,6 @@
 /**
- * Persistência atômica de espaços, workspaces, cards (terminal/nota/portal) e conexões.
+ * Persistência atômica de espaços, workspaces, floors, cards (terminal/nota/portal/files),
+ * conexões, presets, roles, rotinas e partituras (schemaVersion 2).
  */
 
 import fs from "node:fs/promises";
@@ -15,14 +16,41 @@ import {
 	MIN_NODE_HEIGHT,
 	MIN_NODE_WIDTH,
 } from "../shared/canvas-math.ts";
-import type { AppState, CanvasEdge, CanvasNode, Space, Viewport, Workspace } from "../shared/types.ts";
+import {
+	DEFAULT_TERMINAL_PRESETS,
+	type AgentRole,
+	type AppState,
+	type CanvasEdge,
+	type CanvasNode,
+	type Floor,
+	type FloorStatusState,
+	type Partitura,
+	type Routine,
+	type Space,
+	type TerminalPreset,
+	type Viewport,
+	type Workspace,
+} from "../shared/types.ts";
+
+export function createGroundFloor(rootDir: string): Floor {
+	return {
+		id: "floor-ground",
+		name: "Ground",
+		dirPath: rootDir,
+		isWorktree: false,
+		isGround: true,
+		statusState: "idle",
+		statusText: "",
+	};
+}
 
 export function createDefaultState(homeDir: string): AppState {
 	const now = new Date().toISOString();
 	const spaceId = "space-principal";
 	const workspaceId = "ws-principal";
+	const ground = createGroundFloor(homeDir);
 	return {
-		schemaVersion: 1,
+		schemaVersion: 2,
 		activeSpaceId: spaceId,
 		activeWorkspaceId: workspaceId,
 		spaces: [
@@ -39,11 +67,14 @@ export function createDefaultState(homeDir: string): AppState {
 				name: path.basename(homeDir) || "Workspace",
 				rootDir: homeDir,
 				folderColor: "#e879a0",
+				activeFloorId: ground.id,
+				floors: [ground],
 				viewport: { x: 160, y: 120, zoom: 1 },
 				nodes: [
 					{
 						id: "term-inicial",
 						kind: "terminal",
+						floorId: ground.id,
 						name: "Terminal",
 						preset: "shell",
 						command: "",
@@ -60,6 +91,10 @@ export function createDefaultState(homeDir: string): AppState {
 				updatedAt: now,
 			},
 		],
+		presets: DEFAULT_TERMINAL_PRESETS.map((p) => ({ ...p })),
+		roles: [],
+		routines: [],
+		partituras: [],
 	};
 }
 
@@ -81,7 +116,35 @@ function sanitizePortalUrl(raw: unknown): string {
 	return `https://${trimmed}`;
 }
 
-function sanitizeNode(raw: unknown, index: number): CanvasNode | null {
+function sanitizeFloorStatus(raw: unknown): FloorStatusState {
+	if (raw === "working" || raw === "blocked" || raw === "review" || raw === "done") return raw;
+	return "idle";
+}
+
+function sanitizeFloors(raw: unknown, rootDir: string): Floor[] {
+	const list: Floor[] = Array.isArray(raw)
+		? raw
+				.filter((f): f is Record<string, unknown> => Boolean(f && typeof f === "object"))
+				.map((f, idx) => ({
+					id: typeof f.id === "string" && f.id.trim() ? f.id : `floor-${idx + 1}`,
+					name: typeof f.name === "string" && f.name.trim() ? f.name.trim() : `Floor ${idx + 1}`,
+					dirPath: typeof f.dirPath === "string" && f.dirPath.trim() ? f.dirPath.trim() : rootDir,
+					branch: typeof f.branch === "string" && f.branch.trim() ? f.branch.trim() : undefined,
+					isWorktree: Boolean(f.isWorktree),
+					isGround: Boolean(f.isGround),
+					statusState: sanitizeFloorStatus(f.statusState),
+					statusText: typeof f.statusText === "string" ? f.statusText : "",
+					progress: typeof f.progress === "string" ? f.progress : undefined,
+				}))
+		: [];
+	if (list.length === 0) return [createGroundFloor(rootDir)];
+	if (!list.some((f) => f.isGround)) {
+		list[0] = { ...list[0]!, isGround: true };
+	}
+	return list;
+}
+
+function sanitizeNode(raw: unknown, index: number, defaultFloorId: string, floorIds: Set<string>): CanvasNode | null {
 	if (!raw || typeof raw !== "object") return null;
 	const n = raw as Record<string, unknown>;
 	if (typeof n.id !== "string" || !n.id.trim()) return null;
@@ -94,14 +157,24 @@ function sanitizeNode(raw: unknown, index: number): CanvasNode | null {
 			: index + 1;
 	const accent =
 		typeof n.accent === "string" && /^#[0-9a-f]{6}$/i.test(n.accent) ? n.accent : "#60a5fa";
+	const floorId =
+		typeof n.floorId === "string" && floorIds.has(n.floorId) ? n.floorId : defaultFloorId;
+	const stackName =
+		typeof n.stackName === "string" && n.stackName.trim() ? n.stackName.trim() : undefined;
 
 	if (n.kind === "note") {
 		return {
 			id: n.id,
 			kind: "note",
+			floorId,
+			stackName,
 			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Nota ${index + 1}`,
 			content: typeof n.content === "string" ? n.content : "",
 			locked: Boolean(n.locked),
+			linkedFilePath:
+				typeof n.linkedFilePath === "string" && n.linkedFilePath.trim()
+					? n.linkedFilePath.trim()
+					: undefined,
 			x,
 			y,
 			width:
@@ -121,6 +194,8 @@ function sanitizeNode(raw: unknown, index: number): CanvasNode | null {
 		return {
 			id: n.id,
 			kind: "portal",
+			floorId,
+			stackName,
 			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Portal ${index + 1}`,
 			url: sanitizePortalUrl(n.url),
 			x,
@@ -138,10 +213,38 @@ function sanitizeNode(raw: unknown, index: number): CanvasNode | null {
 		};
 	}
 
+	if (n.kind === "files") {
+		return {
+			id: n.id,
+			kind: "files",
+			floorId,
+			stackName,
+			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : "Arquivos & Git",
+			rootDir: typeof n.rootDir === "string" && n.rootDir.trim() ? n.rootDir.trim() : undefined,
+			selectedFile:
+				typeof n.selectedFile === "string" && n.selectedFile.trim()
+					? n.selectedFile.trim()
+					: undefined,
+			x,
+			y,
+			width:
+				typeof n.width === "number" && Number.isFinite(n.width)
+					? Math.max(360, Math.round(n.width))
+					: 560,
+			height:
+				typeof n.height === "number" && Number.isFinite(n.height)
+					? Math.max(260, Math.round(n.height))
+					: 460,
+			zIndex,
+			accent,
+		};
+	}
+
 	const preset =
 		n.preset === "antigravity" ||
 		n.preset === "claude" ||
 		n.preset === "codex" ||
+		n.preset === "opencode" ||
 		n.preset === "custom"
 			? n.preset
 			: "shell";
@@ -149,10 +252,14 @@ function sanitizeNode(raw: unknown, index: number): CanvasNode | null {
 	return {
 		id: n.id,
 		kind: "terminal",
+		floorId,
+		stackName,
 		name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Terminal ${index + 1}`,
 		preset,
 		command: typeof n.command === "string" ? n.command : "",
 		cwd: typeof n.cwd === "string" && n.cwd.trim() ? n.cwd.trim() : undefined,
+		roleId: typeof n.roleId === "string" && n.roleId.trim() ? n.roleId.trim() : undefined,
+		maestro: Boolean(n.maestro),
 		x,
 		y,
 		width:
@@ -188,7 +295,14 @@ function sanitizeEdges(raw: unknown, nodeIds: Set<string>): CanvasEdge[] {
 		const key = [e.fromId, e.toId].sort().join("::");
 		if (seenPairs.has(key)) continue;
 		seenPairs.add(key);
-		edges.push({ id: e.id, fromId: e.fromId, toId: e.toId });
+		edges.push({
+			id: e.id,
+			fromId: e.fromId,
+			toId: e.toId,
+			...(typeof e.bandName === "string" && e.bandName.trim()
+				? { bandName: e.bandName.trim() }
+				: {}),
+		});
 	}
 	return edges;
 }
@@ -220,22 +334,39 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 					const now = new Date().toISOString();
 					const spaceId =
 						typeof w.spaceId === "string" && spaceIds.has(w.spaceId) ? w.spaceId : defaultSpaceId;
+					const rootDir =
+						typeof w.rootDir === "string" && w.rootDir.trim() ? w.rootDir.trim() : homeDir;
+					const floors = sanitizeFloors(w.floors, rootDir);
+					const floorIds = new Set(floors.map((f) => f.id));
+					const activeFloorId =
+						typeof w.activeFloorId === "string" && floorIds.has(w.activeFloorId)
+							? w.activeFloorId
+							: floors[0]!.id;
 					const nodes = Array.isArray(w.nodes)
 						? w.nodes
-								.map((node, nIdx) => sanitizeNode(node, nIdx))
+								.map((node, nIdx) => sanitizeNode(node, nIdx, floors[0]!.id, floorIds))
 								.filter((node): node is CanvasNode => node !== null)
 						: [];
 					const nodeIds = new Set(nodes.map((n) => n.id));
 					return {
 						id: typeof w.id === "string" && w.id.trim() ? w.id : `ws-${idx + 1}`,
 						spaceId,
+						groupName:
+							typeof w.groupName === "string" && w.groupName.trim() ? w.groupName.trim() : undefined,
+						folderName:
+							typeof w.folderName === "string" && w.folderName.trim()
+								? w.folderName.trim()
+								: undefined,
+						pinned: Boolean(w.pinned),
 						name:
 							typeof w.name === "string" && w.name.trim() ? w.name.trim() : `Workspace ${idx + 1}`,
-						rootDir: typeof w.rootDir === "string" && w.rootDir.trim() ? w.rootDir.trim() : homeDir,
+						rootDir,
 						folderColor:
 							typeof w.folderColor === "string" && /^#[0-9a-f]{6}$/i.test(w.folderColor)
 								? w.folderColor
 								: "#e879a0",
+						activeFloorId,
+						floors,
 						viewport: sanitizeViewport(w.viewport),
 						nodes,
 						edges: sanitizeEdges(w.edges, nodeIds),
@@ -258,12 +389,27 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 			? data.activeSpaceId
 			: activeWorkspace.spaceId;
 
+	const presets: TerminalPreset[] =
+		Array.isArray(data.presets) && data.presets.length > 0
+			? (data.presets as TerminalPreset[])
+			: fallback.presets;
+
+	const roles: AgentRole[] = Array.isArray(data.roles) ? (data.roles as AgentRole[]) : [];
+	const routines: Routine[] = Array.isArray(data.routines) ? (data.routines as Routine[]) : [];
+	const partituras: Partitura[] = Array.isArray(data.partituras)
+		? (data.partituras as Partitura[])
+		: [];
+
 	return {
-		schemaVersion: 1,
+		schemaVersion: 2,
 		activeSpaceId,
 		activeWorkspaceId,
 		spaces: validSpaces,
 		workspaces: validWorkspaces,
+		presets,
+		roles,
+		routines,
+		partituras,
 	};
 }
 

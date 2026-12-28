@@ -4,7 +4,7 @@ export interface Viewport {
 	zoom: number;
 }
 
-export type TerminalPresetId = "shell" | "antigravity" | "claude" | "codex" | "custom";
+export type TerminalPresetId = "shell" | "antigravity" | "claude" | "codex" | "opencode" | "custom";
 
 export interface TerminalPreset {
 	readonly id: TerminalPresetId;
@@ -12,9 +12,10 @@ export interface TerminalPreset {
 	readonly command: string;
 	readonly accent: string;
 	readonly description: string;
+	readonly maestro?: boolean;
 }
 
-export const TERMINAL_PRESETS: readonly TerminalPreset[] = [
+export const DEFAULT_TERMINAL_PRESETS: readonly TerminalPreset[] = [
 	{
 		id: "antigravity",
 		label: "Antigravity",
@@ -37,6 +38,13 @@ export const TERMINAL_PRESETS: readonly TerminalPreset[] = [
 		description: "Sessão interativa do Codex CLI",
 	},
 	{
+		id: "opencode",
+		label: "OpenCode",
+		command: "opencode",
+		accent: "#a855f7",
+		description: "Sessão interativa do OpenCode",
+	},
+	{
 		id: "shell",
 		label: "Terminal",
 		command: "",
@@ -45,9 +53,22 @@ export const TERMINAL_PRESETS: readonly TerminalPreset[] = [
 	},
 ];
 
+// Mantido para compatibilidade com código existente
+export const TERMINAL_PRESETS = DEFAULT_TERMINAL_PRESETS;
+
+export interface AgentRole {
+	id: string;
+	name: string;
+	prompt: string;
+	scope: "global" | "workspace";
+	workspaceId?: string;
+}
+
 interface BaseNode {
 	id: string;
 	name: string;
+	floorId?: string;
+	stackName?: string;
 	x: number;
 	y: number;
 	width: number;
@@ -61,12 +82,15 @@ export interface TerminalNode extends BaseNode {
 	preset: TerminalPresetId;
 	command: string;
 	cwd?: string;
+	roleId?: string;
+	maestro?: boolean;
 }
 
 export interface NoteNode extends BaseNode {
 	kind: "note";
 	content: string;
 	locked: boolean;
+	linkedFilePath?: string;
 }
 
 export interface PortalNode extends BaseNode {
@@ -74,20 +98,81 @@ export interface PortalNode extends BaseNode {
 	url: string;
 }
 
-export type CanvasNode = TerminalNode | NoteNode | PortalNode;
+export interface FileTreeNode extends BaseNode {
+	kind: "files";
+	rootDir?: string;
+	selectedFile?: string;
+}
+
+export type CanvasNode = TerminalNode | NoteNode | PortalNode | FileTreeNode;
 
 export interface CanvasEdge {
 	id: string;
 	fromId: string;
 	toId: string;
+	bandName?: string;
+}
+
+export type FloorStatusState = "idle" | "working" | "blocked" | "review" | "done";
+
+export interface Floor {
+	id: string;
+	name: string;
+	dirPath: string;
+	branch?: string;
+	isWorktree: boolean;
+	isGround?: boolean;
+	statusState: FloorStatusState;
+	statusText: string;
+	progress?: string;
+}
+
+export type RoutineSchedule =
+	| { kind: "every"; intervalSeconds: number }
+	| { kind: "daily"; time: string }
+	| { kind: "weekly"; days: string[]; time: string }
+	| { kind: "once"; at: string };
+
+export interface Routine {
+	id: string;
+	workspaceId: string;
+	name: string;
+	command: string;
+	schedule: RoutineSchedule;
+	targetNodeId?: string;
+	reminder?: boolean;
+	preRun?: string;
+	skipIfBusy: boolean;
+	notify: boolean;
+	enabled: boolean;
+	runsCount: number;
+	maxRuns?: number;
+	lastRunAt?: string;
+	nextFireAt?: string;
+}
+
+export interface Partitura {
+	id: string;
+	name: string;
+	description: string;
+	scope: "global" | "workspace";
+	workspaceId?: string;
+	nodes: Array<Omit<CanvasNode, "id" | "floorId"> & { templateKey: string }>;
+	edges: Array<{ fromKey: string; toKey: string }>;
+	createdAt: string;
 }
 
 export interface Workspace {
 	id: string;
 	spaceId: string;
+	groupName?: string;
+	folderName?: string;
+	pinned?: boolean;
 	name: string;
 	rootDir: string;
 	folderColor?: string;
+	activeFloorId: string;
+	floors: Floor[];
 	viewport: Viewport;
 	nodes: CanvasNode[];
 	edges: CanvasEdge[];
@@ -102,11 +187,15 @@ export interface Space {
 }
 
 export interface AppState {
-	schemaVersion: 1;
+	schemaVersion: 2;
 	activeSpaceId: string;
 	activeWorkspaceId: string;
 	spaces: Space[];
 	workspaces: Workspace[];
+	presets: TerminalPreset[];
+	roles: AgentRole[];
+	routines: Routine[];
+	partituras: Partitura[];
 }
 
 export interface PtyStartRequest {
@@ -116,6 +205,7 @@ export interface PtyStartRequest {
 	command?: string;
 	cols: number;
 	rows: number;
+	extraEnv?: Record<string, string>;
 }
 
 export interface PtyStartResponse {
@@ -145,11 +235,49 @@ export interface ActivePtyInfo {
 	pid: number;
 }
 
+export interface DirEntry {
+	name: string;
+	path: string;
+	isDirectory: boolean;
+	size?: number;
+}
+
+export interface FloorActionResult {
+	ok: boolean;
+	floor?: Floor;
+	message?: string;
+	error?: string;
+}
+
 export interface OrquestraApi {
 	loadState(): Promise<AppState>;
 	saveState(state: AppState): Promise<{ ok: true }>;
+	onStateChanged(cb: (state: AppState) => void): () => void;
 	pickDirectory(defaultPath?: string): Promise<string | null>;
 	getHomeDir(): Promise<string>;
+	getCliInfo(): Promise<{ socketPath: string; cliPath: string }>;
+	listDir(dirPath: string): Promise<DirEntry[]>;
+	readFileSnippet(filePath: string): Promise<{ content: string; truncated: boolean }>;
+	gitDiff(dirPath: string): Promise<{ branch: string; status: string; diff: string }>;
+	floorCreate(req: {
+		workspaceId: string;
+		name: string;
+		branch?: string;
+		noGit?: boolean;
+	}): Promise<FloorActionResult>;
+	floorLand(req: {
+		workspaceId: string;
+		floorId: string;
+		intoBranch?: string;
+		deleteBranch?: boolean;
+	}): Promise<FloorActionResult>;
+	floorDelete(req: {
+		workspaceId: string;
+		floorId: string;
+		keepBranch?: boolean;
+	}): Promise<FloorActionResult>;
+	routineRunNow(routineId: string): Promise<{ ok: boolean; error?: string }>;
+	notify(title: string, body: string): Promise<void>;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;
 	ptyResize(nodeId: string, cols: number, rows: number): void;

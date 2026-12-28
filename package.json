@@ -13,8 +13,9 @@
     "dev": "node scripts/dev.mjs",
     "rebuild:pty": "electron-rebuild -f -w node-pty",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
+    "check:architecture": "node scripts/check-architecture.mjs",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/*.test.ts",
-    "check": "npm run typecheck && npm run test && npm run build"
+    "check": "npm run check:architecture && npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",

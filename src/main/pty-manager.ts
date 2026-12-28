@@ -43,6 +43,7 @@ interface ManagedSession {
 	workspaceId: string;
 	pty: PtyProcess;
 	replay: string;
+	lastOutputAt: number;
 }
 
 const MAX_REPLAY_CHARS = 120_000;
@@ -121,12 +122,16 @@ export class PtyManager {
 		const size = clampGrid(req.cols, req.rows);
 
 		try {
+			const mergedEnv = {
+				...buildTerminalEnv(this.#env),
+				...(req.extraEnv ?? {}),
+			};
 			const pty = this.#spawn(shell, args, {
 				name: "xterm-256color",
 				cols: size.cols,
 				rows: size.rows,
 				cwd,
-				env: buildTerminalEnv(this.#env),
+				env: mergedEnv,
 			});
 
 			const session: ManagedSession = {
@@ -134,10 +139,12 @@ export class PtyManager {
 				workspaceId: req.workspaceId,
 				pty,
 				replay: "",
+				lastOutputAt: Date.now(),
 			};
 			this.#sessions.set(req.nodeId, session);
 
 			pty.onData((data) => {
+				session.lastOutputAt = Date.now();
 				session.replay = (session.replay + data).slice(-MAX_REPLAY_CHARS);
 				this.#callbacks.onData({ nodeId: req.nodeId, data });
 			});
@@ -224,6 +231,16 @@ export class PtyManager {
 			result[nodeId] = { workspaceId: session.workspaceId, pid: session.pty.pid };
 		}
 		return result;
+	}
+
+	getReplay(nodeId: string): string {
+		return this.#sessions.get(nodeId)?.replay ?? "";
+	}
+
+	isBusy(nodeId: string, quietWindowMs = 1500): boolean {
+		const session = this.#sessions.get(nodeId);
+		if (!session) return false;
+		return Date.now() - session.lastOutputAt < quietWindowMs;
 	}
 
 	killAll(): void {
