@@ -1,0 +1,58 @@
+import type { DirEntry } from "../../../../../shared/types.ts";
+import { InfrastructureError, ValidationError } from "../../../shared/errors/domain-errors.ts";
+import {
+	type FileSnippetResult,
+	type GitDiffResult,
+	type IFileExplorerDataSource,
+	sortDirEntries,
+	validatePathInput,
+} from "../model/IFileExplorerDataSource.ts";
+import type { IFileExplorerUseCases } from "./IFileExplorerUseCases.ts";
+
+export class FileExplorerUseCases implements IFileExplorerUseCases {
+	readonly #dataSource: IFileExplorerDataSource;
+
+	constructor(dataSource: IFileExplorerDataSource) {
+		this.#dataSource = dataSource;
+	}
+
+	async loadDirectory(dirPath: string): Promise<DirEntry[]> {
+		const pathError = validatePathInput(dirPath, "diretório");
+		if (pathError) throw new ValidationError(pathError);
+
+		try {
+			const entries = await this.#dataSource.listDir(dirPath.trim());
+			return sortDirEntries(entries);
+		} catch (err) {
+			throw new InfrastructureError(
+				err instanceof Error ? err.message : "Não foi possível listar o diretório.",
+			);
+		}
+	}
+
+	async readSnippet(filePath: string): Promise<FileSnippetResult> {
+		const pathError = validatePathInput(filePath, "arquivo");
+		if (pathError) throw new ValidationError(pathError);
+
+		try {
+			return await this.#dataSource.readFileSnippet(filePath.trim());
+		} catch (err) {
+			throw new InfrastructureError(
+				err instanceof Error ? err.message : "Não foi possível ler o arquivo.",
+			);
+		}
+	}
+
+	async loadGitDiff(dirPath: string): Promise<GitDiffResult> {
+		const pathError = validatePathInput(dirPath, "repositório");
+		if (pathError) throw new ValidationError(pathError);
+
+		try {
+			return await this.#dataSource.gitDiff(dirPath.trim());
+		} catch (err) {
+			throw new InfrastructureError(
+				err instanceof Error ? err.message : "Não foi possível consultar o Git Diff.",
+			);
+		}
+	}
+}

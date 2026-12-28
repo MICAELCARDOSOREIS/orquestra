@@ -1,5 +1,5 @@
 import { Lock, StickyNote, Unlock } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
 import type { NoteNode } from "../../../shared/types.ts";
 
@@ -8,6 +8,7 @@ interface NoteCardProps {
 	zoom: number;
 	selected: boolean;
 	connecting: boolean;
+	renameSignal?: number;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<NoteNode>) => void;
 }
@@ -17,11 +18,19 @@ export function NoteCard({
 	zoom,
 	selected,
 	connecting,
+	renameSignal = 0,
 	onSelect,
 	onUpdate,
 }: NoteCardProps) {
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
+
+	useEffect(() => {
+		if (renameSignal > 0) {
+			setTitleDraft(node.name);
+			setEditingTitle(true);
+		}
+	}, [renameSignal, node.name]);
 
 	const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0 || editingTitle) return;

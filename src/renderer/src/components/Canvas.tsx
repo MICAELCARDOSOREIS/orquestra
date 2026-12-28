@@ -1,8 +1,7 @@
 import {
 	AppWindow,
 	BookOpen,
-	ChevronDown,
-	Code2,
+	Clock,
 	Folder,
 	GitBranch,
 	Globe,
@@ -17,6 +16,7 @@ import {
 	MousePointer2,
 	Plus,
 	RotateCw,
+	SlidersHorizontal,
 	Sparkles,
 	SquarePen,
 	StickyNote,
@@ -33,24 +33,30 @@ import {
 	screenToWorld,
 	zoomAtPoint,
 } from "../../../shared/canvas-math.ts";
-import {
-	TERMINAL_PRESETS,
-	type CanvasNode,
-	type NoteNode,
-	type TerminalPresetId,
-	type Viewport,
-	type Workspace,
+import type {
+	CanvasNode,
+	NoteNode,
+	TerminalPreset,
+	TerminalPresetId,
+	Viewport,
+	Workspace,
 } from "../../../shared/types.ts";
+import { FileTreeCard } from "../features/files/view/FileTreeCard.tsx";
 import { NoteCard } from "./NoteCard.tsx";
 import { PortalCard } from "./PortalCard.tsx";
 import { TerminalCard } from "./TerminalCard.tsx";
 
 interface CanvasProps {
 	workspace: Workspace;
+	presets: readonly TerminalPreset[];
 	selectedNodeId: string | null;
 	sidebarCollapsed: boolean;
+	floorsOpen: boolean;
 	onToggleSidebar: () => void;
-	onOpenNewWorkspace: () => void;
+	onToggleFloors: () => void;
+	onOpenPartituras: () => void;
+	onOpenRoutines: () => void;
+	onOpenPresets: () => void;
 	onSelectNode: (nodeId: string | null) => void;
 	onChangeViewport: (viewport: Viewport) => void;
 	onAddTerminal: (
@@ -60,25 +66,34 @@ interface CanvasProps {
 	) => void;
 	onAddNote: (container: { width: number; height: number }) => void;
 	onAddPortal: (url: string, container: { width: number; height: number }) => void;
+	onAddFileTree: (container: { width: number; height: number }) => void;
 	onUpdateNode: (nodeId: string, patch: Partial<CanvasNode>) => void;
 	onCloseNode: (nodeId: string) => void;
+	onRestartNode: (nodeId: string) => Promise<void>;
 	onConnectNodes: (fromId: string, toId: string) => void;
 	onRemoveEdge: (edgeId: string) => void;
 }
 
 export function Canvas({
 	workspace,
+	presets,
 	selectedNodeId,
 	sidebarCollapsed,
+	floorsOpen,
 	onToggleSidebar,
-	onOpenNewWorkspace,
+	onToggleFloors,
+	onOpenPartituras,
+	onOpenRoutines,
+	onOpenPresets,
 	onSelectNode,
 	onChangeViewport,
 	onAddTerminal,
 	onAddNote,
 	onAddPortal,
+	onAddFileTree,
 	onUpdateNode,
 	onCloseNode,
+	onRestartNode,
 	onConnectNodes,
 	onRemoveEdge,
 }: CanvasProps) {
@@ -98,9 +113,22 @@ export function Canvas({
 	const [stageSize, setStageSize] = useState({ width: 1200, height: 860 });
 	const centeredWorkspaceRef = useRef<string | null>(null);
 
-	const { viewport, nodes, edges } = workspace;
-	const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null;
-	const notes = nodes.filter((n): n is NoteNode => n.kind === "note");
+	const activeFloor =
+		workspace.floors.find((f) => f.id === workspace.activeFloorId) ?? workspace.floors[0];
+	const activeDir = activeFloor?.dirPath || workspace.rootDir;
+
+	// Filtra nós e conexões pertencentes ao Floor ativo
+	const visibleNodes = workspace.nodes.filter(
+		(n) => !n.floorId || n.floorId === workspace.activeFloorId,
+	);
+	const visibleNodeIds = new Set(visibleNodes.map((n) => n.id));
+	const visibleEdges = workspace.edges.filter(
+		(e) => visibleNodeIds.has(e.fromId) && visibleNodeIds.has(e.toId),
+	);
+
+	const { viewport } = workspace;
+	const selectedNode = visibleNodes.find((n) => n.id === selectedNodeId) ?? null;
+	const notes = visibleNodes.filter((n): n is NoteNode => n.kind === "note");
 
 	useEffect(() => {
 		const el = stageRef.current;
@@ -114,25 +142,35 @@ export function Canvas({
 		return () => ro.disconnect();
 	}, []);
 
-	// Centraliza automaticamente o workspace recém-aberto se estiver no viewport inicial padrão
 	useEffect(() => {
-		if (centeredWorkspaceRef.current === workspace.id) return;
+		const key = `${workspace.id}:${workspace.activeFloorId}`;
+		if (centeredWorkspaceRef.current === key) return;
 		if (stageSize.width < 200 || stageSize.height < 200) return;
-		centeredWorkspaceRef.current = workspace.id;
+		centeredWorkspaceRef.current = key;
 		if (
-			nodes.length === 1 &&
+			visibleNodes.length === 1 &&
 			viewport.x === 160 &&
 			viewport.y === 120 &&
 			viewport.zoom === 1
 		) {
-			const only = nodes[0]!;
+			const only = visibleNodes[0]!;
 			onChangeViewport({
 				x: Math.round(stageSize.width / 2 - (only.x + only.width / 2)),
 				y: Math.round(stageSize.height / 2 - (only.y + only.height / 2) + 28),
 				zoom: 1,
 			});
 		}
-	}, [workspace.id, nodes, viewport.x, viewport.y, viewport.zoom, stageSize.width, stageSize.height, onChangeViewport]);
+	}, [
+		workspace.id,
+		workspace.activeFloorId,
+		visibleNodes,
+		viewport.x,
+		viewport.y,
+		viewport.zoom,
+		stageSize.width,
+		stageSize.height,
+		onChangeViewport,
+	]);
 
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
@@ -151,7 +189,7 @@ export function Canvas({
 			}
 			if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "f") {
 				e.preventDefault();
-				onChangeViewport(fitNodesInViewport(nodes, stageSize.width, stageSize.height));
+				onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height));
 			}
 		};
 		const onKeyUp = (e: KeyboardEvent) => {
@@ -163,7 +201,7 @@ export function Canvas({
 			window.removeEventListener("keydown", onKeyDown);
 			window.removeEventListener("keyup", onKeyUp);
 		};
-	}, [connectMode, nodes, onChangeViewport, selectedNodeId, stageSize.height, stageSize.width, viewport]);
+	}, [connectMode, visibleNodes, onChangeViewport, selectedNodeId, stageSize.height, stageSize.width, viewport]);
 
 	const handleCardSelect = (nodeId: string) => {
 		if (connectMode) {
@@ -248,7 +286,7 @@ export function Canvas({
 		let minY = topLeft.y;
 		let maxX = botRight.x;
 		let maxY = botRight.y;
-		for (const n of nodes) {
+		for (const n of visibleNodes) {
 			minX = Math.min(minX, n.x);
 			minY = Math.min(minY, n.y);
 			maxX = Math.max(maxX, n.x + n.width);
@@ -284,7 +322,7 @@ export function Canvas({
 		});
 	};
 
-	const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+	const nodeMap = new Map(visibleNodes.map((n) => [n.id, n]));
 
 	return (
 		<main
@@ -293,8 +331,8 @@ export function Canvas({
 			onPointerDown={handleStagePointerDown}
 			onWheel={handleWheel}
 		>
-			{/* Topo esquerdo (idêntico ao Maestri) */}
-			<div className="hud-top-left">
+			{/* Topo esquerdo */}
+			<div className="hud-top-left" style={{ display: "flex", alignItems: "center", gap: 8 }}>
 				<div className="hud-pill">
 					<button
 						type="button"
@@ -311,47 +349,55 @@ export function Canvas({
 						title="Enquadrar todos os cards (Ctrl+Shift+F)"
 						aria-label="Enquadrar todos os cards"
 						onClick={() =>
-							onChangeViewport(fitNodesInViewport(nodes, stageSize.width, stageSize.height))
+							onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height))
 						}
 					>
 						<MoreHorizontal size={15} />
 					</button>
 				</div>
+
+				{activeFloor && !activeFloor.isGround && (
+					<button
+						type="button"
+						className="hud-pill"
+						style={{ padding: "5px 11px", fontSize: 12, color: "var(--text-primary)", border: "1px solid rgba(59,130,246,0.4)" }}
+						title="Gerenciar Floors (git worktree)"
+						onClick={onToggleFloors}
+					>
+						<GitBranch size={13} style={{ color: "var(--accent)" }} />
+						<span>{activeFloor.name}</span>
+					</button>
+				)}
 			</div>
 
-			{/* Topo direito (idêntico ao Maestri) */}
+			{/* Topo direito (Partituras, Rotinas, Presets & Roles) */}
 			<div className="hud-top-right">
 				<button
 					type="button"
 					className="icon-btn"
-					title="Nova nota adesiva"
-					aria-label="Nova nota adesiva"
-					onClick={() => onAddNote(stageSize)}
+					title="Partituras (layouts salvos de times)"
+					aria-label="Partituras"
+					onClick={onOpenPartituras}
 				>
 					<BookOpen size={15} />
 				</button>
 				<button
 					type="button"
 					className="icon-btn"
-					title="Abrir terminal com comando"
-					aria-label="Abrir terminal com comando"
-					onClick={() => {
-						setCustomCmd("");
-						setCustomOpen(true);
-					}}
+					title="Rotinas agendadas"
+					aria-label="Rotinas"
+					onClick={onOpenRoutines}
 				>
-					<Code2 size={15} />
+					<Clock size={15} />
 				</button>
 				<button
 					type="button"
 					className="icon-btn"
-					title="Enquadrar canvas"
-					aria-label="Enquadrar canvas"
-					onClick={() =>
-						onChangeViewport(fitNodesInViewport(nodes, stageSize.width, stageSize.height))
-					}
+					title="Presets de agentes e papéis (Roles)"
+					aria-label="Presets e papéis"
+					onClick={onOpenPresets}
 				>
-					<ChevronDown size={15} />
+					<SlidersHorizontal size={15} />
 				</button>
 			</div>
 
@@ -403,9 +449,9 @@ export function Canvas({
 					<button
 						type="button"
 						className="icon-btn"
-						title="Novo Workspace"
-						aria-label="Novo Workspace"
-						onClick={onOpenNewWorkspace}
+						title="Abrir card de Arquivos e Git Diff"
+						aria-label="Arquivos e Git Diff"
+						onClick={() => onAddFileTree(stageSize)}
 					>
 						<Folder size={15} />
 					</button>
@@ -436,7 +482,7 @@ export function Canvas({
 						title="Enquadrar todos os cards (Ctrl+Shift+F)"
 						aria-label="Enquadrar canvas"
 						onClick={() =>
-							onChangeViewport(fitNodesInViewport(nodes, stageSize.width, stageSize.height))
+							onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height))
 						}
 					>
 						<Maximize2 size={15} />
@@ -499,7 +545,7 @@ export function Canvas({
 							aria-label="Reiniciar sessão"
 							onClick={async () => {
 								if (selectedNode.kind === "terminal") {
-									await window.orquestra.ptyKill(selectedNode.id);
+									await onRestartNode(selectedNode.id);
 									setRestartCounter((prev) => ({
 										...prev,
 										[selectedNode.id]: (prev[selectedNode.id] ?? 0) + 1,
@@ -539,7 +585,7 @@ export function Canvas({
 				}}
 			>
 				<svg className="edges-layer" aria-hidden="true">
-					{edges.map((edge) => {
+					{visibleEdges.map((edge) => {
 						const from = nodeMap.get(edge.fromId);
 						const to = nodeMap.get(edge.toId);
 						if (!from || !to) return null;
@@ -560,7 +606,7 @@ export function Canvas({
 					})}
 				</svg>
 
-				{nodes.map((node) => {
+				{visibleNodes.map((node) => {
 					if (node.kind === "note") {
 						return (
 							<NoteCard
@@ -569,6 +615,7 @@ export function Canvas({
 								zoom={viewport.zoom}
 								selected={node.id === selectedNodeId}
 								connecting={connectMode}
+								renameSignal={renameCounter[node.id] ?? 0}
 								onSelect={() => handleCardSelect(node.id)}
 								onUpdate={(patch) => onUpdateNode(node.id, patch)}
 							/>
@@ -587,12 +634,26 @@ export function Canvas({
 							/>
 						);
 					}
+					if (node.kind === "files") {
+						return (
+							<FileTreeCard
+								key={node.id}
+								node={node}
+								workspaceRootDir={activeDir}
+								zoom={viewport.zoom}
+								selected={node.id === selectedNodeId}
+								connecting={connectMode}
+								onSelect={() => handleCardSelect(node.id)}
+								onUpdate={(patch) => onUpdateNode(node.id, patch)}
+							/>
+						);
+					}
 					return (
 						<TerminalCard
 							key={node.id}
 							node={node}
 							workspaceId={workspace.id}
-							workspaceRootDir={workspace.rootDir}
+							workspaceRootDir={activeDir}
 							notes={notes}
 							zoom={viewport.zoom}
 							selected={node.id === selectedNodeId}
@@ -612,12 +673,16 @@ export function Canvas({
 			</div>
 
 			{/* Estado vazio */}
-			{nodes.length === 0 && (
+			{visibleNodes.length === 0 && (
 				<div className="empty-canvas">
 					<div className="empty-canvas-card">
-						<h2>{workspace.name}</h2>
+						<h2>
+							{workspace.name}
+							{activeFloor && !activeFloor.isGround ? ` · ${activeFloor.name}` : ""}
+						</h2>
 						<p>
-							Adicione um agente de IA, terminal, nota Markdown ou portal web diretamente no canvas.
+							Adicione um agente de IA, terminal, nota Markdown, árvore de arquivos ou portal web
+							diretamente neste floor.
 						</p>
 						<div className="empty-actions">
 							<button
@@ -640,6 +705,10 @@ export function Canvas({
 								<StickyNote size={14} />
 								Nota
 							</button>
+							<button type="button" className="btn" onClick={() => onAddFileTree(stageSize)}>
+								<Folder size={14} />
+								Arquivos/Git
+							</button>
 							<button type="button" className="btn" onClick={() => setPortalOpen(true)}>
 								<Globe size={14} />
 								Portal Web
@@ -657,7 +726,7 @@ export function Canvas({
 						title="Clique para navegar pelo canvas"
 						onClick={handleMinimapClick}
 					>
-						{nodes.map((n) => (
+						{visibleNodes.map((n) => (
 							<div
 								key={n.id}
 								className={`minimap-node ${n.id === selectedNodeId ? "selected" : ""}`}
@@ -684,19 +753,17 @@ export function Canvas({
 				<div className="hud-bottom-row">
 					<button
 						type="button"
-						className="round-hud-btn"
-						title="Enquadrar todos os cards (Ctrl+Shift+F)"
-						aria-label="Enquadrar cards"
-						onClick={() =>
-							onChangeViewport(fitNodesInViewport(nodes, stageSize.width, stageSize.height))
-						}
+						className={`round-hud-btn ${floorsOpen ? "active" : ""}`}
+						title="Floors e Git Worktrees"
+						aria-label="Floors e Git Worktrees"
+						onClick={onToggleFloors}
 					>
 						<Layers size={15} />
 					</button>
 
-					{/* Dock de presets de agentes */}
+					{/* Dock dinâmico de presets de agentes */}
 					<div className="agent-dock" role="toolbar" aria-label="Iniciar agente no canvas">
-						{TERMINAL_PRESETS.map((preset) => (
+						{presets.map((preset) => (
 							<button
 								key={preset.id}
 								type="button"
@@ -771,7 +838,7 @@ export function Canvas({
 							}}
 						>
 							<div className="field">
-								<label htmlFor="custom-cmd-input">Comando inicial em {workspace.rootDir}</label>
+								<label htmlFor="custom-cmd-input">Comando inicial em {activeDir}</label>
 								<input
 									id="custom-cmd-input"
 									type="text"

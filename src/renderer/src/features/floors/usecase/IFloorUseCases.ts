@@ -1,0 +1,40 @@
+import type { Floor, FloorStatusState, Workspace } from "../../../../../shared/types.ts";
+
+export interface CreateFloorInput {
+	readonly name: string;
+	readonly branch?: string;
+	readonly noGit?: boolean;
+}
+
+export interface LandFloorInput {
+	readonly floorId: string;
+	readonly intoBranch?: string;
+	readonly deleteBranch?: boolean;
+}
+
+export interface DeleteFloorInput {
+	readonly floorId: string;
+	readonly keepBranch?: boolean;
+}
+
+export interface UpdateFloorStatusInput {
+	readonly floorId: string;
+	readonly statusState: FloorStatusState;
+	readonly statusText?: string;
+	readonly progress?: string;
+}
+
+export interface IFloorUseCases {
+	listFloors(workspace: Workspace): readonly Floor[];
+	createFloor(
+		workspace: Workspace,
+		input: CreateFloorInput,
+	): Promise<{ workspace: Workspace; floor: Floor }>;
+	landFloor(
+		workspace: Workspace,
+		input: LandFloorInput,
+	): Promise<{ workspace: Workspace; message: string }>;
+	deleteFloor(workspace: Workspace, input: DeleteFloorInput): Promise<Workspace>;
+	switchFloor(workspace: Workspace, floorId: string): Workspace;
+	updateFloorStatus(workspace: Workspace, input: UpdateFloorStatusInput): Workspace;
+}

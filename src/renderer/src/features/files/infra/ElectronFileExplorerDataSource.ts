@@ -1,0 +1,20 @@
+import type { DirEntry } from "../../../../../shared/types.ts";
+import type {
+	FileSnippetResult,
+	GitDiffResult,
+	IFileExplorerDataSource,
+} from "../model/IFileExplorerDataSource.ts";
+
+export class ElectronFileExplorerDataSource implements IFileExplorerDataSource {
+	listDir(dirPath: string): Promise<DirEntry[]> {
+		return window.orquestra.listDir(dirPath);
+	}
+
+	readFileSnippet(filePath: string): Promise<FileSnippetResult> {
+		return window.orquestra.readFileSnippet(filePath);
+	}
+
+	gitDiff(dirPath: string): Promise<GitDiffResult> {
+		return window.orquestra.gitDiff(dirPath);
+	}
+}

@@ -1,12 +1,32 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification } from "electron";
 import * as pty from "node-pty";
 import type { AppState, PtyStartRequest } from "../shared/types.ts";
+import { gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
+import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
+import { IpcSocketServer } from "./ipc-socket.ts";
 import { PtyManager } from "./pty-manager.ts";
+import { RoutineScheduler } from "./routines.ts";
 import { WorkspaceStore } from "./store.ts";
 
 let mainWindow: BrowserWindow | null = null;
+
+function isAllowedWebviewUrl(rawUrl: string): boolean {
+	try {
+		const parsed = new URL(rawUrl);
+		return parsed.protocol === "http:" || parsed.protocol === "https:";
+	} catch {
+		return false;
+	}
+}
+
+function sendNotification(title: string, body: string): void {
+	if (Notification.isSupported()) {
+		new Notification({ title, body }).show();
+	}
+}
 
 function createWindow(): BrowserWindow {
 	const win = new BrowserWindow({
@@ -26,6 +46,19 @@ function createWindow(): BrowserWindow {
 		},
 	});
 
+	// Hardening para <webview> de Portais Web
+	win.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+		delete webPreferences.preload;
+		webPreferences.nodeIntegration = false;
+		webPreferences.contextIsolation = true;
+		webPreferences.sandbox = true;
+		if (params.src && !isAllowedWebviewUrl(params.src)) {
+			event.preventDefault();
+		}
+	});
+
+	win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
 	const devUrl = process.env.ORQUESTRA_DEV_URL;
 	if (devUrl) {
 		void win.loadURL(devUrl);
@@ -40,9 +73,24 @@ function createWindow(): BrowserWindow {
 	return win;
 }
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
 	const stateFile = path.join(app.getPath("userData"), "orquestra-state.json");
 	const store = new WorkspaceStore(stateFile, os.homedir());
+	let cachedState: AppState = await store.load();
+
+	const getState = (): AppState => structuredClone(cachedState);
+	const saveAndBroadcast = async (nextState: AppState, broadcast = true): Promise<AppState> => {
+		cachedState = await store.save(nextState);
+		if (broadcast && mainWindow && !mainWindow.isDestroyed()) {
+			mainWindow.webContents.send("state:changed", cachedState);
+		}
+		return cachedState;
+	};
+
+	const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
+	const socketPath = path.join(runtimeDir, `orquestra-${process.pid}.sock`);
+	const cliDir = path.resolve(__dirname, "..", "bin");
+	const cliPath = path.join(cliDir, "orquestra-cli.mjs");
 
 	const ptyManager = new PtyManager(
 		(file, args, options) => pty.spawn(file, args, options),
@@ -60,12 +108,46 @@ void app.whenReady().then(() => {
 		},
 	);
 
-	ipcMain.handle("state:load", () => store.load());
+	const routineScheduler = new RoutineScheduler({
+		getState,
+		saveState: (s) => saveAndBroadcast(s, true),
+		isNodeBusy: (nodeId) => ptyManager.isBusy(nodeId),
+		sendCommand: ({ nodeId, command }) => {
+			ptyManager.write(nodeId, `${command}\r`);
+		},
+		notify: sendNotification,
+	});
+	routineScheduler.start();
+
+	const ipcServer = new IpcSocketServer({
+		socketPath,
+		getState,
+		saveState: (s) => saveAndBroadcast(s, true),
+		ptyManager,
+		routineScheduler,
+		notify: sendNotification,
+		floorOps: {
+			create: createFloorWorktree,
+			land: landFloorWorktree,
+			delete: deleteFloorWorktree,
+		},
+	});
+	await ipcServer.start().catch((err) => {
+		process.stderr.write(`orquestra: falha ao iniciar socket IPC: ${String(err)}\n`);
+	});
+
+	// ===== IPC Handlers =====
+	ipcMain.handle("state:load", () => getState());
 	ipcMain.handle("state:save", async (_ev, state: AppState) => {
-		await store.save(state);
+		await saveAndBroadcast(state, false);
 		return { ok: true as const };
 	});
 	ipcMain.handle("app:home-dir", () => os.homedir());
+	ipcMain.handle("app:cli-info", () => ({ socketPath, cliPath }));
+	ipcMain.handle("app:notify", (_ev, payload: { title: string; body: string }) => {
+		sendNotification(payload.title || "Orquestra", payload.body || "");
+	});
+
 	ipcMain.handle("dialog:pick-dir", async (_ev, defaultPath?: string) => {
 		const res = await dialog.showOpenDialog({
 			title: "Escolher pasta do workspace",
@@ -76,7 +158,79 @@ void app.whenReady().then(() => {
 		return res.filePaths[0] ?? null;
 	});
 
-	ipcMain.handle("pty:start", (_ev, req: PtyStartRequest) => ptyManager.start(req));
+	ipcMain.handle("fs:list-dir", (_ev, dirPath: string) => listDir(dirPath));
+	ipcMain.handle("fs:read-snippet", (_ev, filePath: string) => readFileSnippet(filePath));
+	ipcMain.handle("git:diff", (_ev, dirPath: string) => gitDiff(dirPath));
+
+	ipcMain.handle(
+		"floor:create",
+		async (_ev, req: { workspaceId: string; name: string; branch?: string; noGit?: boolean }) => {
+			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
+			if (!ws) return { ok: false, error: "Workspace não encontrado." };
+			return createFloorWorktree({
+				rootDir: ws.rootDir,
+				name: req.name,
+				branch: req.branch,
+				noGit: req.noGit,
+			});
+		},
+	);
+
+	ipcMain.handle(
+		"floor:land",
+		async (
+			_ev,
+			req: { workspaceId: string; floorId: string; intoBranch?: string; deleteBranch?: boolean },
+		) => {
+			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
+			const floor = ws?.floors.find((f) => f.id === req.floorId);
+			if (!ws || !floor) return { ok: false, error: "Floor não encontrado." };
+			return landFloorWorktree({
+				rootDir: ws.rootDir,
+				floor,
+				intoBranch: req.intoBranch,
+				deleteBranch: req.deleteBranch,
+			});
+		},
+	);
+
+	ipcMain.handle(
+		"floor:delete",
+		async (_ev, req: { workspaceId: string; floorId: string; keepBranch?: boolean }) => {
+			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
+			const floor = ws?.floors.find((f) => f.id === req.floorId);
+			if (!ws || !floor) return { ok: false, error: "Floor não encontrado." };
+			return deleteFloorWorktree({
+				rootDir: ws.rootDir,
+				floor,
+				keepBranch: req.keepBranch,
+			});
+		},
+	);
+
+	ipcMain.handle("routine:run-now", async (_ev, routineId: string) => {
+		const res = await routineScheduler.runNow(routineId);
+		return { ok: res.ok, error: res.error };
+	});
+
+	ipcMain.handle("pty:start", (_ev, req: PtyStartRequest) => {
+		const currentPath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+		const withCliPath =
+			fs.existsSync(cliDir) && !currentPath.split(":").includes(cliDir)
+				? `${cliDir}:${currentPath}`
+				: currentPath;
+		return ptyManager.start({
+			...req,
+			extraEnv: {
+				...(req.extraEnv ?? {}),
+				ORQUESTRA_SOCKET: socketPath,
+				ORQUESTRA_NODE_ID: req.nodeId,
+				ORQUESTRA_WORKSPACE_ID: req.workspaceId,
+				ORQUESTRA_CLI: cliPath,
+				PATH: withCliPath,
+			},
+		});
+	});
 	ipcMain.on("pty:write", (_ev, payload: { nodeId: string; data: string }) => {
 		ptyManager.write(payload.nodeId, payload.data);
 	});
@@ -100,6 +254,8 @@ void app.whenReady().then(() => {
 	});
 
 	app.on("before-quit", () => {
+		routineScheduler.stop();
+		void ipcServer.close();
 		ptyManager.killAll();
 	});
 });

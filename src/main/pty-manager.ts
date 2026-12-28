@@ -47,6 +47,25 @@ interface ManagedSession {
 }
 
 const MAX_REPLAY_CHARS = 120_000;
+const BLOCKED_EXTRA_ENV = new Set([
+	"LD_PRELOAD",
+	"LD_LIBRARY_PATH",
+	"LD_AUDIT",
+	"NODE_OPTIONS",
+	"ELECTRON_RUN_AS_NODE",
+	"DYLD_INSERT_LIBRARIES",
+]);
+
+export function sanitizeExtraEnv(extraEnv?: Record<string, string>): Record<string, string> {
+	if (!extraEnv) return {};
+	const safe: Record<string, string> = {};
+	for (const [key, value] of Object.entries(extraEnv)) {
+		if (typeof value !== "string") continue;
+		if (BLOCKED_EXTRA_ENV.has(key.toUpperCase())) continue;
+		safe[key] = value;
+	}
+	return safe;
+}
 
 export function buildTerminalEnv(baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string> {
 	const env: Record<string, string> = {};
@@ -124,7 +143,7 @@ export class PtyManager {
 		try {
 			const mergedEnv = {
 				...buildTerminalEnv(this.#env),
-				...(req.extraEnv ?? {}),
+				...sanitizeExtraEnv(req.extraEnv),
 			};
 			const pty = this.#spawn(shell, args, {
 				name: "xterm-256color",
@@ -150,9 +169,11 @@ export class PtyManager {
 			});
 
 			pty.onExit(({ exitCode }) => {
-				if (this.#sessions.get(req.nodeId) === session) {
-					this.#sessions.delete(req.nodeId);
+				// Evita que uma sessão antiga encerrada após restart emita status falso para a nova sessão.
+				if (this.#sessions.get(req.nodeId) !== session) {
+					return;
 				}
+				this.#sessions.delete(req.nodeId);
 				this.#callbacks.onStatus({
 					nodeId: req.nodeId,
 					workspaceId: req.workspaceId,

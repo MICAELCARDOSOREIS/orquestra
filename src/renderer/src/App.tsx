@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
 	DEFAULT_NODE_HEIGHT,
 	DEFAULT_NODE_WIDTH,
@@ -8,23 +8,25 @@ import {
 	DEFAULT_PORTAL_WIDTH,
 	findFreePosition,
 } from "../../shared/canvas-math.ts";
-import {
-	TERMINAL_PRESETS,
-	type ActivePtyInfo,
-	type AppState,
-	type CanvasNode,
-	type NoteNode,
-	type PortalNode,
-	type TerminalNode,
-	type TerminalPresetId,
-	type Viewport,
-	type Workspace,
+import type {
+	CanvasNode,
+	FileTreeNode,
+	NoteNode,
+	PortalNode,
+	TerminalNode,
+	TerminalPresetId,
+	Viewport,
+	Workspace,
 } from "../../shared/types.ts";
 import { Canvas } from "./components/Canvas.tsx";
 import { NewWorkspaceDialog } from "./components/NewWorkspaceDialog.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
-
-const SPACE_COLORS = ["#e879a0", "#60a5fa", "#34d399", "#f59e0b", "#c084fc"];
+import { container } from "./di/container.ts";
+import { FloorsPanel } from "./features/floors/view/FloorsPanel.tsx";
+import { PartiturasModal } from "./features/partituras/view/PartiturasModal.tsx";
+import { PresetsModal } from "./features/presets/view/PresetsModal.tsx";
+import { RoutinesModal } from "./features/routines/view/RoutinesModal.tsx";
+import { useWorkspacesViewModel } from "./features/workspaces/viewmodel/useWorkspacesViewModel.ts";
 
 function uid(prefix: string): string {
 	return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -39,82 +41,32 @@ function normalizeUrl(raw: string): string {
 }
 
 export function App() {
-	const [state, setState] = useState<AppState | null>(null);
-	const [loadError, setLoadError] = useState<string | null>(null);
-	const [homeDir, setHomeDir] = useState("");
+	const vm = useWorkspacesViewModel(container.workspaceUseCases);
 	const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-	const [activePtys, setActivePtys] = useState<Record<string, ActivePtyInfo>>({});
 	const [newWsOpen, setNewWsOpen] = useState(false);
+	const [floorsOpen, setFloorsOpen] = useState(false);
+	const [routinesOpen, setRoutinesOpen] = useState(false);
+	const [partiturasOpen, setPartiturasOpen] = useState(false);
+	const [presetsOpen, setPresetsOpen] = useState(false);
 	const [confirmDeleteWs, setConfirmDeleteWs] = useState<Workspace | null>(null);
-	const saveTimerRef = useRef<number | null>(null);
 
 	useEffect(() => {
-		let mounted = true;
-		void Promise.all([
-			window.orquestra.loadState(),
-			window.orquestra.getHomeDir(),
-			window.orquestra.ptyListActive(),
-		])
-			.then(([loaded, home, ptys]) => {
-				if (!mounted) return;
-				setState(loaded);
-				setHomeDir(home);
-				setActivePtys(ptys);
-				const firstWs =
-					loaded.workspaces.find((w) => w.id === loaded.activeWorkspaceId) ?? loaded.workspaces[0];
-				if (firstWs?.nodes[0]) {
-					setSelectedNodeId(firstWs.nodes[0].id);
-				}
-			})
-			.catch((err) => {
-				if (!mounted) return;
-				setLoadError(err instanceof Error ? err.message : "Falha ao carregar estado do Orquestra.");
-			});
+		if (!vm.activeWorkspace || selectedNodeId !== null) return;
+		const firstOnFloor = vm.activeWorkspace.nodes.find(
+			(n) => !n.floorId || n.floorId === vm.activeWorkspace?.activeFloorId,
+		);
+		if (firstOnFloor) {
+			setSelectedNodeId(firstOnFloor.id);
+		}
+	}, [vm.activeWorkspace?.id]);
 
-		const offStatus = window.orquestra.onPtyStatus((ev) => {
-			setActivePtys((prev) => {
-				const next = { ...prev };
-				if (ev.status === "running" && ev.pid !== undefined) {
-					next[ev.nodeId] = { workspaceId: ev.workspaceId, pid: ev.pid };
-				} else {
-					delete next[ev.nodeId];
-				}
-				return next;
-			});
-		});
-
-		return () => {
-			mounted = false;
-			offStatus();
-		};
-	}, []);
-
-	const scheduleSave = useCallback((nextState: AppState) => {
-		if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-		saveTimerRef.current = window.setTimeout(() => {
-			void window.orquestra.saveState(nextState);
-		}, 250);
-	}, []);
-
-	const commitState = useCallback(
-		(updater: (prev: AppState) => AppState) => {
-			setState((prev) => {
-				if (!prev) return prev;
-				const next = updater(prev);
-				scheduleSave(next);
-				return next;
-			});
-		},
-		[scheduleSave],
-	);
-
-	if (loadError) {
+	if (vm.error && !vm.state) {
 		return (
 			<div className="empty-canvas">
 				<div className="empty-canvas-card">
 					<h2>Não foi possível iniciar o Orquestra</h2>
-					<p>{loadError}</p>
+					<p>{vm.error}</p>
 					<button type="button" className="btn accent" onClick={() => window.location.reload()}>
 						Tentar novamente
 					</button>
@@ -123,7 +75,7 @@ export function App() {
 		);
 	}
 
-	if (!state) {
+	if (vm.loading || !vm.state || !vm.activeWorkspace) {
 		return (
 			<div className="empty-canvas">
 				<div className="empty-canvas-card">
@@ -134,11 +86,13 @@ export function App() {
 		);
 	}
 
-	const activeWorkspace =
-		state.workspaces.find((w) => w.id === state.activeWorkspaceId) ?? state.workspaces[0]!;
+	const { state, activeWorkspace } = vm;
+	const floorNodes = activeWorkspace.nodes.filter(
+		(n) => !n.floorId || n.floorId === activeWorkspace.activeFloorId,
+	);
 
 	const updateActiveWorkspace = (fn: (ws: Workspace) => Workspace) => {
-		commitState((prev) => ({
+		vm.commitState((prev) => ({
 			...prev,
 			workspaces: prev.workspaces.map((ws) =>
 				ws.id === activeWorkspace.id
@@ -164,30 +118,32 @@ export function App() {
 
 	const handleAddTerminal = (
 		presetId: TerminalPresetId,
-		container: { width: number; height: number },
+		containerSize: { width: number; height: number },
 		customCommand?: string,
 	) => {
-		const preset = TERMINAL_PRESETS.find((p) => p.id === presetId);
+		const preset = state.presets.find((p) => p.id === presetId);
 		const command = presetId === "custom" ? (customCommand ?? "") : (preset?.command ?? "");
 		const baseLabel =
 			presetId === "custom"
 				? command.split(/\s+/)[0] || "Comando"
 				: (preset?.label ?? "Terminal");
 		const pos = findFreePosition(
-			activeWorkspace.nodes,
+			floorNodes,
 			DEFAULT_NODE_WIDTH,
 			DEFAULT_NODE_HEIGHT,
 			activeWorkspace.viewport,
-			container.width,
-			container.height,
+			containerSize.width,
+			containerSize.height,
 		);
 		const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
 		const newNode: TerminalNode = {
 			id: uid("term"),
 			kind: "terminal",
+			floorId: activeWorkspace.activeFloorId,
 			name: baseLabel,
 			preset: presetId,
 			command,
+			maestro: preset?.maestro,
 			x: pos.x,
 			y: pos.y,
 			width: DEFAULT_NODE_WIDTH,
@@ -202,20 +158,21 @@ export function App() {
 		setSelectedNodeId(newNode.id);
 	};
 
-	const handleAddNote = (container: { width: number; height: number }) => {
+	const handleAddNote = (containerSize: { width: number; height: number }) => {
 		const pos = findFreePosition(
-			activeWorkspace.nodes,
+			floorNodes,
 			DEFAULT_NOTE_WIDTH,
 			DEFAULT_NOTE_HEIGHT,
 			activeWorkspace.viewport,
-			container.width,
-			container.height,
+			containerSize.width,
+			containerSize.height,
 		);
 		const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
 		const count = activeWorkspace.nodes.filter((n) => n.kind === "note").length + 1;
 		const note: NoteNode = {
 			id: uid("note"),
 			kind: "note",
+			floorId: activeWorkspace.activeFloorId,
 			name: `Nota-${count}`,
 			content: "",
 			locked: false,
@@ -237,20 +194,21 @@ export function App() {
 		setSelectedNodeId(note.id);
 	};
 
-	const handleAddPortal = (rawUrl: string, container: { width: number; height: number }) => {
+	const handleAddPortal = (rawUrl: string, containerSize: { width: number; height: number }) => {
 		const url = normalizeUrl(rawUrl);
 		const pos = findFreePosition(
-			activeWorkspace.nodes,
+			floorNodes,
 			DEFAULT_PORTAL_WIDTH,
 			DEFAULT_PORTAL_HEIGHT,
 			activeWorkspace.viewport,
-			container.width,
-			container.height,
+			containerSize.width,
+			containerSize.height,
 		);
 		const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
 		const portal: PortalNode = {
 			id: uid("portal"),
 			kind: "portal",
+			floorId: activeWorkspace.activeFloorId,
 			name: "Portal",
 			url,
 			x: pos.x,
@@ -271,6 +229,35 @@ export function App() {
 		setSelectedNodeId(portal.id);
 	};
 
+	const handleAddFileTree = (containerSize: { width: number; height: number }) => {
+		const pos = findFreePosition(
+			floorNodes,
+			560,
+			460,
+			activeWorkspace.viewport,
+			containerSize.width,
+			containerSize.height,
+		);
+		const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
+		const card: FileTreeNode = {
+			id: uid("files"),
+			kind: "files",
+			floorId: activeWorkspace.activeFloorId,
+			name: "Arquivos & Git",
+			x: pos.x,
+			y: pos.y,
+			width: 560,
+			height: 460,
+			zIndex: maxZ + 1,
+			accent: "#60a5fa",
+		};
+		updateActiveWorkspace((ws) => ({
+			...ws,
+			nodes: [...ws.nodes, card],
+		}));
+		setSelectedNodeId(card.id);
+	};
+
 	const handleUpdateNode = (nodeId: string, patch: Partial<CanvasNode>) => {
 		updateActiveWorkspace((ws) => ({
 			...ws,
@@ -281,7 +268,7 @@ export function App() {
 	const handleCloseNode = (nodeId: string) => {
 		const target = activeWorkspace.nodes.find((n) => n.id === nodeId);
 		if (target?.kind === "terminal") {
-			void window.orquestra.ptyKill(nodeId);
+			void vm.killNode(nodeId);
 		}
 		updateActiveWorkspace((ws) => ({
 			...ws,
@@ -317,71 +304,6 @@ export function App() {
 		updateActiveWorkspace((ws) => ({ ...ws, viewport }));
 	};
 
-	const handleCreateWorkspace = (name: string, rootDir: string) => {
-		const now = new Date().toISOString();
-		const wsId = uid("ws");
-		const firstTerm: TerminalNode = {
-			id: uid("term"),
-			kind: "terminal",
-			name: "Terminal",
-			preset: "shell",
-			command: "",
-			x: 0,
-			y: 0,
-			width: DEFAULT_NODE_WIDTH,
-			height: DEFAULT_NODE_HEIGHT,
-			zIndex: 1,
-			accent: "#60a5fa",
-		};
-		const created: Workspace = {
-			id: wsId,
-			spaceId: state.activeSpaceId,
-			name,
-			rootDir,
-			folderColor: SPACE_COLORS[state.workspaces.length % SPACE_COLORS.length],
-			viewport: { x: 160, y: 120, zoom: 1 },
-			nodes: [firstTerm],
-			edges: [],
-			createdAt: now,
-			updatedAt: now,
-		};
-		commitState((prev) => ({
-			...prev,
-			activeWorkspaceId: wsId,
-			workspaces: [...prev.workspaces, created],
-		}));
-		setSelectedNodeId(firstTerm.id);
-	};
-
-	const handleCreateSpace = () => {
-		const idx = state.spaces.length + 1;
-		const spaceId = uid("space");
-		const color = SPACE_COLORS[(idx - 1) % SPACE_COLORS.length]!;
-		commitState((prev) => ({
-			...prev,
-			activeSpaceId: spaceId,
-			spaces: [...prev.spaces, { id: spaceId, name: `Espaço ${idx}`, color }],
-		}));
-	};
-
-	const handleConfirmDeleteWorkspace = async () => {
-		if (!confirmDeleteWs) return;
-		const target = confirmDeleteWs;
-		setConfirmDeleteWs(null);
-		await window.orquestra.ptyUnloadWorkspace(target.id);
-		commitState((prev) => {
-			const remaining = prev.workspaces.filter((w) => w.id !== target.id);
-			if (remaining.length === 0) return prev;
-			const nextActiveId =
-				prev.activeWorkspaceId === target.id ? remaining[0]!.id : prev.activeWorkspaceId;
-			return {
-				...prev,
-				activeWorkspaceId: nextActiveId,
-				workspaces: remaining,
-			};
-		});
-	};
-
 	return (
 		<div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
 			<Sidebar
@@ -389,9 +311,9 @@ export function App() {
 				activeSpaceId={state.activeSpaceId}
 				workspaces={state.workspaces}
 				activeWorkspaceId={activeWorkspace.id}
-				activePtys={activePtys}
+				activePtys={vm.activePtys}
 				onSelectSpace={(spaceId) => {
-					commitState((prev) => {
+					vm.commitState((prev) => {
 						const firstInSpace = prev.workspaces.find((w) => w.spaceId === spaceId);
 						return {
 							...prev,
@@ -400,52 +322,105 @@ export function App() {
 						};
 					});
 				}}
-				onCreateSpace={handleCreateSpace}
+				onCreateSpace={() => vm.createSpace()}
 				onSelectWorkspace={(workspaceId) => {
 					const nextWs = state.workspaces.find((w) => w.id === workspaceId);
 					setSelectedNodeId(nextWs?.nodes[0]?.id ?? null);
-					commitState((prev) => ({ ...prev, activeWorkspaceId: workspaceId }));
+					vm.commitState((prev) => ({ ...prev, activeWorkspaceId: workspaceId }));
 				}}
-				onOpenNewWorkspace={() => setNewWsOpen(true)}
-				onRenameWorkspace={(workspaceId, nextName) => {
-					commitState((prev) => ({
+				onSelectFloor={(workspaceId, floorId) => {
+					setSelectedNodeId(null);
+					vm.commitState((prev) => ({
 						...prev,
+						activeWorkspaceId: workspaceId,
 						workspaces: prev.workspaces.map((w) =>
-							w.id === workspaceId ? { ...w, name: nextName, updatedAt: new Date().toISOString() } : w,
+							w.id === workspaceId ? { ...w, activeFloorId: floorId } : w,
 						),
 					}));
 				}}
+				onOpenNewWorkspace={() => setNewWsOpen(true)}
+				onRenameWorkspace={(workspaceId, nextName) => vm.renameWorkspace(workspaceId, nextName)}
 				onDeleteWorkspace={(workspaceId) => {
 					const found = state.workspaces.find((w) => w.id === workspaceId);
 					if (found) setConfirmDeleteWs(found);
 				}}
 				onUnloadWorkspace={(workspaceId) => {
-					void window.orquestra.ptyUnloadWorkspace(workspaceId);
+					void vm.unloadWorkspace(workspaceId);
 				}}
 			/>
 
 			<Canvas
 				workspace={activeWorkspace}
+				presets={state.presets}
 				selectedNodeId={selectedNodeId}
 				sidebarCollapsed={sidebarCollapsed}
+				floorsOpen={floorsOpen}
 				onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-				onOpenNewWorkspace={() => setNewWsOpen(true)}
+				onToggleFloors={() => setFloorsOpen((v) => !v)}
+				onOpenPartituras={() => setPartiturasOpen(true)}
+				onOpenRoutines={() => setRoutinesOpen(true)}
+				onOpenPresets={() => setPresetsOpen(true)}
 				onSelectNode={handleSelectNode}
 				onChangeViewport={handleChangeViewport}
 				onAddTerminal={handleAddTerminal}
 				onAddNote={handleAddNote}
 				onAddPortal={handleAddPortal}
+				onAddFileTree={handleAddFileTree}
 				onUpdateNode={handleUpdateNode}
 				onCloseNode={handleCloseNode}
+				onRestartNode={(nodeId) => vm.killNode(nodeId)}
 				onConnectNodes={handleConnectNodes}
 				onRemoveEdge={handleRemoveEdge}
 			/>
 
+			<FloorsPanel
+				open={floorsOpen}
+				workspace={activeWorkspace}
+				useCases={container.floorUseCases}
+				onClose={() => setFloorsOpen(false)}
+				onWorkspaceChange={(nextWs) => {
+					vm.commitState((prev) => ({
+						...prev,
+						workspaces: prev.workspaces.map((w) => (w.id === nextWs.id ? nextWs : w)),
+					}));
+				}}
+			/>
+
+			<RoutinesModal
+				open={routinesOpen}
+				state={state}
+				workspaceId={activeWorkspace.id}
+				useCases={container.routineUseCases}
+				onClose={() => setRoutinesOpen(false)}
+				onStateChange={(nextState) => vm.commitState(() => nextState)}
+			/>
+
+			<PartiturasModal
+				open={partiturasOpen}
+				state={state}
+				workspaceId={activeWorkspace.id}
+				useCases={container.partituraUseCases}
+				onClose={() => setPartiturasOpen(false)}
+				onStateChange={(nextState) => vm.commitState(() => nextState)}
+			/>
+
+			<PresetsModal
+				open={presetsOpen}
+				state={state}
+				workspaceId={activeWorkspace.id}
+				useCases={container.presetUseCases}
+				onClose={() => setPresetsOpen(false)}
+				onStateChange={(nextState) => vm.commitState(() => nextState)}
+			/>
+
 			<NewWorkspaceDialog
 				open={newWsOpen}
-				defaultDir={homeDir}
+				defaultDir={vm.homeDir}
 				onClose={() => setNewWsOpen(false)}
-				onCreate={handleCreateWorkspace}
+				onCreate={(name, rootDir) => {
+					const created = vm.createWorkspace({ name, rootDir });
+					if (created?.nodes[0]) setSelectedNodeId(created.nodes[0].id);
+				}}
 			/>
 
 			{confirmDeleteWs && (
@@ -469,7 +444,11 @@ export function App() {
 							<button
 								type="button"
 								className="btn danger"
-								onClick={() => void handleConfirmDeleteWorkspace()}
+								onClick={async () => {
+									const target = confirmDeleteWs;
+									setConfirmDeleteWs(null);
+									await vm.deleteWorkspace(target.id);
+								}}
 							>
 								Excluir workspace
 							</button>

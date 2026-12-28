@@ -132,3 +132,52 @@ test("PtyManager gerencia spawn, reuso com replay, unload por workspace e exit",
 	assert.equal(statusEvents.at(-1)?.status, "exited");
 	assert.equal(statusEvents.at(-1)?.exitCode, 0);
 });
+
+test("PtyManager bloqueia variáveis perigosas em extraEnv e ignora onExit de sessão antiga pós-restart", () => {
+	let nextPid = 2000;
+	const spawned: Array<{ options: PtySpawnOptions; pty: FakePty }> = [];
+	const statusEvents: PtyStatusEvent[] = [];
+
+	const manager = new PtyManager(
+		(_file, _args, options) => {
+			const fake = new FakePty(++nextPid);
+			spawned.push({ options, pty: fake });
+			return fake;
+		},
+		{
+			onData: () => {},
+			onStatus: (ev) => statusEvents.push(ev),
+		},
+		{ SHELL: "/bin/bash", PATH: "/usr/bin:/bin" },
+	);
+
+	manager.start({
+		nodeId: "n-sec",
+		workspaceId: "ws1",
+		cwd: os.homedir(),
+		cols: 80,
+		rows: 24,
+		extraEnv: {
+			ORQUESTRA_NODE_ID: "n-sec",
+			LD_PRELOAD: "/tmp/evil.so",
+			NODE_OPTIONS: "--require /tmp/evil.js",
+		},
+	});
+	assert.equal(spawned[0]!.options.env.ORQUESTRA_NODE_ID, "n-sec");
+	assert.equal(spawned[0]!.options.env.LD_PRELOAD, undefined);
+	assert.equal(spawned[0]!.options.env.NODE_OPTIONS, undefined);
+
+	// Reinicia a mesma sessão e simula onExit atrasado da sessão antiga
+	manager.kill("n-sec");
+	manager.start({
+		nodeId: "n-sec",
+		workspaceId: "ws1",
+		cwd: os.homedir(),
+		cols: 80,
+		rows: 24,
+	});
+	const countBefore = statusEvents.length;
+	spawned[0]!.pty.emitExit(143);
+	assert.equal(statusEvents.length, countBefore);
+	assert.equal(Object.keys(manager.listActive()).length, 1);
+});

@@ -1,5 +1,5 @@
-import { ArrowLeft, ArrowRight, Globe, RotateCw } from "lucide-react";
-import { useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Globe, Power, PowerOff, RotateCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
 import type { PortalNode } from "../../../shared/types.ts";
 
@@ -38,6 +38,11 @@ export function PortalCard({
 	const webviewRef = useRef<ElectronWebview | null>(null);
 	const [urlDraft, setUrlDraft] = useState(node.url);
 	const [dragging, setDragging] = useState(false);
+	const [unloaded, setUnloaded] = useState(false);
+
+	useEffect(() => {
+		setUrlDraft(node.url);
+	}, [node.url]);
 
 	const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0) return;
@@ -115,6 +120,7 @@ export function PortalCard({
 						type="button"
 						className="card-mini-btn"
 						title="Voltar"
+						disabled={unloaded}
 						onClick={() => webviewRef.current?.goBack()}
 					>
 						<ArrowLeft size={12} />
@@ -123,6 +129,7 @@ export function PortalCard({
 						type="button"
 						className="card-mini-btn"
 						title="Avançar"
+						disabled={unloaded}
 						onClick={() => webviewRef.current?.goForward()}
 					>
 						<ArrowRight size={12} />
@@ -131,6 +138,7 @@ export function PortalCard({
 						type="button"
 						className="card-mini-btn"
 						title="Recarregar"
+						disabled={unloaded}
 						onClick={() => webviewRef.current?.reload()}
 					>
 						<RotateCw size={12} />
@@ -143,6 +151,7 @@ export function PortalCard({
 						e.preventDefault();
 						const next = normalizeUrl(urlDraft);
 						setUrlDraft(next);
+						setUnloaded(false);
 						onUpdate({ url: next });
 					}}
 				>
@@ -154,16 +163,47 @@ export function PortalCard({
 						onChange={(e) => setUrlDraft(e.target.value)}
 					/>
 				</form>
+
+				<button
+					type="button"
+					className="card-mini-btn"
+					title={unloaded ? "Recarregar portal na memória" : "Descarregar portal (economizar RAM)"}
+					aria-label={unloaded ? "Recarregar portal" : "Descarregar portal"}
+					onClick={() => setUnloaded((v) => !v)}
+				>
+					{unloaded ? <Power size={12} /> : <PowerOff size={12} />}
+				</button>
 			</div>
 
 			<div className="portal-body">
-				<webview
-					ref={(el: HTMLElement | null) => {
-						webviewRef.current = el as ElectronWebview | null;
-					}}
-					src={node.url}
-					className="portal-webview"
-				/>
+				{unloaded ? (
+					<div
+						style={{
+							display: "flex",
+							flexDirection: "column",
+							alignItems: "center",
+							justifyContent: "center",
+							height: "100%",
+							gap: 10,
+							background: "#141414",
+							color: "var(--text-secondary)",
+						}}
+					>
+						<Globe size={24} style={{ opacity: 0.6 }} />
+						<div>Portal descarregado para economizar RAM</div>
+						<button type="button" className="btn accent" onClick={() => setUnloaded(false)}>
+							Recarregar {node.url}
+						</button>
+					</div>
+				) : (
+					<webview
+						ref={(el: HTMLElement | null) => {
+							webviewRef.current = el as ElectronWebview | null;
+						}}
+						src={node.url}
+						className="portal-webview"
+					/>
+				)}
 				{(dragging || connecting) && <div className="portal-drag-shield" />}
 			</div>
 
