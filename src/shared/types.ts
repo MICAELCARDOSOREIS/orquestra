@@ -403,6 +403,8 @@ export interface OrquestraApi {
 	notify(title: string, body: string): Promise<void>;
 	onPortalCommand(cb: (req: PortalCommandRequest) => void): () => void;
 	sendPortalCommandResult(res: PortalCommandResponse): void;
+	androidScreenshot(deviceId: string): Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
+	androidKey(deviceId: string, key: string): Promise<{ ok: boolean; error?: string }>;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;
 	ptyResize(nodeId: string, cols: number, rows: number): void;

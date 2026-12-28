@@ -128,6 +128,7 @@ export function TerminalCard({
 	const [localRestart, setLocalRestart] = useState(0);
 	const [prompt, setPrompt] = useState("");
 	const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
+	const [openPreviews, setOpenPreviews] = useState<Record<string, boolean>>({});
 	const [showMentions, setShowMentions] = useState(false);
 
 	const effectiveCwd = node.cwd || workspaceRootDir;
@@ -572,17 +573,51 @@ export function TerminalCard({
 															</div>
 														);
 													}
+													const previewKey = `${msg.id}:${idx}`;
+													const isRichPreview =
+														(info.kind === "pdf" || info.kind === "html") &&
+														Boolean(info.previewUrl);
+													const previewExpanded = Boolean(openPreviews[previewKey]);
 													return (
-														<span
+														<div
 															key={idx}
-															className="chat-attachment-chip"
-															title={info.previewUrl ?? att}
+															style={{ width: previewExpanded ? "100%" : "auto" }}
 														>
-															<FileText size={10} /> {info.name}
-															{info.kind === "pdf" || info.kind === "html"
-																? ` (${info.kind.toUpperCase()})`
-																: ""}
-														</span>
+															<span
+																className="chat-attachment-chip"
+																title={info.previewUrl ?? att}
+																style={isRichPreview ? { cursor: "pointer" } : undefined}
+																onClick={
+																	isRichPreview
+																		? () =>
+																				setOpenPreviews((prev) => ({
+																					...prev,
+																					[previewKey]: !prev[previewKey],
+																				}))
+																		: undefined
+																}
+															>
+																<FileText size={10} /> {info.name}
+																{isRichPreview
+																	? ` (${info.kind.toUpperCase()} · ${previewExpanded ? "fechar" : "visualizar"})`
+																	: ""}
+															</span>
+															{isRichPreview && previewExpanded && (
+																<iframe
+																	sandbox=""
+																	src={info.previewUrl}
+																	title={`Prévia de ${info.name}`}
+																	style={{
+																		width: "100%",
+																		height: 220,
+																		marginTop: 6,
+																		borderRadius: 8,
+																		border: "1px solid var(--border-subtle)",
+																		background: "#ffffff",
+																	}}
+																/>
+															)}
+														</div>
 													);
 												})}
 											</div>

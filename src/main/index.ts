@@ -3,7 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Notification, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, session, webContents } from "electron";
 import * as pty from "node-pty";
 import type {
 	AgentRole,
@@ -13,6 +13,7 @@ import type {
 	PtyStartRequest,
 	TerminalNode,
 } from "../shared/types.ts";
+import { androidKey, androidScreenshot } from "./android-portal.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
@@ -35,6 +36,24 @@ function sendNotification(title: string, body: string): void {
 	if (Notification.isSupported()) {
 		new Notification({ title, body }).show();
 	}
+}
+
+const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9._:-]{4,128}$/;
+
+function buildResumeCommand(
+	preset: string,
+	command: string,
+	lastSessionId?: string,
+): string {
+	if (!lastSessionId || !SAFE_SESSION_ID_RE.test(lastSessionId)) return command;
+	const p = (preset || "").toLowerCase();
+	if (p.includes("claude") && command && !command.includes("--resume")) {
+		return `${command} --resume ${lastSessionId}`;
+	}
+	if (p.includes("codex") && command && !command.includes("resume")) {
+		return `${command} resume ${lastSessionId}`;
+	}
+	return command;
 }
 
 function getAllowedRoots(state: AppState): string[] {
@@ -112,6 +131,18 @@ void app.whenReady().then(async () => {
 	const store = new WorkspaceStore(stateFile, os.homedir());
 	let cachedState: AppState = await store.load();
 	const appliedProxies = new Map<string, string>();
+	// Credenciais HTTP 407 mantidas SOMENTE em memória (nunca persistidas nem logadas)
+	const proxyAuthMap = new Map<string, { username: string; password: string }>();
+	const partitionBySession = new WeakMap<Electron.Session, string>();
+
+	app.on("login", (event, wc, _details, authInfo, callback) => {
+		if (!authInfo.isProxy) return;
+		const partition = partitionBySession.get(wc.session);
+		const creds = partition ? proxyAuthMap.get(partition) : undefined;
+		if (!creds) return;
+		event.preventDefault();
+		callback(creds.username, creds.password);
+	});
 
 	const applyPortalProxies = async (state: AppState): Promise<void> => {
 		for (const ws of state.workspaces) {
@@ -124,9 +155,9 @@ void app.whenReady().then(async () => {
 				if (appliedProxies.get(partition) === key) continue;
 				appliedProxies.set(partition, key);
 				try {
-					await session
-						.fromPartition(partition)
-						.setProxy({ proxyRules: rules, proxyBypassRules: bypass });
+					const sess = session.fromPartition(partition);
+					partitionBySession.set(sess, partition);
+					await sess.setProxy({ proxyRules: rules, proxyBypassRules: bypass });
 				} catch {
 					// Proxy inválido não derruba o app
 				}
@@ -231,8 +262,18 @@ void app.whenReady().then(async () => {
 			}
 		}
 
+		const effectiveCommand = buildResumeCommand(
+			node?.preset ?? "",
+			req.command ?? node?.command ?? "",
+			node?.lastSessionId,
+		);
+		if (node?.lastSessionId && SAFE_SESSION_ID_RE.test(node.lastSessionId)) {
+			extraEnv.ORQUESTRA_SESSION_ID = node.lastSessionId;
+		}
+
 		return ptyManager.start({
 			...req,
+			command: effectiveCommand,
 			extraEnv,
 		});
 	};
@@ -287,13 +328,64 @@ void app.whenReady().then(async () => {
 		pending.resolve({ ok: res.ok, data: res.data, error: res.error });
 	});
 
-	const executePortalCommand = (
+	const executePortalCommand = async (
 		nodeId: string,
 		verb: string,
 		args: Record<string, unknown>,
 	): Promise<{ ok: boolean; data?: unknown; error?: string }> => {
+		// Upload Web real via Chrome DevTools Protocol (DOM.setFileInputFiles)
+		if (verb === "upload") {
+			const rawArgs = Array.isArray(args.args) ? args.args : [];
+			const selector = String(args.selector ?? rawArgs[0] ?? "input[type='file']");
+			const rawFile = String(args.value ?? args.file ?? rawArgs[1] ?? "");
+			if (rawFile) {
+				try {
+					const safeFile = await assertInsideAllowedRoots(rawFile, getAllowedRoots(cachedState));
+					const portalNode = cachedState.workspaces
+						.flatMap((w) => w.nodes)
+						.find((n): n is PortalNode => n.id === nodeId && n.kind === "portal");
+					const targetPartition = portalNode
+						? portalNode.partition || `persist:orquestra-portal-${portalNode.id}`
+						: undefined;
+					const targetSess = targetPartition ? session.fromPartition(targetPartition) : undefined;
+					const wv = webContents
+						.getAllWebContents()
+						.find((wc) => wc.getType() === "webview" && (!targetSess || wc.session === targetSess));
+					if (wv && !wv.isDestroyed()) {
+						wv.debugger.attach("1.3");
+						try {
+							const doc = (await wv.debugger.sendCommand("DOM.getDocument", { depth: 1 })) as {
+								root?: { nodeId: number };
+							};
+							if (doc.root?.nodeId) {
+								const query = (await wv.debugger.sendCommand("DOM.querySelector", {
+									nodeId: doc.root.nodeId,
+									selector,
+								})) as { nodeId: number };
+								if (query.nodeId) {
+									await wv.debugger.sendCommand("DOM.setFileInputFiles", {
+										nodeId: query.nodeId,
+										files: [safeFile],
+									});
+									return { ok: true, data: { selector, file: safeFile, method: "cdp" } };
+								}
+							}
+						} finally {
+							try {
+								wv.debugger.detach();
+							} catch {
+								// já desconectado
+							}
+						}
+					}
+				} catch (err) {
+					return { ok: false, error: err instanceof Error ? err.message : String(err) };
+				}
+			}
+		}
+
 		if (!mainWindow || mainWindow.isDestroyed()) {
-			return Promise.resolve({ ok: false, error: "Janela principal indisponível." });
+			return { ok: false, error: "Janela principal indisponível." };
 		}
 		const requestId = crypto.randomBytes(6).toString("hex");
 		return new Promise((resolve) => {
@@ -384,6 +476,9 @@ void app.whenReady().then(async () => {
 		ensurePtyStarted,
 		executePortalCommand,
 		syncRoleFiles,
+		setProxyAuth: (partition: string, username: string, password: string) => {
+			proxyAuthMap.set(partition, { username, password });
+		},
 		floorOps: {
 			create: createFloorWorktree,
 			land: landFloorWorktree,
@@ -561,6 +656,23 @@ void app.whenReady().then(async () => {
 			return killed;
 		},
 	);
+
+	ipcMain.handle("android:screenshot", async (_ev, deviceId: string) => {
+		try {
+			const b64 = await androidScreenshot(deviceId);
+			return { ok: true, dataUrl: `data:image/png;base64,${b64}` };
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	});
+	ipcMain.handle("android:key", async (_ev, payload: { deviceId: string; key: string }) => {
+		try {
+			await androidKey(payload.deviceId, payload.key);
+			return { ok: true };
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	});
 
 	ipcMain.handle("routine:run-now", async (_ev, routineId: string) => {
 		const res = await routineScheduler.runNow(routineId);

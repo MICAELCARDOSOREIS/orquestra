@@ -168,6 +168,7 @@ export interface IpcSocketServerDeps {
 		args: Record<string, unknown>,
 	) => Promise<{ ok: boolean; data?: unknown; error?: string }>;
 	syncRoleFiles?: (workspaceRoot: string, role: AgentRole) => Promise<string>;
+	setProxyAuth?: (partition: string, username: string, password: string) => void;
 	routineScheduler?: Pick<RoutineScheduler, "runNow">;
 	notify?: (title: string, body: string) => void | Promise<void>;
 	androidOptions?: AndroidPortalOptions;
@@ -1867,32 +1868,42 @@ export class IpcSocketServer {
 			}
 
 			const proxyPasswordEnv = asString(params.proxyPasswordEnv);
+			let resolvedProxySecret: string | undefined;
 			if (proxyPasswordEnv) {
 				if (!/^[A-Z_][A-Z0-9_]*$/i.test(proxyPasswordEnv)) {
 					return { id, ok: false, error: `Nome de variável '--proxy-password-env' inválido: '${proxyPasswordEnv}'.` };
 				}
-				if (!process.env[proxyPasswordEnv]) {
+				const envVal = process.env[proxyPasswordEnv];
+				if (!envVal) {
 					return { id, ok: false, error: `Variável de ambiente '${proxyPasswordEnv}' não está definida.` };
 				}
+				resolvedProxySecret = envVal;
+			} else if (typeof params.proxyPassword === "string" && params.proxyPassword.length > 0) {
+				resolvedProxySecret = params.proxyPassword;
 			}
 
 			const floor = resolveFloor(ws, asString(params.floorId));
 			const pos = findFreePosition(ws.nodes, DEFAULT_PORTAL_WIDTH, DEFAULT_PORTAL_HEIGHT, ws.viewport, 1280, 760);
 			const accentRaw = asString(params.accent);
 			const accent = accentRaw && HEX_COLOR_RE.test(accentRaw) ? accentRaw : "#38bdf8";
+			const portalId = makeId("portal");
+			const partition = asString(params.partition) ?? `persist:orquestra-portal-${portalId}`;
+			const proxyOnly = Boolean(params.proxyOnly);
+			const proxyAllowDirect = proxyOnly ? false : Boolean(params.proxyAllowDirect);
+			const proxyBypass = proxyOnly ? "<-loopback>" : asString(params.proxyBypass);
 
 			const portal: PortalNode = {
-				id: makeId("portal"),
+				id: portalId,
 				kind: "portal",
 				floorId: floor?.id ?? ws.activeFloorId,
 				name: asString(params.name) ?? (simulatorId ? `Android ${simulatorId}` : new URL(resolvedUrl).hostname),
 				url: resolvedUrl,
+				partition,
 				...(simulatorId ? { simulatorId } : {}),
-				...(asString(params.partition) ? { partition: asString(params.partition) } : {}),
 				...(asString(params.userAgent) ? { userAgent: asString(params.userAgent) } : {}),
 				...(asString(params.proxy) ? { proxy: asString(params.proxy) } : {}),
-				...(asString(params.proxyBypass) ? { proxyBypass: asString(params.proxyBypass) } : {}),
-				...(params.proxyAllowDirect !== undefined ? { proxyAllowDirect: Boolean(params.proxyAllowDirect) } : {}),
+				...(proxyBypass ? { proxyBypass } : {}),
+				...(proxyAllowDirect ? { proxyAllowDirect: true } : {}),
 				...(asString(params.stackName) ? { stackName: asString(params.stackName) } : {}),
 				x: asNumber(params.x) ?? pos.x,
 				y: asNumber(params.y) ?? pos.y,
@@ -1901,13 +1912,24 @@ export class IpcSocketServer {
 				zIndex: nextZIndex(ws.nodes),
 				accent,
 			};
+			if (resolvedProxySecret && this.#deps.setProxyAuth) {
+				this.#deps.setProxyAuth(partition, asString(params.proxyUser) ?? "", resolvedProxySecret);
+			}
 			ws.nodes.push(portal);
 			if (callerNodeId && asBoolean(params.connectToCaller) !== false && ws.nodes.some((n) => n.id === callerNodeId)) {
 				addEdgeIfMissing(ws, callerNodeId, portal.id);
 			}
 			ws.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
-			return { id, ok: true, data: { node: portal, ...(proxyPasswordEnv ? { proxyPasswordEnvSet: true } : {}) } };
+			return {
+				id,
+				ok: true,
+				data: {
+					node: portal,
+					...(proxyPasswordEnv ? { proxyPasswordEnvSet: true } : {}),
+					...(resolvedProxySecret ? { proxyAuthConfigured: true } : {}),
+				},
+			};
 		}
 
 		if (subaction === "close" && params.stack) {
@@ -1999,17 +2021,32 @@ export class IpcSocketServer {
 				portal.url = normalized.url;
 			}
 			const proxyPasswordEnv = asString(params.proxyPasswordEnv);
+			let resolvedProxySecret: string | undefined;
 			if (proxyPasswordEnv) {
 				if (!/^[A-Z_][A-Z0-9_]*$/i.test(proxyPasswordEnv)) {
 					return { id, ok: false, error: `Nome de variável '--proxy-password-env' inválido: '${proxyPasswordEnv}'.` };
 				}
-				if (!process.env[proxyPasswordEnv]) {
+				const envVal = process.env[proxyPasswordEnv];
+				if (!envVal) {
 					return { id, ok: false, error: `Variável de ambiente '${proxyPasswordEnv}' não está definida.` };
 				}
+				resolvedProxySecret = envVal;
+			} else if (typeof params.proxyPassword === "string" && params.proxyPassword.length > 0) {
+				resolvedProxySecret = params.proxyPassword;
 			}
 			if (params.proxy !== undefined) portal.proxy = asString(params.proxy);
-			if (params.proxyBypass !== undefined) portal.proxyBypass = asString(params.proxyBypass);
-			if (params.proxyAllowDirect !== undefined) portal.proxyAllowDirect = Boolean(params.proxyAllowDirect);
+			if (params.proxyOnly) {
+				portal.proxyAllowDirect = false;
+				portal.proxyBypass = "<-loopback>";
+			} else {
+				if (params.proxyBypass !== undefined) portal.proxyBypass = asString(params.proxyBypass);
+				if (params.proxyAllowDirect !== undefined) portal.proxyAllowDirect = Boolean(params.proxyAllowDirect);
+			}
+			if (resolvedProxySecret && this.#deps.setProxyAuth) {
+				const partition = portal.partition ?? `persist:orquestra-portal-${portal.id}`;
+				portal.partition = partition;
+				this.#deps.setProxyAuth(partition, asString(params.proxyUser) ?? "", resolvedProxySecret);
+			}
 			if (params.userAgent !== undefined) portal.userAgent = asString(params.userAgent);
 			if (params.simulator !== undefined || params.simulatorId !== undefined) {
 				portal.simulatorId = asString(params.simulator) ?? asString(params.simulatorId);

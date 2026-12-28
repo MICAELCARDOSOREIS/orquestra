@@ -990,11 +990,38 @@ export function Canvas({
 						className="btn"
 						style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
 						onClick={() => {
+							for (let i = 0; i < selectedMultiIds.length; i++) {
+								for (let j = i + 1; j < selectedMultiIds.length; j++) {
+									onConnectNodes(selectedMultiIds[i]!, selectedMultiIds[j]!);
+								}
+							}
+							setSelectedMultiIds([]);
+						}}
+					>
+						Conectar em malha
+					</button>
+					<button
+						type="button"
+						className="btn"
+						style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+						onClick={() => {
 							for (const id of selectedMultiIds) onStackNode(id, "Fichário");
 							setSelectedMultiIds([]);
 						}}
 					>
 						Empilhar
+					</button>
+					<button
+						type="button"
+						className="btn danger"
+						style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+						onClick={() => {
+							const ids = [...selectedMultiIds];
+							setSelectedMultiIds([]);
+							for (const id of ids) onCloseNode(id);
+						}}
+					>
+						Remover
 					</button>
 					<button
 						type="button"

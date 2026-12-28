@@ -217,6 +217,7 @@ const VALUE_FLAGS = new Set([
 	"--url",
 	"--proxy",
 	"--proxy-bypass",
+	"--proxy-user",
 	"--proxy-password-env",
 	"--simulator",
 	"--pr",
@@ -260,6 +261,10 @@ function parseArgv(argv) {
 		}
 		if (arg === "--attach") {
 			attachments.push(argv[++i] ?? "");
+			continue;
+		}
+		if (arg === "--stack" && (!argv[i + 1] || argv[i + 1].startsWith("--"))) {
+			flags.stack = true;
 			continue;
 		}
 		if (VALUE_FLAGS.has(arg)) {
@@ -630,8 +635,11 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.partition === "string" ? { partition: flags.partition } : {}),
 						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
 						...(typeof flags["proxy-bypass"] === "string" ? { proxyBypass: flags["proxy-bypass"] } : {}),
+						...(flags["proxy-only"] ? { proxyOnly: true } : {}),
 						...(flags["proxy-allow-direct"] ? { proxyAllowDirect: true } : {}),
+						...(typeof flags["proxy-user"] === "string" ? { proxyUser: flags["proxy-user"] } : {}),
 						...(typeof flags["proxy-password-env"] === "string" ? { proxyPasswordEnv: flags["proxy-password-env"] } : {}),
+						...(flags["proxy-password-stdin"] ? { proxyPasswordStdin: true } : {}),
 						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
 						...(flags["no-connect"] ? { connectToCaller: false } : {}),
 					},
@@ -668,8 +676,11 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.url === "string" ? { url: flags.url } : {}),
 						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
 						...(typeof flags["proxy-bypass"] === "string" ? { proxyBypass: flags["proxy-bypass"] } : {}),
+						...(flags["proxy-only"] ? { proxyOnly: true } : {}),
 						...(flags["proxy-allow-direct"] ? { proxyAllowDirect: true } : {}),
+						...(typeof flags["proxy-user"] === "string" ? { proxyUser: flags["proxy-user"] } : {}),
 						...(typeof flags["proxy-password-env"] === "string" ? { proxyPasswordEnv: flags["proxy-password-env"] } : {}),
+						...(flags["proxy-password-stdin"] ? { proxyPasswordStdin: true } : {}),
 						...(typeof flags.simulator === "string" ? { simulator: flags.simulator } : {}),
 						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
@@ -1087,6 +1098,16 @@ async function main() {
 		process.exit(1);
 	}
 	if (callerNodeId) req.callerNodeId = callerNodeId;
+
+	if (req.params?.proxyPasswordStdin) {
+		delete req.params.proxyPasswordStdin;
+		const chunks = [];
+		for await (const chunk of process.stdin) {
+			chunks.push(chunk);
+		}
+		const secret = Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
+		if (secret) req.params.proxyPassword = secret;
+	}
 
 	try {
 		const res = await sendRequest(socketPath, req);

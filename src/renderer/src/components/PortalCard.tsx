@@ -72,9 +72,27 @@ export function PortalCard({
 	const [dragging, setDragging] = useState(false);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
-
 	const unloaded = Boolean(node.unloaded);
 	const partition = node.partition || `persist:orquestra-portal-${node.id}`;
+	const [androidFrame, setAndroidFrame] = useState<string | null>(null);
+	const [androidBusy, setAndroidBusy] = useState(false);
+
+	const refreshAndroidScreen = async () => {
+		if (!node.simulatorId) return;
+		setAndroidBusy(true);
+		try {
+			const res = await window.orquestra.androidScreenshot(node.simulatorId);
+			if (res.ok && res.dataUrl) setAndroidFrame(res.dataUrl);
+		} finally {
+			setAndroidBusy(false);
+		}
+	};
+
+	useEffect(() => {
+		if (node.simulatorId && !unloaded) {
+			void refreshAndroidScreen();
+		}
+	}, [node.simulatorId, unloaded]);
 	const nodeRef = useRef(node);
 	const onUpdateRef = useRef(onUpdate);
 	const unloadedRef = useRef(unloaded);
@@ -650,22 +668,76 @@ export function PortalCard({
 							display: "flex",
 							flexDirection: "column",
 							alignItems: "center",
-							justifyContent: "center",
+							justifyContent: "space-between",
 							height: "100%",
-							gap: 10,
-							background: "#121215",
+							gap: 8,
+							background: "#0d0d10",
 							color: "var(--text-primary)",
-							padding: 16,
-							textAlign: "center",
+							padding: 10,
 						}}
 					>
-						<Globe size={28} style={{ color: "#34d399" }} />
-						<strong style={{ fontSize: 14 }}>Dispositivo Android: {node.simulatorId}</strong>
-						<span style={{ fontSize: 12, color: "var(--text-secondary)", maxWidth: 340 }}>
-							Controlado via <code>adb</code>. Use <code>orquestra portal snapshot "{node.name}"</code>,{" "}
-							<code>tap</code>, <code>swipe</code>, <code>type</code>, <code>home</code> ou{" "}
-							<code>screenshot</code>.
-						</span>
+						<div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%" }}>
+							<strong style={{ fontSize: 12, flex: 1 }}>Android: {node.simulatorId}</strong>
+							<button
+								type="button"
+								className="btn"
+								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+								onClick={() => void window.orquestra.androidKey(node.simulatorId!, "back")}
+							>
+								Voltar
+							</button>
+							<button
+								type="button"
+								className="btn"
+								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+								onClick={() => void window.orquestra.androidKey(node.simulatorId!, "home")}
+							>
+								Home
+							</button>
+							<button
+								type="button"
+								className="btn accent"
+								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+								disabled={androidBusy}
+								onClick={() => void refreshAndroidScreen()}
+							>
+								{androidBusy ? "Atualizando…" : "Capturar tela"}
+							</button>
+						</div>
+						{androidFrame ? (
+							<img
+								src={androidFrame}
+								alt={`Tela Android ${node.simulatorId}`}
+								style={{
+									flex: 1,
+									minHeight: 0,
+									maxWidth: "100%",
+									objectFit: "contain",
+									borderRadius: 8,
+									border: "1px solid var(--border-subtle)",
+								}}
+							/>
+						) : (
+							<div
+								style={{
+									flex: 1,
+									display: "flex",
+									flexDirection: "column",
+									alignItems: "center",
+									justifyContent: "center",
+									gap: 8,
+									color: "var(--text-secondary)",
+									fontSize: 12,
+									textAlign: "center",
+								}}
+							>
+								<Globe size={26} style={{ color: "#34d399" }} />
+								<span>
+									Use <code>orquestra portal snapshot "{node.name}"</code>, <code>tap</code>,{" "}
+									<code>swipe</code>, <code>type</code> ou clique em <strong>Capturar tela</strong>.
+								</span>
+							</div>
+						)}
 					</div>
 				) : unloaded ? (
 					<div

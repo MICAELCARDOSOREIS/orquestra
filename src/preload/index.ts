@@ -43,6 +43,9 @@ const api: OrquestraApi = {
 	},
 	sendPortalCommandResult: (res: PortalCommandResponse) =>
 		ipcRenderer.send("portal:command-result", res),
+	androidScreenshot: (deviceId: string) => ipcRenderer.invoke("android:screenshot", deviceId),
+	androidKey: (deviceId: string, key: string) =>
+		ipcRenderer.invoke("android:key", { deviceId, key }),
 	ptyStart: (req: PtyStartRequest) => ipcRenderer.invoke("pty:start", req),
 	ptyWrite: (nodeId: string, data: string) => ipcRenderer.send("pty:write", { nodeId, data }),
 	ptyResize: (nodeId: string, cols: number, rows: number) =>
