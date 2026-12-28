@@ -1,0 +1,27 @@
+# Orquestra — Instruções do Repositório
+
+Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP `om` (`search`, `expand`, `recall`) seguindo `brain/Como Usar o Obsidian Mind.md` e `brain/Fluxo Profissional de IA e ECC.md`.
+
+## Regras deste Repositório
+
+- **Idioma:** português obrigatório em documentação, specs, ADRs, UI e commits.
+- **Git:** nunca commitar direto em `main`; desenvolver em `develop` (ou feature branch a partir de `develop`), usando apenas a identidade de Micael (`MICAEL CARDOSO REIS`), sem `Co-Authored-By` de IA.
+- **Hardware (11 GiB RAM):** manter consumo enxuto no Electron — limitar scrollback de terminais (`5000` linhas), não criar processos/renderers extras sem necessidade e preservar suporte a *unload* de workspaces inativos.
+- **Frontend UX:** seguir `reference/Padrão de Frontend — UX e Animação.md` (Limiar de Doherty, `prefers-reduced-motion: reduce`, foco acessível por teclado, estados completos de erro/vazio/encerrado).
+- **Segurança Electron:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` no renderer; toda ponte entre UI e sistema passa exclusivamente pelo `preload` tipado.
+
+## Mapa de Pastas
+
+- `src/shared/` — tipos compartilhados, geometria do canvas e contratos IPC
+- `src/main/` — processo principal Electron, persistência de workspaces (`store.ts`) e gerenciador PTY (`pty-manager.ts`)
+- `src/preload/` — ponte segura `contextBridge`
+- `src/renderer/` — interface React 19 + Vite + Canvas infinito + `xterm.js`
+- `docs/spec.md` e `docs/adr/` — especificação e decisões arquiteturais
+- `test/` — testes automatizados (`node:test`)
+
+## Comandos Reais
+
+- `npm run test` — testes unitários e de integração do núcleo
+- `npm run typecheck` — checagem estrita de tipos TypeScript
+- `npm run build` — build completo (renderer Vite + main/preload esbuild)
+- `npm run dev` — inicia Electron em modo desenvolvimento
