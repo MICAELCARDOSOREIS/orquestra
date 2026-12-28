@@ -10,3 +10,4 @@ release/
 !.env.example
 .maestri/
 .orquestra-floors/
+docs/demo/
