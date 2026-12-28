@@ -1,19 +1,27 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
-import { RotateCw, X } from "lucide-react";
+import { ArrowUp, Folder, Paperclip, Rows2, Sparkles, Terminal as TerminalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
-import { TERMINAL_PRESETS, type TerminalNode } from "../../../shared/types.ts";
+import {
+	expandNoteMentions,
+	MIN_NODE_HEIGHT,
+	MIN_NODE_WIDTH,
+} from "../../../shared/canvas-math.ts";
+import type { NoteNode, TerminalNode } from "../../../shared/types.ts";
 
 interface TerminalCardProps {
 	node: TerminalNode;
 	workspaceId: string;
 	workspaceRootDir: string;
+	notes: readonly NoteNode[];
 	zoom: number;
 	selected: boolean;
+	connecting: boolean;
+	showComposer: boolean;
+	restartSignal: number;
+	renameSignal: number;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<TerminalNode>) => void;
-	onClose: () => void;
 	onReleaseFocus: () => void;
 }
 
@@ -27,11 +35,15 @@ export function TerminalCard({
 	node,
 	workspaceId,
 	workspaceRootDir,
+	notes,
 	zoom,
 	selected,
+	connecting,
+	showComposer,
+	restartSignal,
+	renameSignal,
 	onSelect,
 	onUpdate,
-	onClose,
 	onReleaseFocus,
 }: TerminalCardProps) {
 	const hostRef = useRef<HTMLDivElement | null>(null);
@@ -40,10 +52,18 @@ export function TerminalCard({
 	const [status, setStatus] = useState<CardStatus>({ kind: "starting" });
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
-	const [restartToken, setRestartToken] = useState(0);
+	const [localRestart, setLocalRestart] = useState(0);
+	const [prompt, setPrompt] = useState("");
+	const [showMentions, setShowMentions] = useState(false);
 
 	const effectiveCwd = node.cwd || workspaceRootDir;
-	const presetMeta = TERMINAL_PRESETS.find((p) => p.id === node.preset);
+
+	useEffect(() => {
+		if (renameSignal > 0) {
+			setTitleDraft(node.name);
+			setEditingTitle(true);
+		}
+	}, [renameSignal, node.name]);
 
 	useEffect(() => {
 		const host = hostRef.current;
@@ -52,16 +72,17 @@ export function TerminalCard({
 		const term = new XTerm({
 			cursorBlink: true,
 			scrollback: 5000,
-			fontSize: 13,
-			lineHeight: 1.25,
-			fontFamily: '"JetBrains Mono", "Fira Code", "Cascadia Code", monospace',
+			fontSize: 13.5,
+			lineHeight: 1.28,
+			fontFamily:
+				'"JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", monospace',
 			theme: {
-				background: "#0d1015",
-				foreground: "#e6edf5",
-				cursor: "#38bdf8",
-				selectionBackground: "rgba(56, 189, 248, 0.28)",
-				black: "#181c24",
-				brightBlack: "#64748b",
+				background: "#0a0a0a",
+				foreground: "#e5e5e5",
+				cursor: "#60a5fa",
+				selectionBackground: "rgba(59, 130, 246, 0.30)",
+				black: "#171717",
+				brightBlack: "#737373",
 				red: "#f87171",
 				brightRed: "#fca5a5",
 				green: "#34d399",
@@ -74,8 +95,8 @@ export function TerminalCard({
 				brightMagenta: "#d8b4fe",
 				cyan: "#38bdf8",
 				brightCyan: "#7dd3fc",
-				white: "#e2e8f0",
-				brightWhite: "#f8fafc",
+				white: "#e5e5e5",
+				brightWhite: "#fafafa",
 			},
 		});
 
@@ -88,7 +109,7 @@ export function TerminalCard({
 				fitAddon.fit();
 				window.orquestra.ptyResize(node.id, term.cols, term.rows);
 			} catch {
-				// ignora se já desmontado
+				// ignora após unmount
 			}
 		});
 
@@ -156,9 +177,8 @@ export function TerminalCard({
 			termRef.current = null;
 			fitRef.current = null;
 		};
-	}, [node.id, workspaceId, effectiveCwd, node.command, restartToken]);
+	}, [node.id, workspaceId, effectiveCwd, node.command, restartSignal, localRestart]);
 
-	// Reajusta cols/rows do PTY quando o card muda de tamanho
 	useEffect(() => {
 		const fit = fitRef.current;
 		const term = termRef.current;
@@ -179,6 +199,7 @@ export function TerminalCard({
 		if ((e.target as HTMLElement).closest("button, input")) return;
 		e.stopPropagation();
 		onSelect();
+		if (connecting) return;
 
 		const startX = e.clientX;
 		const startY = e.clientY;
@@ -186,9 +207,10 @@ export function TerminalCard({
 		const originY = node.y;
 
 		const onMove = (ev: PointerEvent) => {
-			const dx = (ev.clientX - startX) / zoom;
-			const dy = (ev.clientY - startY) / zoom;
-			onUpdate({ x: Math.round(originX + dx), y: Math.round(originY + dy) });
+			onUpdate({
+				x: Math.round(originX + (ev.clientX - startX) / zoom),
+				y: Math.round(originY + (ev.clientY - startY) / zoom),
+			});
 		};
 		const onUp = () => {
 			window.removeEventListener("pointermove", onMove);
@@ -202,18 +224,15 @@ export function TerminalCard({
 		if (e.button !== 0) return;
 		e.stopPropagation();
 		onSelect();
-
 		const startX = e.clientX;
 		const startY = e.clientY;
 		const originW = node.width;
 		const originH = node.height;
 
 		const onMove = (ev: PointerEvent) => {
-			const dw = (ev.clientX - startX) / zoom;
-			const dh = (ev.clientY - startY) / zoom;
 			onUpdate({
-				width: Math.max(MIN_NODE_WIDTH, Math.round(originW + dw)),
-				height: Math.max(MIN_NODE_HEIGHT, Math.round(originH + dh)),
+				width: Math.max(MIN_NODE_WIDTH + 100, Math.round(originW + (ev.clientX - startX) / zoom)),
+				height: Math.max(MIN_NODE_HEIGHT + 60, Math.round(originH + (ev.clientY - startY) / zoom)),
 			});
 		};
 		const onUp = () => {
@@ -226,19 +245,29 @@ export function TerminalCard({
 
 	const handleRestart = async () => {
 		await window.orquestra.ptyKill(node.id);
-		setRestartToken((n) => n + 1);
+		setLocalRestart((n) => n + 1);
 	};
 
-	const statusDotClass =
-		status.kind === "running"
-			? "running"
-			: status.kind === "error"
-				? "error"
-				: "exited";
+	const handleSendPrompt = (e: React.FormEvent) => {
+		e.preventDefault();
+		const text = prompt.trim();
+		if (!text) return;
+		const payload = expandNoteMentions(text, notes);
+		window.orquestra.ptyWrite(node.id, `${payload}\r`);
+		setPrompt("");
+		setShowMentions(false);
+		termRef.current?.focus();
+	};
+
+	const handleAttachDir = async () => {
+		const picked = await window.orquestra.pickDirectory(effectiveCwd);
+		if (!picked) return;
+		setPrompt((prev) => (prev ? `${prev} ${picked}` : picked));
+	};
 
 	return (
 		<section
-			className={`terminal-card ${selected ? "selected" : ""}`}
+			className={`canvas-card terminal-card ${selected ? "selected" : ""} ${connecting ? "connect-target" : ""}`}
 			aria-label={`Terminal ${node.name}`}
 			style={{
 				left: node.x,
@@ -253,30 +282,23 @@ export function TerminalCard({
 			}}
 		>
 			<div
-				className="terminal-header"
+				className="card-header"
 				onPointerDown={handleHeaderPointerDown}
 				onDoubleClick={() => {
 					setTitleDraft(node.name);
 					setEditingTitle(true);
 				}}
 			>
-				<div className="terminal-title-group">
-					<span
-						className={`status-dot ${statusDotClass}`}
-						title={
-							status.kind === "running"
-								? `Ativo (PID ${status.pid ?? "?"})`
-								: status.kind === "exited"
-									? `Encerrado (código ${status.exitCode ?? 0})`
-									: status.kind === "error"
-										? status.message
-										: "Iniciando..."
-						}
-					/>
+				<div className="card-title-group">
+					{node.preset === "shell" ? (
+						<TerminalIcon size={13} style={{ color: node.accent, flexShrink: 0 }} />
+					) : (
+						<Sparkles size={13} style={{ color: node.accent, flexShrink: 0 }} />
+					)}
 					{editingTitle ? (
 						<input
 							type="text"
-							className="terminal-title-input"
+							className="inline-title-input"
 							value={titleDraft}
 							autoFocus
 							onChange={(e) => setTitleDraft(e.target.value)}
@@ -294,38 +316,12 @@ export function TerminalCard({
 							}}
 						/>
 					) : (
-						<span className="terminal-title" title="Clique duplo para renomear">
+						<span className="card-title" title="Clique duplo para renomear">
 							{node.name}
 						</span>
 					)}
-					<span
-						className="terminal-preset-tag"
-						style={{ borderLeft: `2px solid ${node.accent}` }}
-					>
-						{presetMeta?.label ?? "Custom"}
-					</span>
 				</div>
-
-				<div className="terminal-actions">
-					<button
-						type="button"
-						className="icon-btn"
-						title="Reiniciar sessão PTY"
-						aria-label={`Reiniciar ${node.name}`}
-						onClick={() => void handleRestart()}
-					>
-						<RotateCw size={13} />
-					</button>
-					<button
-						type="button"
-						className="icon-btn danger"
-						title="Fechar terminal"
-						aria-label={`Fechar ${node.name}`}
-						onClick={onClose}
-					>
-						<X size={14} />
-					</button>
-				</div>
+				{status.kind === "exited" && <span className="card-status-chip">encerrado</span>}
 			</div>
 
 			<div
@@ -336,6 +332,71 @@ export function TerminalCard({
 				}}
 			>
 				<div ref={hostRef} className="terminal-xterm-host" />
+
+				{selected && showComposer && status.kind === "running" && (
+					<div
+						className="floating-composer-wrap"
+						onPointerDown={(e) => e.stopPropagation()}
+						onClick={(e) => e.stopPropagation()}
+					>
+						{showMentions && notes.length > 0 && (
+							<div className="mentions-popover" role="listbox" aria-label="Mencionar nota">
+								{notes.map((n) => (
+									<button
+										key={n.id}
+										type="button"
+										className="mention-item"
+										onClick={() => {
+											setPrompt((prev) => prev.replace(/@[^@\s]*$/, `@${n.name} `));
+											setShowMentions(false);
+										}}
+									>
+										<span>@{n.name}</span>
+									</button>
+								))}
+							</div>
+						)}
+
+						<form className="floating-composer" onSubmit={handleSendPrompt}>
+							<button
+								type="button"
+								className="composer-attach-btn"
+								title="Inserir caminho de pasta"
+								aria-label="Inserir caminho de pasta"
+								onClick={() => void handleAttachDir()}
+							>
+								<Paperclip size={15} />
+							</button>
+							<input
+								type="text"
+								className="composer-input"
+								placeholder={`Mensagem para ${node.name}. @ para mencionar · Esc para sair`}
+								value={prompt}
+								onChange={(e) => {
+									const val = e.target.value;
+									setPrompt(val);
+									setShowMentions(/@[^@\s]*$/.test(val) && notes.length > 0);
+								}}
+								onKeyDown={(e) => {
+									if (e.key === "Escape") {
+										e.stopPropagation();
+										setShowMentions(false);
+										onReleaseFocus();
+									}
+								}}
+							/>
+							<button
+								type="submit"
+								className="composer-send-btn"
+								disabled={!prompt.trim()}
+								title="Enviar para o terminal"
+								aria-label="Enviar mensagem"
+							>
+								<ArrowUp size={15} />
+							</button>
+						</form>
+					</div>
+				)}
 
 				{status.kind === "exited" && (
 					<div className="terminal-banner" role="status">
@@ -357,11 +418,11 @@ export function TerminalCard({
 			</div>
 
 			<div className="terminal-footer">
-				<span title={effectiveCwd}>{effectiveCwd.replace(/^\/home\/[^/]+/, "~")}</span>
-				<span>
-					{status.kind === "running" && status.pid ? `PID ${status.pid} · ` : ""}
-					Ctrl+Shift+Esc → Canvas
+				<span className="terminal-footer-path" title={effectiveCwd}>
+					<Folder size={11} aria-hidden="true" />
+					{effectiveCwd.replace(/^\/home\/[^/]+/, "~")}
 				</span>
+				<Rows2 size={11} style={{ opacity: 0.5 }} aria-hidden="true" />
 			</div>
 
 			<div

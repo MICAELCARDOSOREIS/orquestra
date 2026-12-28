@@ -1,17 +1,19 @@
 /**
- * Matemática pura do canvas espacial infinito.
- *
- * Mantida sem dependências de DOM/React para validação determinística via TDD.
+ * Matemática pura do canvas espacial infinito, conexões SVG e expansão de @menções.
  */
 
-import type { TerminalNode, Viewport } from "./types.ts";
+import type { CanvasNode, NoteNode, Viewport } from "./types.ts";
 
 export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 2.0;
-export const DEFAULT_NODE_WIDTH = 680;
-export const DEFAULT_NODE_HEIGHT = 440;
-export const MIN_NODE_WIDTH = 360;
-export const MIN_NODE_HEIGHT = 240;
+export const DEFAULT_NODE_WIDTH = 980;
+export const DEFAULT_NODE_HEIGHT = 600;
+export const DEFAULT_NOTE_WIDTH = 320;
+export const DEFAULT_NOTE_HEIGHT = 300;
+export const DEFAULT_PORTAL_WIDTH = 920;
+export const DEFAULT_PORTAL_HEIGHT = 600;
+export const MIN_NODE_WIDTH = 260;
+export const MIN_NODE_HEIGHT = 180;
 
 export function clampZoom(zoom: number): number {
 	if (!Number.isFinite(zoom)) return 1;
@@ -38,9 +40,6 @@ export function worldToScreen(
 	};
 }
 
-/**
- * Aplica zoom mantendo fixo o ponto do mundo que está sob `anchorScreen`.
- */
 export function zoomAtPoint(
 	viewport: Viewport,
 	nextZoomRaw: number,
@@ -55,14 +54,11 @@ export function zoomAtPoint(
 	};
 }
 
-/**
- * Calcula um viewport centralizado que enquadra todos os cards na área visível.
- */
 export function fitNodesInViewport(
-	nodes: readonly Pick<TerminalNode, "x" | "y" | "width" | "height">[],
+	nodes: readonly Pick<CanvasNode, "x" | "y" | "width" | "height">[],
 	containerWidth: number,
 	containerHeight: number,
-	padding = 80,
+	padding = 96,
 ): Viewport {
 	if (nodes.length === 0 || containerWidth <= 0 || containerHeight <= 0) {
 		return { x: Math.round(containerWidth / 2), y: Math.round(containerHeight / 2), zoom: 1 };
@@ -94,12 +90,8 @@ export function fitNodesInViewport(
 	};
 }
 
-/**
- * Escolhe uma posição livre no mundo para um novo terminal sem empilhar exatamente
- * sobre cards existentes.
- */
 export function findFreePosition(
-	nodes: readonly Pick<TerminalNode, "x" | "y" | "width" | "height">[],
+	nodes: readonly Pick<CanvasNode, "x" | "y" | "width" | "height">[],
 	width: number,
 	height: number,
 	viewport: Viewport,
@@ -110,14 +102,13 @@ export function findFreePosition(
 		x: containerWidth / 2,
 		y: containerHeight / 2,
 	});
-	let x = Math.round(center.x - width / 2);
-	let y = Math.round(center.y - height / 2);
+	const x = Math.round(center.x - width / 2);
+	const y = Math.round(center.y - height / 2);
 
 	const overlapsOrigin = (cx: number, cy: number): boolean =>
 		nodes.some((n) => Math.abs(n.x - cx) < 36 && Math.abs(n.y - cy) < 36);
 
 	if (nodes.length > 0 && overlapsOrigin(x, y)) {
-		// Tenta colocar ao lado direito do card mais à direita se couber; caso contrário escalona.
 		const rightmost = nodes.reduce((acc, n) => (n.x + n.width > acc.x + acc.width ? n : acc), nodes[0]!);
 		const besideX = Math.round(rightmost.x + rightmost.width + 44);
 		const besideY = Math.round(rightmost.y);
@@ -132,4 +123,68 @@ export function findFreePosition(
 	}
 
 	return { x, y };
+}
+
+/**
+ * Calcula o caminho cúbico SVG (cabo/rope) ligando as bordas mais próximas de dois cards.
+ */
+export function computeEdgePath(
+	from: Pick<CanvasNode, "x" | "y" | "width" | "height">,
+	to: Pick<CanvasNode, "x" | "y" | "width" | "height">,
+): { d: string; x1: number; y1: number; x2: number; y2: number } {
+	const fx = from.x + from.width / 2;
+	const fy = from.y + from.height / 2;
+	const tx = to.x + to.width / 2;
+	const ty = to.y + to.height / 2;
+
+	let x1 = fx;
+	let y1 = fy;
+	let x2 = tx;
+	let y2 = ty;
+
+	if (Math.abs(tx - fx) >= Math.abs(ty - fy)) {
+		x1 = tx >= fx ? from.x + from.width : from.x;
+		x2 = tx >= fx ? to.x : to.x + to.width;
+		const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
+		const c1x = tx >= fx ? x1 + dx : x1 - dx;
+		const c2x = tx >= fx ? x2 - dx : x2 + dx;
+		return {
+			d: `M ${x1} ${y1} C ${c1x} ${y1}, ${c2x} ${y2}, ${x2} ${y2}`,
+			x1,
+			y1,
+			x2,
+			y2,
+		};
+	}
+
+	y1 = ty >= fy ? from.y + from.height : from.y;
+	y2 = ty >= fy ? to.y : to.y + to.height;
+	const dy = Math.max(60, Math.abs(y2 - y1) * 0.45);
+	const c1y = ty >= fy ? y1 + dy : y1 - dy;
+	const c2y = ty >= fy ? y2 - dy : y2 + dy;
+	return {
+		d: `M ${x1} ${y1} C ${x1} ${c1y}, ${x2} ${c2y}, ${x2} ${y2}`,
+		x1,
+		y1,
+		x2,
+		y2,
+	};
+}
+
+/**
+ * Expande referências `@NomeDaNota` no texto do composer usando notas conectadas/do workspace.
+ */
+export function expandNoteMentions(text: string, notes: readonly NoteNode[]): string {
+	if (!text.includes("@") || notes.length === 0) return text;
+	const attached: NoteNode[] = [];
+	const lower = text.toLowerCase();
+	for (const note of notes) {
+		const token = `@${note.name.toLowerCase()}`;
+		if (lower.includes(token) && note.content.trim()) {
+			attached.push(note);
+		}
+	}
+	if (attached.length === 0) return text;
+	const blocks = attached.map((n) => `[Nota: ${n.name}]\n${n.content.trim()}`).join("\n\n");
+	return `${text}\n\n${blocks}`;
 }

@@ -76,8 +76,38 @@ test("sanitizeState corrige valores inválidos de zoom, dimensões e activeWorks
 	const clean = sanitizeState(dirty, "/home/teste");
 	assert.equal(clean.activeWorkspaceId, clean.workspaces[0]!.id);
 	assert.equal(clean.workspaces[0]!.viewport.zoom, 2);
-	assert.equal(clean.workspaces[0]!.nodes[0]!.width, 360);
-	assert.equal(clean.workspaces[0]!.nodes[0]!.height, 240);
-	assert.equal(clean.workspaces[0]!.nodes[0]!.preset, "shell");
-	assert.equal(clean.workspaces[0]!.nodes[0]!.accent, "#60a5fa");
+	const first = clean.workspaces[0]!.nodes[0]!;
+	assert.equal(first.width, 360);
+	assert.equal(first.height, 240);
+	assert.equal(first.kind, "terminal");
+	if (first.kind === "terminal") assert.equal(first.preset, "shell");
+	assert.equal(first.accent, "#60a5fa");
+});
+
+test("sanitizeState preserva notas, portais e filtra conexões órfãs ou duplicadas", () => {
+	const base = createDefaultState("/home/teste");
+	const dirty = {
+		...base,
+		workspaces: [
+			{
+				...base.workspaces[0],
+				nodes: [
+					base.workspaces[0]!.nodes[0],
+					{ id: "note-1", kind: "note", name: "Notas", content: "oi", locked: false, x: 10, y: 10, width: 320, height: 280, zIndex: 2, accent: "#facc15" },
+					{ id: "portal-1", kind: "portal", name: "Docs", url: "localhost:3000", x: 50, y: 50, width: 800, height: 500, zIndex: 3, accent: "#38bdf8" },
+				],
+				edges: [
+					{ id: "e1", fromId: "term-inicial", toId: "note-1" },
+					{ id: "e2", fromId: "note-1", toId: "term-inicial" },
+					{ id: "e3", fromId: "term-inicial", toId: "inexistente" },
+				],
+			},
+		],
+	};
+	const clean = sanitizeState(dirty, "/home/teste");
+	assert.equal(clean.workspaces[0]!.nodes.length, 3);
+	const portal = clean.workspaces[0]!.nodes[2]!;
+	assert.equal(portal.kind, "portal");
+	if (portal.kind === "portal") assert.equal(portal.url, "https://localhost:3000");
+	assert.equal(clean.workspaces[0]!.edges.length, 1);
 });

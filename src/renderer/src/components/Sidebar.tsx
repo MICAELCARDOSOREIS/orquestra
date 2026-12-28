@@ -1,4 +1,4 @@
-import { Folder, Pencil, Plus, PowerOff, Search, Terminal, Trash2 } from "lucide-react";
+import { BarChart2, Folder, Pencil, Plus, PowerOff, Search, Terminal, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { ActivePtyInfo, Space, Workspace } from "../../../shared/types.ts";
 
@@ -15,10 +15,6 @@ interface SidebarProps {
 	onRenameWorkspace: (workspaceId: string, nextName: string) => void;
 	onDeleteWorkspace: (workspaceId: string) => void;
 	onUnloadWorkspace: (workspaceId: string) => void;
-}
-
-function compactPath(dir: string): string {
-	return dir.replace(/^\/home\/[^/]+/, "~");
 }
 
 export function Sidebar({
@@ -59,7 +55,7 @@ export function Sidebar({
 					<input
 						type="search"
 						className="search-input"
-						placeholder="Filtrar workspaces..."
+						placeholder="Filtrar"
 						aria-label="Filtrar workspaces"
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
@@ -67,7 +63,7 @@ export function Sidebar({
 				</div>
 				<button
 					type="button"
-					className="icon-btn primary"
+					className="icon-btn"
 					title="Novo workspace"
 					aria-label="Novo workspace"
 					onClick={onOpenNewWorkspace}
@@ -76,43 +72,35 @@ export function Sidebar({
 				</button>
 			</div>
 
-			<div className="spaces-bar" role="tablist" aria-label="Espaços">
-				{spaces.map((space) => (
-					<button
-						key={space.id}
-						type="button"
-						role="tab"
-						aria-selected={space.id === activeSpaceId}
-						className={`space-chip ${space.id === activeSpaceId ? "active" : ""}`}
-						onClick={() => onSelectSpace(space.id)}
-					>
-						<span className="space-dot" style={{ background: space.color }} />
-						<span>{space.name}</span>
-					</button>
-				))}
-				<button
-					type="button"
-					className="icon-btn"
-					title="Novo espaço"
-					aria-label="Novo espaço"
-					onClick={onCreateSpace}
-				>
-					<Plus size={14} />
-				</button>
-			</div>
+			{spaces.length > 1 && (
+				<div className="spaces-bar" role="tablist" aria-label="Espaços">
+					{spaces.map((space) => (
+						<button
+							key={space.id}
+							type="button"
+							role="tab"
+							aria-selected={space.id === activeSpaceId}
+							className={`space-chip ${space.id === activeSpaceId ? "active" : ""}`}
+							onClick={() => onSelectSpace(space.id)}
+						>
+							<span className="space-dot" style={{ background: space.color }} />
+							<span>{space.name}</span>
+						</button>
+					))}
+				</div>
+			)}
 
-			<div className="sidebar-section-label">Espaços de trabalho</div>
+			<div className="sidebar-section-label">ESPAÇOS DE TRABALHO</div>
 
 			<div className="workspace-list" role="list">
 				{filtered.length === 0 ? (
 					<div style={{ padding: "12px 10px", color: "var(--text-muted)", fontSize: 12 }}>
-						{query.trim()
-							? "Nenhum workspace encontrado para esse filtro."
-							: "Nenhum workspace neste espaço."}
+						{query.trim() ? "Nenhum workspace encontrado." : "Nenhum workspace neste espaço."}
 					</div>
 				) : (
 					filtered.map((ws) => {
 						const live = countLivePtys(ws.id);
+						const termCount = ws.nodes.filter((n) => n.kind === "terminal").length;
 						const isActive = ws.id === activeWorkspaceId;
 						const isRenaming = renamingId === ws.id;
 
@@ -134,14 +122,14 @@ export function Sidebar({
 							>
 								<Folder
 									size={15}
-									style={{ color: isActive ? "var(--accent)" : "var(--text-muted)", flexShrink: 0 }}
+									style={{ color: ws.folderColor ?? "#e879a0", flexShrink: 0 }}
 									aria-hidden="true"
 								/>
 								<div className="workspace-meta">
 									{isRenaming ? (
 										<input
 											type="text"
-											className="terminal-title-input"
+											className="inline-title-input"
 											style={{ width: "100%" }}
 											value={renameDraft}
 											autoFocus
@@ -162,12 +150,9 @@ export function Sidebar({
 											}}
 										/>
 									) : (
-										<>
-											<div className="workspace-name">{ws.name}</div>
-											<div className="workspace-dir" title={ws.rootDir}>
-												{compactPath(ws.rootDir)}
-											</div>
-										</>
+										<div className="workspace-name" title={ws.rootDir}>
+											{ws.name}
+										</div>
 									)}
 								</div>
 
@@ -177,43 +162,43 @@ export function Sidebar({
 											type="button"
 											className="icon-btn"
 											title="Descarregar terminais (economizar RAM)"
-											aria-label={`Descarregar terminais de ${ws.name}`}
+											aria-label={`Descarregar ${ws.name}`}
 											onClick={() => onUnloadWorkspace(ws.id)}
 										>
-											<PowerOff size={13} />
+											<PowerOff size={12} />
 										</button>
 									)}
 									<button
 										type="button"
 										className="icon-btn"
-										title="Renomear workspace"
+										title="Renomear"
 										aria-label={`Renomear ${ws.name}`}
 										onClick={() => {
 											setRenamingId(ws.id);
 											setRenameDraft(ws.name);
 										}}
 									>
-										<Pencil size={13} />
+										<Pencil size={12} />
 									</button>
 									{workspaces.length > 1 && (
 										<button
 											type="button"
 											className="icon-btn danger"
-											title="Excluir workspace"
+											title="Excluir"
 											aria-label={`Excluir ${ws.name}`}
 											onClick={() => onDeleteWorkspace(ws.id)}
 										>
-											<Trash2 size={13} />
+											<Trash2 size={12} />
 										</button>
 									)}
 								</div>
 
 								<span
-									className={`workspace-badge ${live > 0 ? "live" : ""}`}
-									title={`${live} terminal(is) ativo(s) / ${ws.nodes.length} no canvas`}
+									className="workspace-count"
+									title={`${live} ativo(s) de ${termCount} terminal(is)`}
 								>
-									<Terminal size={11} aria-hidden="true" />
-									{live > 0 ? live : ws.nodes.length}
+									<Terminal size={12} aria-hidden="true" />
+									{live > 0 ? live : termCount}
 								</span>
 							</div>
 						);
@@ -222,8 +207,18 @@ export function Sidebar({
 			</div>
 
 			<div className="sidebar-footer">
-				<span>Orquestra v0.1</span>
-				<span title="Total de sessões PTY ativas em memória">{totalLivePtys} PTY ativo(s)</span>
+				<span className="sidebar-footer-stat" title={`${totalLivePtys} PTY(s) ativo(s) em memória`}>
+					<BarChart2 size={14} />
+				</span>
+				<button
+					type="button"
+					className="icon-btn"
+					title="Novo espaço"
+					aria-label="Novo espaço"
+					onClick={onCreateSpace}
+				>
+					<Plus size={14} />
+				</button>
 			</div>
 		</aside>
 	);

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	clampZoom,
+	computeEdgePath,
+	expandNoteMentions,
 	findFreePosition,
 	fitNodesInViewport,
 	MAX_ZOOM,
@@ -65,4 +67,34 @@ test("findFreePosition evita empilhar novo terminal exatamente sobre existente",
 	);
 	assert.notDeepEqual(pos1, pos2);
 	assert.ok(pos2.x >= pos1.x + 680);
+});
+
+test("computeEdgePath liga as bordas mais próximas em curva bezier", () => {
+	const edge = computeEdgePath(
+		{ x: 0, y: 0, width: 400, height: 300 },
+		{ x: 600, y: 0, width: 400, height: 300 },
+	);
+	assert.equal(edge.x1, 400);
+	assert.equal(edge.x2, 600);
+	assert.ok(edge.d.startsWith("M 400 150 C "));
+});
+
+test("expandNoteMentions anexa conteúdo das notas citadas com @", () => {
+	const expanded = expandNoteMentions("Revise @Plano por favor", [
+		{
+			id: "note-1",
+			kind: "note",
+			name: "Plano",
+			content: "Fazer Fatia 2",
+			locked: false,
+			x: 0,
+			y: 0,
+			width: 300,
+			height: 200,
+			zIndex: 1,
+			accent: "#facc15",
+		},
+	]);
+	assert.ok(expanded.includes("[Nota: Plano]"));
+	assert.ok(expanded.includes("Fazer Fatia 2"));
 });

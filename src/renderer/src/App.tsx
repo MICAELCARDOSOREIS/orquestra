@@ -2,12 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	DEFAULT_NODE_HEIGHT,
 	DEFAULT_NODE_WIDTH,
+	DEFAULT_NOTE_HEIGHT,
+	DEFAULT_NOTE_WIDTH,
+	DEFAULT_PORTAL_HEIGHT,
+	DEFAULT_PORTAL_WIDTH,
 	findFreePosition,
 } from "../../shared/canvas-math.ts";
 import {
 	TERMINAL_PRESETS,
 	type ActivePtyInfo,
 	type AppState,
+	type CanvasNode,
+	type NoteNode,
+	type PortalNode,
 	type TerminalNode,
 	type TerminalPresetId,
 	type Viewport,
@@ -17,10 +24,18 @@ import { Canvas } from "./components/Canvas.tsx";
 import { NewWorkspaceDialog } from "./components/NewWorkspaceDialog.tsx";
 import { Sidebar } from "./components/Sidebar.tsx";
 
-const SPACE_COLORS = ["#38bdf8", "#34d399", "#f59e0b", "#c084fc", "#f472b6"];
+const SPACE_COLORS = ["#e879a0", "#60a5fa", "#34d399", "#f59e0b", "#c084fc"];
 
 function uid(prefix: string): string {
 	return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function normalizeUrl(raw: string): string {
+	const trimmed = raw.trim();
+	if (!trimmed) return "https://example.com";
+	if (/^https?:\/\//i.test(trimmed)) return trimmed;
+	if (/^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(trimmed)) return `http://${trimmed}`;
+	return `https://${trimmed}`;
 }
 
 export function App() {
@@ -46,6 +61,11 @@ export function App() {
 				setState(loaded);
 				setHomeDir(home);
 				setActivePtys(ptys);
+				const firstWs =
+					loaded.workspaces.find((w) => w.id === loaded.activeWorkspaceId) ?? loaded.workspaces[0];
+				if (firstWs?.nodes[0]) {
+					setSelectedNodeId(firstWs.nodes[0].id);
+				}
 			})
 			.catch((err) => {
 				if (!mounted) return;
@@ -153,7 +173,6 @@ export function App() {
 			presetId === "custom"
 				? command.split(/\s+/)[0] || "Comando"
 				: (preset?.label ?? "Terminal");
-		const existingCount = activeWorkspace.nodes.length + 1;
 		const pos = findFreePosition(
 			activeWorkspace.nodes,
 			DEFAULT_NODE_WIDTH,
@@ -166,7 +185,7 @@ export function App() {
 		const newNode: TerminalNode = {
 			id: uid("term"),
 			kind: "terminal",
-			name: `${baseLabel} ${existingCount}`,
+			name: baseLabel,
 			preset: presetId,
 			command,
 			x: pos.x,
@@ -174,9 +193,8 @@ export function App() {
 			width: DEFAULT_NODE_WIDTH,
 			height: DEFAULT_NODE_HEIGHT,
 			zIndex: maxZ + 1,
-			accent: preset?.accent ?? "#a78bfa",
+			accent: preset?.accent ?? "#60a5fa",
 		};
-
 		updateActiveWorkspace((ws) => ({
 			...ws,
 			nodes: [...ws.nodes, newNode],
@@ -184,20 +202,115 @@ export function App() {
 		setSelectedNodeId(newNode.id);
 	};
 
-	const handleUpdateNode = (nodeId: string, patch: Partial<TerminalNode>) => {
+	const handleAddNote = (container: { width: number; height: number }) => {
+		const pos = findFreePosition(
+			activeWorkspace.nodes,
+			DEFAULT_NOTE_WIDTH,
+			DEFAULT_NOTE_HEIGHT,
+			activeWorkspace.viewport,
+			container.width,
+			container.height,
+		);
+		const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
+		const count = activeWorkspace.nodes.filter((n) => n.kind === "note").length + 1;
+		const note: NoteNode = {
+			id: uid("note"),
+			kind: "note",
+			name: `Nota-${count}`,
+			content: "",
+			locked: false,
+			x: pos.x,
+			y: pos.y,
+			width: DEFAULT_NOTE_WIDTH,
+			height: DEFAULT_NOTE_HEIGHT,
+			zIndex: maxZ + 1,
+			accent: "#facc15",
+		};
 		updateActiveWorkspace((ws) => ({
 			...ws,
-			nodes: ws.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
+			nodes: [...ws.nodes, note],
+			edges:
+				selectedNodeId && ws.nodes.some((n) => n.id === selectedNodeId)
+					? [...ws.edges, { id: uid("edge"), fromId: selectedNodeId, toId: note.id }]
+					: ws.edges,
+		}));
+		setSelectedNodeId(note.id);
+	};
+
+	const handleAddPortal = (rawUrl: string, container: { width: number; height: number }) => {
+		const url = normalizeUrl(rawUrl);
+		const pos = findFreePosition(
+			activeWorkspace.nodes,
+			DEFAULT_PORTAL_WIDTH,
+			DEFAULT_PORTAL_HEIGHT,
+			activeWorkspace.viewport,
+			container.width,
+			container.height,
+		);
+		const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
+		const portal: PortalNode = {
+			id: uid("portal"),
+			kind: "portal",
+			name: "Portal",
+			url,
+			x: pos.x,
+			y: pos.y,
+			width: DEFAULT_PORTAL_WIDTH,
+			height: DEFAULT_PORTAL_HEIGHT,
+			zIndex: maxZ + 1,
+			accent: "#38bdf8",
+		};
+		updateActiveWorkspace((ws) => ({
+			...ws,
+			nodes: [...ws.nodes, portal],
+			edges:
+				selectedNodeId && ws.nodes.some((n) => n.id === selectedNodeId)
+					? [...ws.edges, { id: uid("edge"), fromId: selectedNodeId, toId: portal.id }]
+					: ws.edges,
+		}));
+		setSelectedNodeId(portal.id);
+	};
+
+	const handleUpdateNode = (nodeId: string, patch: Partial<CanvasNode>) => {
+		updateActiveWorkspace((ws) => ({
+			...ws,
+			nodes: ws.nodes.map((n) => (n.id === nodeId ? ({ ...n, ...patch } as CanvasNode) : n)),
 		}));
 	};
 
 	const handleCloseNode = (nodeId: string) => {
-		void window.orquestra.ptyKill(nodeId);
+		const target = activeWorkspace.nodes.find((n) => n.id === nodeId);
+		if (target?.kind === "terminal") {
+			void window.orquestra.ptyKill(nodeId);
+		}
 		updateActiveWorkspace((ws) => ({
 			...ws,
 			nodes: ws.nodes.filter((n) => n.id !== nodeId),
+			edges: ws.edges.filter((e) => e.fromId !== nodeId && e.toId !== nodeId),
 		}));
 		if (selectedNodeId === nodeId) setSelectedNodeId(null);
+	};
+
+	const handleConnectNodes = (fromId: string, toId: string) => {
+		if (fromId === toId) return;
+		updateActiveWorkspace((ws) => {
+			const exists = ws.edges.some(
+				(e) =>
+					(e.fromId === fromId && e.toId === toId) || (e.fromId === toId && e.toId === fromId),
+			);
+			if (exists) return ws;
+			return {
+				...ws,
+				edges: [...ws.edges, { id: uid("edge"), fromId, toId }],
+			};
+		});
+	};
+
+	const handleRemoveEdge = (edgeId: string) => {
+		updateActiveWorkspace((ws) => ({
+			...ws,
+			edges: ws.edges.filter((e) => e.id !== edgeId),
+		}));
 	};
 
 	const handleChangeViewport = (viewport: Viewport) => {
@@ -210,7 +323,7 @@ export function App() {
 		const firstTerm: TerminalNode = {
 			id: uid("term"),
 			kind: "terminal",
-			name: "Terminal 1",
+			name: "Terminal",
 			preset: "shell",
 			command: "",
 			x: 0,
@@ -225,8 +338,10 @@ export function App() {
 			spaceId: state.activeSpaceId,
 			name,
 			rootDir,
-			viewport: { x: 180, y: 110, zoom: 1 },
+			folderColor: SPACE_COLORS[state.workspaces.length % SPACE_COLORS.length],
+			viewport: { x: 160, y: 120, zoom: 1 },
 			nodes: [firstTerm],
+			edges: [],
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -287,7 +402,8 @@ export function App() {
 				}}
 				onCreateSpace={handleCreateSpace}
 				onSelectWorkspace={(workspaceId) => {
-					setSelectedNodeId(null);
+					const nextWs = state.workspaces.find((w) => w.id === workspaceId);
+					setSelectedNodeId(nextWs?.nodes[0]?.id ?? null);
 					commitState((prev) => ({ ...prev, activeWorkspaceId: workspaceId }));
 				}}
 				onOpenNewWorkspace={() => setNewWsOpen(true)}
@@ -313,11 +429,16 @@ export function App() {
 				selectedNodeId={selectedNodeId}
 				sidebarCollapsed={sidebarCollapsed}
 				onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+				onOpenNewWorkspace={() => setNewWsOpen(true)}
 				onSelectNode={handleSelectNode}
 				onChangeViewport={handleChangeViewport}
 				onAddTerminal={handleAddTerminal}
+				onAddNote={handleAddNote}
+				onAddPortal={handleAddPortal}
 				onUpdateNode={handleUpdateNode}
 				onCloseNode={handleCloseNode}
+				onConnectNodes={handleConnectNodes}
+				onRemoveEdge={handleRemoveEdge}
 			/>
 
 			<NewWorkspaceDialog

@@ -15,13 +15,14 @@ function createWindow(): BrowserWindow {
 		height: 900,
 		minWidth: 960,
 		minHeight: 620,
-		backgroundColor: "#0e1014",
+		backgroundColor: "#171717",
 		autoHideMenuBar: true,
 		webPreferences: {
 			preload: path.join(__dirname, "preload.cjs"),
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
+			webviewTag: true,
 		},
 	});
 

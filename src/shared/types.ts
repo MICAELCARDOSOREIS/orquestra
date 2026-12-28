@@ -16,42 +16,38 @@ export interface TerminalPreset {
 
 export const TERMINAL_PRESETS: readonly TerminalPreset[] = [
 	{
-		id: "shell",
-		label: "Terminal",
-		command: "",
-		accent: "#60a5fa",
-		description: "Shell interativo no diretório do workspace",
-	},
-	{
 		id: "antigravity",
 		label: "Antigravity",
 		command: "agy",
-		accent: "#38bdf8",
+		accent: "#60a5fa",
 		description: "Sessão interativa do Antigravity CLI",
 	},
 	{
 		id: "claude",
 		label: "Claude Code",
 		command: "claude",
-		accent: "#f59e0b",
+		accent: "#f97316",
 		description: "Sessão interativa do Claude Code",
 	},
 	{
 		id: "codex",
 		label: "Codex",
 		command: "codex",
-		accent: "#34d399",
+		accent: "#10b981",
 		description: "Sessão interativa do Codex CLI",
+	},
+	{
+		id: "shell",
+		label: "Terminal",
+		command: "",
+		accent: "#a3a3a3",
+		description: "Shell interativo no diretório do workspace",
 	},
 ];
 
-export interface TerminalNode {
+interface BaseNode {
 	id: string;
-	kind: "terminal";
 	name: string;
-	preset: TerminalPresetId;
-	command: string;
-	cwd?: string;
 	x: number;
 	y: number;
 	width: number;
@@ -60,13 +56,41 @@ export interface TerminalNode {
 	accent: string;
 }
 
+export interface TerminalNode extends BaseNode {
+	kind: "terminal";
+	preset: TerminalPresetId;
+	command: string;
+	cwd?: string;
+}
+
+export interface NoteNode extends BaseNode {
+	kind: "note";
+	content: string;
+	locked: boolean;
+}
+
+export interface PortalNode extends BaseNode {
+	kind: "portal";
+	url: string;
+}
+
+export type CanvasNode = TerminalNode | NoteNode | PortalNode;
+
+export interface CanvasEdge {
+	id: string;
+	fromId: string;
+	toId: string;
+}
+
 export interface Workspace {
 	id: string;
 	spaceId: string;
 	name: string;
 	rootDir: string;
+	folderColor?: string;
 	viewport: Viewport;
-	nodes: TerminalNode[];
+	nodes: CanvasNode[];
+	edges: CanvasEdge[];
 	createdAt: string;
 	updatedAt: string;
 }

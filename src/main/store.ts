@@ -1,8 +1,5 @@
 /**
- * Persistência atômica de espaços, workspaces e layout do canvas em disco.
- *
- * Usa escrita em arquivo temporário + rename atômico para evitar corrupção em
- * caso de queda de energia ou encerramento abrupto.
+ * Persistência atômica de espaços, workspaces, cards (terminal/nota/portal) e conexões.
  */
 
 import fs from "node:fs/promises";
@@ -11,10 +8,14 @@ import {
 	clampZoom,
 	DEFAULT_NODE_HEIGHT,
 	DEFAULT_NODE_WIDTH,
+	DEFAULT_NOTE_HEIGHT,
+	DEFAULT_NOTE_WIDTH,
+	DEFAULT_PORTAL_HEIGHT,
+	DEFAULT_PORTAL_WIDTH,
 	MIN_NODE_HEIGHT,
 	MIN_NODE_WIDTH,
 } from "../shared/canvas-math.ts";
-import type { AppState, Space, TerminalNode, Viewport, Workspace } from "../shared/types.ts";
+import type { AppState, CanvasEdge, CanvasNode, Space, Viewport, Workspace } from "../shared/types.ts";
 
 export function createDefaultState(homeDir: string): AppState {
 	const now = new Date().toISOString();
@@ -28,7 +29,7 @@ export function createDefaultState(homeDir: string): AppState {
 			{
 				id: spaceId,
 				name: "Principal",
-				color: "#38bdf8",
+				color: "#e879a0",
 			},
 		],
 		workspaces: [
@@ -37,12 +38,13 @@ export function createDefaultState(homeDir: string): AppState {
 				spaceId,
 				name: path.basename(homeDir) || "Workspace",
 				rootDir: homeDir,
-				viewport: { x: 180, y: 110, zoom: 1 },
+				folderColor: "#e879a0",
+				viewport: { x: 160, y: 120, zoom: 1 },
 				nodes: [
 					{
 						id: "term-inicial",
 						kind: "terminal",
-						name: "Terminal 1",
+						name: "Terminal",
 						preset: "shell",
 						command: "",
 						x: 0,
@@ -53,6 +55,7 @@ export function createDefaultState(homeDir: string): AppState {
 						accent: "#60a5fa",
 					},
 				],
+				edges: [],
 				createdAt: now,
 				updatedAt: now,
 			},
@@ -61,19 +64,80 @@ export function createDefaultState(homeDir: string): AppState {
 }
 
 function sanitizeViewport(raw: unknown): Viewport {
-	if (!raw || typeof raw !== "object") return { x: 180, y: 110, zoom: 1 };
+	if (!raw || typeof raw !== "object") return { x: 160, y: 120, zoom: 1 };
 	const v = raw as Record<string, unknown>;
 	return {
-		x: typeof v.x === "number" && Number.isFinite(v.x) ? v.x : 180,
-		y: typeof v.y === "number" && Number.isFinite(v.y) ? v.y : 110,
+		x: typeof v.x === "number" && Number.isFinite(v.x) ? v.x : 160,
+		y: typeof v.y === "number" && Number.isFinite(v.y) ? v.y : 120,
 		zoom: clampZoom(typeof v.zoom === "number" ? v.zoom : 1),
 	};
 }
 
-function sanitizeNode(raw: unknown, index: number): TerminalNode | null {
+function sanitizePortalUrl(raw: unknown): string {
+	if (typeof raw !== "string") return "https://example.com";
+	const trimmed = raw.trim();
+	if (!trimmed) return "https://example.com";
+	if (/^https?:\/\//i.test(trimmed)) return trimmed;
+	return `https://${trimmed}`;
+}
+
+function sanitizeNode(raw: unknown, index: number): CanvasNode | null {
 	if (!raw || typeof raw !== "object") return null;
 	const n = raw as Record<string, unknown>;
 	if (typeof n.id !== "string" || !n.id.trim()) return null;
+
+	const x = typeof n.x === "number" && Number.isFinite(n.x) ? n.x : index * 48;
+	const y = typeof n.y === "number" && Number.isFinite(n.y) ? n.y : index * 36;
+	const zIndex =
+		typeof n.zIndex === "number" && Number.isInteger(n.zIndex) && n.zIndex > 0
+			? n.zIndex
+			: index + 1;
+	const accent =
+		typeof n.accent === "string" && /^#[0-9a-f]{6}$/i.test(n.accent) ? n.accent : "#60a5fa";
+
+	if (n.kind === "note") {
+		return {
+			id: n.id,
+			kind: "note",
+			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Nota ${index + 1}`,
+			content: typeof n.content === "string" ? n.content : "",
+			locked: Boolean(n.locked),
+			x,
+			y,
+			width:
+				typeof n.width === "number" && Number.isFinite(n.width)
+					? Math.max(MIN_NODE_WIDTH, Math.round(n.width))
+					: DEFAULT_NOTE_WIDTH,
+			height:
+				typeof n.height === "number" && Number.isFinite(n.height)
+					? Math.max(MIN_NODE_HEIGHT, Math.round(n.height))
+					: DEFAULT_NOTE_HEIGHT,
+			zIndex,
+			accent,
+		};
+	}
+
+	if (n.kind === "portal") {
+		return {
+			id: n.id,
+			kind: "portal",
+			name: typeof n.name === "string" && n.name.trim() ? n.name.trim() : `Portal ${index + 1}`,
+			url: sanitizePortalUrl(n.url),
+			x,
+			y,
+			width:
+				typeof n.width === "number" && Number.isFinite(n.width)
+					? Math.max(MIN_NODE_WIDTH, Math.round(n.width))
+					: DEFAULT_PORTAL_WIDTH,
+			height:
+				typeof n.height === "number" && Number.isFinite(n.height)
+					? Math.max(MIN_NODE_HEIGHT, Math.round(n.height))
+					: DEFAULT_PORTAL_HEIGHT,
+			zIndex,
+			accent,
+		};
+	}
+
 	const preset =
 		n.preset === "antigravity" ||
 		n.preset === "claude" ||
@@ -81,6 +145,7 @@ function sanitizeNode(raw: unknown, index: number): TerminalNode | null {
 		n.preset === "custom"
 			? n.preset
 			: "shell";
+
 	return {
 		id: n.id,
 		kind: "terminal",
@@ -88,22 +153,44 @@ function sanitizeNode(raw: unknown, index: number): TerminalNode | null {
 		preset,
 		command: typeof n.command === "string" ? n.command : "",
 		cwd: typeof n.cwd === "string" && n.cwd.trim() ? n.cwd.trim() : undefined,
-		x: typeof n.x === "number" && Number.isFinite(n.x) ? n.x : index * 48,
-		y: typeof n.y === "number" && Number.isFinite(n.y) ? n.y : index * 36,
+		x,
+		y,
 		width:
 			typeof n.width === "number" && Number.isFinite(n.width)
-				? Math.max(MIN_NODE_WIDTH, Math.round(n.width))
+				? Math.max(360, Math.round(n.width))
 				: DEFAULT_NODE_WIDTH,
 		height:
 			typeof n.height === "number" && Number.isFinite(n.height)
-				? Math.max(MIN_NODE_HEIGHT, Math.round(n.height))
+				? Math.max(240, Math.round(n.height))
 				: DEFAULT_NODE_HEIGHT,
-		zIndex:
-			typeof n.zIndex === "number" && Number.isInteger(n.zIndex) && n.zIndex > 0
-				? n.zIndex
-				: index + 1,
-		accent: typeof n.accent === "string" && /^#[0-9a-f]{6}$/i.test(n.accent) ? n.accent : "#60a5fa",
+		zIndex,
+		accent,
 	};
+}
+
+function sanitizeEdges(raw: unknown, nodeIds: Set<string>): CanvasEdge[] {
+	if (!Array.isArray(raw)) return [];
+	const seenPairs = new Set<string>();
+	const edges: CanvasEdge[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const e = item as Record<string, unknown>;
+		if (
+			typeof e.id !== "string" ||
+			typeof e.fromId !== "string" ||
+			typeof e.toId !== "string" ||
+			e.fromId === e.toId ||
+			!nodeIds.has(e.fromId) ||
+			!nodeIds.has(e.toId)
+		) {
+			continue;
+		}
+		const key = [e.fromId, e.toId].sort().join("::");
+		if (seenPairs.has(key)) continue;
+		seenPairs.add(key);
+		edges.push({ id: e.id, fromId: e.fromId, toId: e.toId });
+	}
+	return edges;
 }
 
 export function sanitizeState(raw: unknown, homeDir: string): AppState {
@@ -118,7 +205,7 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 					id: typeof s.id === "string" && s.id.trim() ? s.id : `space-${idx + 1}`,
 					name: typeof s.name === "string" && s.name.trim() ? s.name.trim() : `Espaço ${idx + 1}`,
 					color:
-						typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : "#38bdf8",
+						typeof s.color === "string" && /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : "#e879a0",
 				}))
 		: [];
 
@@ -136,16 +223,22 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 					const nodes = Array.isArray(w.nodes)
 						? w.nodes
 								.map((node, nIdx) => sanitizeNode(node, nIdx))
-								.filter((node): node is TerminalNode => node !== null)
+								.filter((node): node is CanvasNode => node !== null)
 						: [];
+					const nodeIds = new Set(nodes.map((n) => n.id));
 					return {
 						id: typeof w.id === "string" && w.id.trim() ? w.id : `ws-${idx + 1}`,
 						spaceId,
 						name:
 							typeof w.name === "string" && w.name.trim() ? w.name.trim() : `Workspace ${idx + 1}`,
 						rootDir: typeof w.rootDir === "string" && w.rootDir.trim() ? w.rootDir.trim() : homeDir,
+						folderColor:
+							typeof w.folderColor === "string" && /^#[0-9a-f]{6}$/i.test(w.folderColor)
+								? w.folderColor
+								: "#e879a0",
 						viewport: sanitizeViewport(w.viewport),
 						nodes,
+						edges: sanitizeEdges(w.edges, nodeIds),
 						createdAt: typeof w.createdAt === "string" ? w.createdAt : now,
 						updatedAt: typeof w.updatedAt === "string" ? w.updatedAt : now,
 					};
@@ -191,7 +284,6 @@ export class WorkspaceStore {
 		} catch (err) {
 			const code = (err as NodeJS.ErrnoException)?.code;
 			if (code !== "ENOENT") {
-				// Preserva backup se o JSON estiver corrompido antes de restaurar padrão.
 				const backupPath = `${this.#filePath}.corrupt.${Date.now()}`;
 				await fs.rename(this.#filePath, backupPath).catch(() => {});
 			}
