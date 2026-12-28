@@ -277,11 +277,22 @@ export interface Workspace {
 	updatedAt: string;
 }
 
+export type RemoteSpaceKind = "ssh" | "docker" | "podman";
+
+export interface RemoteSpaceConfig {
+	kind: RemoteSpaceKind;
+	host: string;
+	port?: number;
+	remoteDir?: string;
+	identityFile?: string;
+}
+
 export interface Space {
 	id: string;
 	name: string;
 	icon?: string;
 	color: string;
+	remote?: RemoteSpaceConfig;
 }
 
 export interface AppState {
@@ -306,6 +317,7 @@ export interface PtyStartRequest {
 	cols: number;
 	rows: number;
 	extraEnv?: Record<string, string>;
+	remote?: RemoteSpaceConfig;
 }
 
 export interface PtyStartResponse {
@@ -405,6 +417,7 @@ export interface OrquestraApi {
 	sendPortalCommandResult(res: PortalCommandResponse): void;
 	androidScreenshot(deviceId: string): Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
 	androidKey(deviceId: string, key: string): Promise<{ ok: boolean; error?: string }>;
+	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;
 	ptyResize(nodeId: string, cols: number, rows: number): void;

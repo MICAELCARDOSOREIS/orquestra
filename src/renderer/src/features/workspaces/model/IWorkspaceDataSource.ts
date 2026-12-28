@@ -1,4 +1,4 @@
-import type { ActivePtyInfo, AppState, PtyStatusEvent } from "../../../../../shared/types.ts";
+import type { ActivePtyInfo, AppState, PtyStatusEvent, RemoteSpaceConfig } from "../../../../../shared/types.ts";
 
 export interface SaveStateResult {
 	readonly ok: true;
@@ -11,6 +11,7 @@ export interface IWorkspaceDataSource {
 	onStateChanged(cb: (state: AppState) => void): () => void;
 	getHomeDir(): Promise<string>;
 	pickDirectory(defaultPath?: string): Promise<string | null>;
+	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
 	listActivePtys(): Promise<Record<string, ActivePtyInfo>>;
 	unloadWorkspacePtys(workspaceId: string): Promise<number>;
 	killNodePty(nodeId: string): Promise<void>;

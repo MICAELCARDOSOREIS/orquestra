@@ -127,3 +127,32 @@ test("sanitizeState preserva notas, portais e filtra conexões órfãs ou duplic
 	if (portal.kind === "portal") assert.equal(portal.url, "https://localhost:3000");
 	assert.equal(clean.workspaces[0]!.edges.length, 1);
 });
+
+test("sanitizeState preserva space.remote válido e descarta configuração remota maliciosa", () => {
+	const base = createDefaultState("/home/teste");
+	const dirty = {
+		...base,
+		spaces: [
+			{
+				id: "sp-ssh",
+				name: "VPS",
+				color: "#38bdf8",
+				remote: { kind: "ssh", host: "micael@vps.local", port: 2222, remoteDir: "/app" },
+			},
+			{
+				id: "sp-bad",
+				name: "Malicioso",
+				color: "#f87171",
+				remote: { kind: "ssh", host: "-oProxyCommand=evil" },
+			},
+		],
+	};
+	const clean = sanitizeState(dirty, "/home/teste");
+	assert.deepEqual(clean.spaces[0]?.remote, {
+		kind: "ssh",
+		host: "micael@vps.local",
+		port: 2222,
+		remoteDir: "/app",
+	});
+	assert.equal(clean.spaces[1]?.remote, undefined);
+});

@@ -219,6 +219,11 @@ const VALUE_FLAGS = new Set([
 	"--proxy-bypass",
 	"--proxy-user",
 	"--proxy-password-env",
+	"--ssh",
+	"--docker",
+	"--podman",
+	"--port",
+	"--key",
 	"--simulator",
 	"--pr",
 	"--partitura",
@@ -710,7 +715,36 @@ function buildRequest(positionals, flags) {
 		}
 
 		case "space": {
+			const buildRemote = () => {
+				if (typeof flags.ssh === "string") {
+					return {
+						kind: "ssh",
+						host: flags.ssh,
+						...(toNum(flags.port) !== undefined ? { port: toNum(flags.port) } : {}),
+						...(typeof flags.dir === "string" ? { remoteDir: flags.dir } : {}),
+						...(typeof flags.key === "string" ? { identityFile: flags.key } : {}),
+					};
+				}
+				if (typeof flags.docker === "string") {
+					return {
+						kind: "docker",
+						host: flags.docker,
+						...(typeof flags.dir === "string" ? { remoteDir: flags.dir } : {}),
+					};
+				}
+				if (typeof flags.podman === "string") {
+					return {
+						kind: "podman",
+						host: flags.podman,
+						...(typeof flags.dir === "string" ? { remoteDir: flags.dir } : {}),
+					};
+				}
+				if (flags.local) return null;
+				return undefined;
+			};
+
 			if (sub === "create") {
+				const remote = buildRemote();
 				return {
 					action: "space",
 					subaction: "create",
@@ -718,10 +752,12 @@ function buildRequest(positionals, flags) {
 						name: rest[0],
 						...(typeof flags.color === "string" ? { color: flags.color } : {}),
 						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+						...(remote !== undefined && remote !== null ? { remote } : {}),
 					},
 				};
 			}
 			if (sub === "edit") {
+				const remote = buildRemote();
 				return {
 					action: "space",
 					subaction: "edit",
@@ -730,6 +766,7 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
 						...(typeof flags.color === "string" ? { color: flags.color } : {}),
 						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+						...(remote !== undefined ? { remote } : {}),
 					},
 				};
 			}

@@ -5,6 +5,7 @@ import type {
 	Band,
 	ChatThreadColor,
 	PortalNode,
+	RemoteSpaceConfig,
 	TextNode,
 	Workspace,
 } from "../../../../../shared/types.ts";
@@ -42,6 +43,7 @@ export interface WorkspacesViewModel {
 	unloadWorkspace: (workspaceId: string) => Promise<void>;
 	killNode: (nodeId: string) => Promise<void>;
 	pickDirectory: (defaultPath?: string) => Promise<string | null>;
+	testRemoteSpace: (remote: RemoteSpaceConfig) => Promise<{ ok: boolean; message?: string; error?: string }>;
 
 	// Bands
 	createBand: (name: string, memberIds: string[], color?: string) => Band | null;
@@ -291,6 +293,11 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 		[useCases],
 	);
 
+	const testRemoteSpace = useCallback(
+		(remote: RemoteSpaceConfig) => useCases.testRemoteSpace(remote),
+		[useCases],
+	);
+
 	// ─────────────────────────── Bands ───────────────────────────
 
 	const createBand = useCallback(
@@ -501,6 +508,7 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 		unloadWorkspace,
 		killNode,
 		pickDirectory,
+		testRemoteSpace,
 		createBand,
 		addNodeToBand,
 		removeNodeFromBand,

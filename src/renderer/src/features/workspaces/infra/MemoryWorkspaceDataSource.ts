@@ -1,4 +1,4 @@
-import type { ActivePtyInfo, AppState, PtyStatusEvent } from "../../../../../shared/types.ts";
+import type { ActivePtyInfo, AppState, PtyStatusEvent, RemoteSpaceConfig } from "../../../../../shared/types.ts";
 import type { IWorkspaceDataSource, SaveStateResult } from "../model/IWorkspaceDataSource.ts";
 
 export class MemoryWorkspaceDataSource implements IWorkspaceDataSource {
@@ -48,6 +48,10 @@ export class MemoryWorkspaceDataSource implements IWorkspaceDataSource {
 
 	async pickDirectory(defaultPath?: string): Promise<string | null> {
 		return defaultPath ?? this.homeDir;
+	}
+
+	async testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }> {
+		return { ok: true, message: `Fake OK: ${remote.kind}:${remote.host}` };
 	}
 
 	async listActivePtys(): Promise<Record<string, ActivePtyInfo>> {

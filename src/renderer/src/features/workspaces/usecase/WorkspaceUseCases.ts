@@ -105,6 +105,10 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 		return this.#dataSource.pickDirectory(defaultPath);
 	}
 
+	testRemoteSpace(remote: Parameters<IWorkspaceUseCases["testRemoteSpace"]>[0]) {
+		return this.#dataSource.testRemoteSpace(remote);
+	}
+
 	// ─────────────────────────── Spaces ───────────────────────────
 
 	createSpace(state: AppState, name?: string, color?: string, icon?: string): AppState {
@@ -158,6 +162,7 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 							name: nextName,
 							color: nextColor.toLowerCase(),
 							icon: nextIcon,
+							...(patch.remote !== undefined ? { remote: patch.remote ?? undefined } : {}),
 						}
 					: s,
 			),

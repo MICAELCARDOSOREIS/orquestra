@@ -18,6 +18,7 @@ import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./f
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
 import { PtyManager } from "./pty-manager.ts";
+import { testRemoteConnection } from "./remote-spaces.ts";
 import { RoutineScheduler } from "./routines.ts";
 import { WorkspaceStore } from "./store.ts";
 
@@ -220,6 +221,7 @@ void app.whenReady().then(async () => {
 
 	const startPtyWithRole = async (req: PtyStartRequest) => {
 		const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
+		const space = ws ? cachedState.spaces.find((s) => s.id === ws.spaceId) : undefined;
 		const node = ws?.nodes.find(
 			(n): n is TerminalNode => n.id === req.nodeId && n.kind === "terminal",
 		);
@@ -275,6 +277,7 @@ void app.whenReady().then(async () => {
 			...req,
 			command: effectiveCommand,
 			extraEnv,
+			...(req.remote ?? space?.remote ? { remote: req.remote ?? space?.remote } : {}),
 		});
 	};
 
@@ -673,6 +676,7 @@ void app.whenReady().then(async () => {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
 	});
+	ipcMain.handle("space:test-remote", (_ev, remote) => testRemoteConnection(remote));
 
 	ipcMain.handle("routine:run-now", async (_ev, routineId: string) => {
 		const res = await routineScheduler.runNow(routineId);

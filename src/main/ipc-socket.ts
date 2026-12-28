@@ -36,6 +36,7 @@ import type {
 	NoteNode,
 	Partitura,
 	PortalNode,
+	RemoteSpaceConfig,
 	Routine,
 	RoutineSchedule,
 	Space,
@@ -45,6 +46,7 @@ import type {
 	Workspace,
 } from "../shared/types.ts";
 import { assertInsideAllowedRoots } from "./fs-git.ts";
+import { sanitizeRemoteSpaceConfig, testRemoteConnection } from "./remote-spaces.ts";
 import {
 	androidHome,
 	androidKey,
@@ -2172,11 +2174,19 @@ export class IpcSocketServer {
 			const name = asString(params.name);
 			if (!name) return { id, ok: false, error: "Parâmetro 'name' do space é obrigatório." };
 			const colorRaw = asString(params.color);
+			let remote: RemoteSpaceConfig | undefined;
+			if (params.remote !== undefined) {
+				remote = sanitizeRemoteSpaceConfig(params.remote);
+				if (!remote) {
+					return { id, ok: false, error: "Configuração remota inválida (verifique tipo, host/container e porta)." };
+				}
+			}
 			const space: Space = {
 				id: makeId("space"),
 				name,
 				color: colorRaw && HEX_COLOR_RE.test(colorRaw) ? colorRaw : "#38bdf8",
 				...(asString(params.icon) ? { icon: asString(params.icon) } : {}),
+				...(remote ? { remote } : {}),
 			};
 			state.spaces.push(space);
 			await this.#deps.saveState(state);
@@ -2189,12 +2199,36 @@ export class IpcSocketServer {
 		if (idx === -1) return { id, ok: false, error: `Space '${targetRef}' não encontrado.` };
 		const space = state.spaces[idx]!;
 
+		if (subaction === "test") {
+			if (!space.remote) {
+				return { id, ok: false, error: `O space '${space.name}' é local (sem configuração remota).` };
+			}
+			const res = await testRemoteConnection(space.remote);
+			return {
+				id,
+				ok: res.ok,
+				...(res.message ? { data: { message: res.message, remote: space.remote } } : {}),
+				...(res.error ? { error: res.error } : {}),
+			};
+		}
+
 		if (subaction === "edit") {
 			const newName = asString(params.name);
 			if (newName) space.name = newName;
 			const colorRaw = asString(params.color);
 			if (colorRaw && HEX_COLOR_RE.test(colorRaw)) space.color = colorRaw;
 			if (params.icon !== undefined) space.icon = asString(params.icon);
+			if (params.remote !== undefined) {
+				if (params.remote === null) {
+					space.remote = undefined;
+				} else {
+					const cleanRemote = sanitizeRemoteSpaceConfig(params.remote);
+					if (!cleanRemote) {
+						return { id, ok: false, error: "Configuração remota inválida." };
+					}
+					space.remote = cleanRemote;
+				}
+			}
 			await this.#deps.saveState(state);
 			return { id, ok: true, data: { space } };
 		}

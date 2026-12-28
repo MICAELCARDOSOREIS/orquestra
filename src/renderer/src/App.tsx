@@ -387,6 +387,7 @@ export function App() {
 				}}
 				onCreateSpace={() => vm.createSpace()}
 				onEditSpace={(spaceId, patch) => vm.editSpace(spaceId, patch)}
+				onTestRemoteSpace={(remote) => vm.testRemoteSpace(remote)}
 				onDeleteSpace={(spaceId) => vm.deleteSpace(spaceId)}
 				onSelectWorkspace={(workspaceId) => {
 					const nextWs = state.workspaces.find((w) => w.id === workspaceId);

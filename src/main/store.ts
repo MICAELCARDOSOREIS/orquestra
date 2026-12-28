@@ -7,6 +7,7 @@
 
 import fs from "node:fs/promises";
 import path from "node:path";
+import { sanitizeRemoteSpaceConfig } from "./remote-spaces.ts";
 import {
 	clampZoom,
 	DEFAULT_NODE_HEIGHT,
@@ -668,12 +669,16 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 	const spaces: Space[] = Array.isArray(data.spaces)
 		? data.spaces
 				.filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
-				.map((s, idx) => ({
-					id: typeof s.id === "string" && s.id.trim() ? s.id : `space-${idx + 1}`,
-					name: typeof s.name === "string" && s.name.trim() ? s.name.trim() : `Espaço ${idx + 1}`,
-					...(typeof s.icon === "string" && s.icon.trim() ? { icon: s.icon.trim() } : {}),
-					color: typeof s.color === "string" && HEX_RE.test(s.color) ? s.color : "#e879a0",
-				}))
+				.map((s, idx) => {
+					const remote = sanitizeRemoteSpaceConfig(s.remote);
+					return {
+						id: typeof s.id === "string" && s.id.trim() ? s.id : `space-${idx + 1}`,
+						name: typeof s.name === "string" && s.name.trim() ? s.name.trim() : `Espaço ${idx + 1}`,
+						...(typeof s.icon === "string" && s.icon.trim() ? { icon: s.icon.trim() } : {}),
+						color: typeof s.color === "string" && HEX_RE.test(s.color) ? s.color : "#e879a0",
+						...(remote ? { remote } : {}),
+					};
+				})
 		: [];
 
 	const validSpaces = spaces.length > 0 ? spaces : fallback.spaces;

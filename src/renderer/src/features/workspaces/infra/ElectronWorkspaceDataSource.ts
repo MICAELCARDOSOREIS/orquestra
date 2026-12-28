@@ -1,4 +1,4 @@
-import type { ActivePtyInfo, AppState, PtyStatusEvent } from "../../../../../shared/types.ts";
+import type { ActivePtyInfo, AppState, PtyStatusEvent, RemoteSpaceConfig } from "../../../../../shared/types.ts";
 import type { IWorkspaceDataSource, SaveStateResult } from "../model/IWorkspaceDataSource.ts";
 
 export class ElectronWorkspaceDataSource implements IWorkspaceDataSource {
@@ -20,6 +20,10 @@ export class ElectronWorkspaceDataSource implements IWorkspaceDataSource {
 
 	pickDirectory(defaultPath?: string): Promise<string | null> {
 		return window.orquestra.pickDirectory(defaultPath);
+	}
+
+	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }> {
+		return window.orquestra.testRemoteSpace(remote);
 	}
 
 	listActivePtys(): Promise<Record<string, ActivePtyInfo>> {

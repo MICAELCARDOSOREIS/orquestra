@@ -18,6 +18,7 @@ import type {
 	PtyStartResponse,
 	PtyStatusEvent,
 } from "../shared/types.ts";
+import { buildRemoteSpawnSpec } from "./remote-spaces.ts";
 
 export interface PtyProcess {
 	readonly pid: number;
@@ -136,9 +137,28 @@ export class PtyManager {
 		}
 
 		const cwd = req.cwd && fs.existsSync(req.cwd) ? req.cwd : os.homedir();
-		const shell = resolveShell(this.#env);
 		const command = req.command?.trim() ?? "";
-		const args = command ? ["-lc", command] : [];
+		let file: string;
+		let args: string[];
+		if (req.remote) {
+			try {
+				const spec = buildRemoteSpawnSpec(req.remote, command || undefined);
+				file = spec.file;
+				args = spec.args;
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				this.#callbacks.onStatus({
+					nodeId: req.nodeId,
+					workspaceId: req.workspaceId,
+					status: "error",
+					error: message,
+				});
+				return { ok: false, error: message };
+			}
+		} else {
+			file = resolveShell(this.#env);
+			args = command ? ["-lc", command] : [];
+		}
 		const size = clampGrid(req.cols, req.rows);
 
 		try {
@@ -146,7 +166,7 @@ export class PtyManager {
 				...buildTerminalEnv(this.#env),
 				...sanitizeExtraEnv(req.extraEnv),
 			};
-			const pty = this.#spawn(shell, args, {
+			const pty = this.#spawn(file, args, {
 				name: "xterm-256color",
 				cols: size.cols,
 				rows: size.rows,

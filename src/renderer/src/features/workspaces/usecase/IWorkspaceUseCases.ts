@@ -7,6 +7,7 @@ import type {
 	DrawingStroke,
 	PortalNode,
 	PtyStatusEvent,
+	RemoteSpaceConfig,
 	TextNode,
 	Workspace,
 } from "../../../../../shared/types.ts";
@@ -26,6 +27,7 @@ export interface EditSpacePatch {
 	readonly name?: string;
 	readonly color?: string;
 	readonly icon?: string;
+	readonly remote?: RemoteSpaceConfig | null;
 }
 
 export interface MoveWorkspaceTarget {
@@ -55,6 +57,7 @@ export interface IWorkspaceUseCases {
 	subscribeState(cb: (state: AppState) => void): () => void;
 	subscribePtyStatus(cb: (ev: PtyStatusEvent) => void): () => void;
 	pickDirectory(defaultPath?: string): Promise<string | null>;
+	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
 
 	// Spaces
 	createSpace(state: AppState, name?: string, color?: string, icon?: string): AppState;

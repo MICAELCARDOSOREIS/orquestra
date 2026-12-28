@@ -16,7 +16,14 @@ import {
 	Trash2,
 } from "lucide-react";
 import { useState } from "react";
-import type { ActivePtyInfo, FloorStatusState, Space, Workspace } from "../../../shared/types.ts";
+import type {
+	ActivePtyInfo,
+	FloorStatusState,
+	RemoteSpaceConfig,
+	RemoteSpaceKind,
+	Space,
+	Workspace,
+} from "../../../shared/types.ts";
 
 const FLOOR_DOT: Record<FloorStatusState, string> = {
 	idle: "#737373",
@@ -36,7 +43,13 @@ interface SidebarProps {
 	activePtys: Readonly<Record<string, ActivePtyInfo>>;
 	onSelectSpace: (spaceId: string) => void;
 	onCreateSpace: () => void;
-	onEditSpace?: (spaceId: string, patch: { name?: string; color?: string }) => void;
+	onEditSpace?: (
+		spaceId: string,
+		patch: { name?: string; color?: string; remote?: RemoteSpaceConfig | null },
+	) => void;
+	onTestRemoteSpace?: (
+		remote: RemoteSpaceConfig,
+	) => Promise<{ ok: boolean; message?: string; error?: string }>;
 	onDeleteSpace?: (spaceId: string) => void;
 	onSelectWorkspace: (workspaceId: string) => void;
 	onSelectFloor: (workspaceId: string, floorId: string) => void;
@@ -57,6 +70,7 @@ export function Sidebar({
 	onSelectSpace,
 	onCreateSpace,
 	onEditSpace,
+	onTestRemoteSpace,
 	onDeleteSpace,
 	onSelectWorkspace,
 	onSelectFloor,
@@ -73,6 +87,11 @@ export function Sidebar({
 	const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 	const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
 	const [spaceNameDraft, setSpaceNameDraft] = useState("");
+	const [remoteKindDraft, setRemoteKindDraft] = useState<"local" | RemoteSpaceKind>("local");
+	const [remoteHostDraft, setRemoteHostDraft] = useState("");
+	const [remotePortDraft, setRemotePortDraft] = useState("");
+	const [remoteDirDraft, setRemoteDirDraft] = useState("");
+	const [remoteTestMsg, setRemoteTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
 	const filtered = workspaces.filter((ws) => {
 		if (ws.spaceId !== activeSpaceId) return false;
@@ -353,11 +372,34 @@ export function Sidebar({
 								if (!onEditSpace) return;
 								setEditingSpaceId(space.id);
 								setSpaceNameDraft(space.name);
+								setRemoteKindDraft(space.remote?.kind ?? "local");
+								setRemoteHostDraft(space.remote?.host ?? "");
+								setRemotePortDraft(space.remote?.port ? String(space.remote.port) : "");
+								setRemoteDirDraft(space.remote?.remoteDir ?? "");
+								setRemoteTestMsg(null);
 							}}
-							title="Clique duplo para editar este espaço"
+							title={
+								space.remote
+									? `${space.remote.kind.toUpperCase()}: ${space.remote.host} — clique duplo para editar`
+									: "Clique duplo para editar este espaço"
+							}
 						>
 							<span className="space-dot" style={{ background: space.color }} />
 							<span>{space.name}</span>
+							{space.remote && (
+								<span
+									style={{
+										fontSize: 9.5,
+										padding: "0 4px",
+										borderRadius: 4,
+										background: "rgba(56,189,248,0.18)",
+										color: "#7dd3fc",
+										textTransform: "uppercase",
+									}}
+								>
+									{space.remote.kind}
+								</span>
+							)}
 						</button>
 					))}
 				</div>
@@ -381,6 +423,93 @@ export function Sidebar({
 							}
 						}}
 					/>
+					<div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
+						<select
+							className="text-input"
+							style={{ height: 26, fontSize: 11.5, padding: "0 6px" }}
+							aria-label="Modo de execução do espaço"
+							value={remoteKindDraft}
+							onChange={(e) => {
+								setRemoteKindDraft(e.target.value as "local" | RemoteSpaceKind);
+								setRemoteTestMsg(null);
+							}}
+						>
+							<option value="local">Local (esta máquina)</option>
+							<option value="ssh">Remoto SSH</option>
+							<option value="docker">Container Docker</option>
+							<option value="podman">Container Podman</option>
+						</select>
+						{remoteKindDraft !== "local" && (
+							<>
+								<input
+									type="text"
+									className="text-input"
+									style={{ height: 26, fontSize: 11.5 }}
+									placeholder={
+										remoteKindDraft === "ssh" ? "usuario@servidor" : "nome-ou-id-container"
+									}
+									value={remoteHostDraft}
+									onChange={(e) => setRemoteHostDraft(e.target.value)}
+								/>
+								<div style={{ display: "flex", gap: 5 }}>
+									{remoteKindDraft === "ssh" && (
+										<input
+											type="number"
+											className="text-input"
+											style={{ width: 68, height: 26, fontSize: 11.5 }}
+											placeholder="22"
+											value={remotePortDraft}
+											onChange={(e) => setRemotePortDraft(e.target.value)}
+										/>
+									)}
+									<input
+										type="text"
+										className="text-input"
+										style={{ flex: 1, height: 26, fontSize: 11.5 }}
+										placeholder="/caminho/remoto"
+										value={remoteDirDraft}
+										onChange={(e) => setRemoteDirDraft(e.target.value)}
+									/>
+								</div>
+								{onTestRemoteSpace && remoteHostDraft.trim() && (
+									<button
+										type="button"
+										className="btn"
+										style={{ height: 24, fontSize: 11 }}
+										onClick={() => {
+											const port = Number(remotePortDraft);
+											const cfg: RemoteSpaceConfig = {
+												kind: remoteKindDraft,
+												host: remoteHostDraft.trim(),
+												...(remoteKindDraft === "ssh" && Number.isInteger(port) && port > 0
+													? { port }
+													: {}),
+												...(remoteDirDraft.trim() ? { remoteDir: remoteDirDraft.trim() } : {}),
+											};
+											void onTestRemoteSpace(cfg).then((res) =>
+												setRemoteTestMsg({
+													ok: res.ok,
+													text: res.ok ? res.message || "Conexão OK" : res.error || "Falhou",
+												}),
+											);
+										}}
+									>
+										Testar conexão
+									</button>
+								)}
+								{remoteTestMsg && (
+									<div
+										style={{
+											fontSize: 10.5,
+											color: remoteTestMsg.ok ? "#34d399" : "#f87171",
+										}}
+									>
+										{remoteTestMsg.text}
+									</div>
+								)}
+							</>
+						)}
+					</div>
 					<div className="space-edit-row">
 						<div className="color-dot-row">
 							{SPACE_COLORS.map((c) => (
@@ -412,9 +541,27 @@ export function Sidebar({
 								className="btn"
 								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
 								onClick={() => {
-									if (spaceNameDraft.trim()) {
-										onEditSpace(activeSpace.id, { name: spaceNameDraft.trim() });
-									}
+									const port = Number(remotePortDraft);
+									const remotePatch: RemoteSpaceConfig | null =
+										remoteKindDraft === "local" || !remoteHostDraft.trim()
+											? null
+											: {
+													kind: remoteKindDraft,
+													host: remoteHostDraft.trim(),
+													...(remoteKindDraft === "ssh" &&
+													Number.isInteger(port) &&
+													port >= 1 &&
+													port <= 65535
+														? { port }
+														: {}),
+													...(remoteDirDraft.trim()
+														? { remoteDir: remoteDirDraft.trim() }
+														: {}),
+												};
+									onEditSpace(activeSpace.id, {
+										...(spaceNameDraft.trim() ? { name: spaceNameDraft.trim() } : {}),
+										remote: remotePatch,
+									});
 									setEditingSpaceId(null);
 								}}
 							>
