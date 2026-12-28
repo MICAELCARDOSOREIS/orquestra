@@ -4,6 +4,7 @@ import {
 	type FileSnippetResult,
 	type GitDiffResult,
 	type IFileExplorerDataSource,
+	type WriteLinkedNoteResult,
 	sortDirEntries,
 	validatePathInput,
 } from "../model/IFileExplorerDataSource.ts";
@@ -39,6 +40,19 @@ export class FileExplorerUseCases implements IFileExplorerUseCases {
 		} catch (err) {
 			throw new InfrastructureError(
 				err instanceof Error ? err.message : "Não foi possível ler o arquivo.",
+			);
+		}
+	}
+
+	async writeLinkedNoteFile(filePath: string, content: string): Promise<WriteLinkedNoteResult> {
+		const pathError = validatePathInput(filePath, "arquivo da nota");
+		if (pathError) throw new ValidationError(pathError);
+
+		try {
+			return await this.#dataSource.writeLinkedNoteFile(filePath.trim(), content);
+		} catch (err) {
+			throw new InfrastructureError(
+				err instanceof Error ? err.message : "Não foi possível salvar o arquivo vinculado.",
 			);
 		}
 	}

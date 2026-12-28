@@ -81,4 +81,12 @@ export class TerminalUseCases implements ITerminalUseCases {
 	subscribeStatus(cb: (ev: PtyStatusEvent) => void): () => void {
 		return this.#dataSource.onStatus(cb);
 	}
+
+	pickDirectory(defaultPath?: string): Promise<string | null> {
+		return this.#dataSource.pickDirectory(defaultPath?.trim() || undefined);
+	}
+
+	pickFiles(defaultPath?: string): Promise<string[]> {
+		return this.#dataSource.pickFiles(defaultPath?.trim() || undefined);
+	}
 }

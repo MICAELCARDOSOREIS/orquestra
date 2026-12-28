@@ -15,4 +15,6 @@ export interface ITerminalUseCases {
 	restart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	subscribeData(cb: (ev: PtyDataEvent) => void): () => void;
 	subscribeStatus(cb: (ev: PtyStatusEvent) => void): () => void;
+	pickDirectory(defaultPath?: string): Promise<string | null>;
+	pickFiles(defaultPath?: string): Promise<string[]>;
 }

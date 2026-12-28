@@ -13,7 +13,7 @@ import type {
 	PtyStartRequest,
 	TerminalNode,
 } from "../shared/types.ts";
-import { gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
+import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
 import { PtyManager } from "./pty-manager.ts";
@@ -118,10 +118,15 @@ void app.whenReady().then(async () => {
 			for (const node of ws.nodes) {
 				if (node.kind !== "portal" || !node.proxy) continue;
 				const partition = node.partition || `persist:orquestra-portal-${node.id}`;
-				if (appliedProxies.get(partition) === node.proxy) continue;
-				appliedProxies.set(partition, node.proxy);
+				const rules = node.proxyAllowDirect ? `${node.proxy},direct://` : node.proxy;
+				const bypass = node.proxyBypass || "<local>";
+				const key = `${rules}|${bypass}`;
+				if (appliedProxies.get(partition) === key) continue;
+				appliedProxies.set(partition, key);
 				try {
-					await session.fromPartition(partition).setProxy({ proxyRules: node.proxy });
+					await session
+						.fromPartition(partition)
+						.setProxy({ proxyRules: rules, proxyBypassRules: bypass });
 				} catch {
 					// Proxy inválido não derruba o app
 				}
@@ -195,6 +200,24 @@ void app.whenReady().then(async () => {
 			ORQUESTRA_WORKSPACE_ID: req.workspaceId,
 			...(node?.maestro ? { ORQUESTRA_MAESTRO: "1" } : {}),
 		});
+
+		// Isolamento real de credenciais multi-conta por CLI (--account)
+		if (node?.account && node.account !== "Default") {
+			const safeAcc = node.account.replace(/[^a-zA-Z0-9_-]/g, "_");
+			const accBase = path.join(os.homedir(), ".orquestra", "accounts", safeAcc);
+			try {
+				await fsp.mkdir(path.join(accBase, "claude"), { recursive: true });
+				await fsp.mkdir(path.join(accBase, "codex"), { recursive: true });
+				extraEnv.ORQUESTRA_ACCOUNT = node.account;
+				if ((node.preset || "").toLowerCase().includes("claude")) {
+					extraEnv.CLAUDE_CONFIG_DIR = path.join(accBase, "claude");
+				} else if ((node.preset || "").toLowerCase().includes("codex")) {
+					extraEnv.CODEX_HOME = path.join(accBase, "codex");
+				}
+			} catch {
+				// Falha ao criar pasta de conta não impede abertura do PTY
+			}
+		}
 
 		if (role && ws) {
 			try {
@@ -286,6 +309,9 @@ void app.whenReady().then(async () => {
 	// Intercepta popups OAuth de <webview> abrindo como nova página no fichário do portal pai
 	app.on("web-contents-created", (_event, contents) => {
 		if (contents.getType() !== "webview") return;
+		contents.session.setPermissionRequestHandler((_wc, permission, callback) => {
+			callback(permission === "clipboard-read" || permission === "notifications");
+		});
 		contents.setWindowOpenHandler(({ url }) => {
 			if (isAllowedWebviewUrl(url)) {
 				const parentUrl = contents.getURL();
@@ -416,6 +442,18 @@ void app.whenReady().then(async () => {
 	ipcMain.handle("fs:read-snippet", (_ev, filePath: string) =>
 		readFileSnippet(filePath, 64_000, getAllowedRoots(cachedState)),
 	);
+	ipcMain.handle("fs:write-note", async (_ev, payload: { filePath: string; content: string }) => {
+		try {
+			const safePath = await assertInsideAllowedRoots(
+				payload.filePath,
+				getAllowedRoots(cachedState),
+			);
+			await fsp.writeFile(safePath, payload.content, "utf8");
+			return { ok: true };
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+	});
 	ipcMain.handle("git:diff", (_ev, dirPath: string) =>
 		gitDiff(dirPath, getAllowedRoots(cachedState)),
 	);

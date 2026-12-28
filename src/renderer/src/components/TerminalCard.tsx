@@ -22,6 +22,11 @@ import {
 	type TerminalNode,
 	type Workspace,
 } from "../../../shared/types.ts";
+import {
+	classifyAttachment,
+	formatLatexExpression,
+	parseRichChatSegments,
+} from "../features/terminals/model/chat-rich-format.ts";
 import { formatBracketedPaste } from "../features/terminals/model/terminal-format.ts";
 import { useTerminalSessionViewModel } from "../features/terminals/viewmodel/useTerminalSessionViewModel.ts";
 
@@ -47,33 +52,50 @@ interface TerminalCardProps {
 }
 
 function renderChatInline(text: string): ReactNode[] {
-	const parts = text.split(/(\$\$[^$]+\$\$|\$[^$\n]+\$|`[^`]+`|\*\*[^*]+\*\*)/g);
-	return parts.map((part, idx) => {
-		if (part.startsWith("$$") && part.endsWith("$$") && part.length > 4) {
-			return (
-				<div key={idx} className="md-code-block" style={{ fontStyle: "italic", textAlign: "center" }}>
-					{part.slice(2, -2).trim()}
-				</div>
-			);
+	const segments = parseRichChatSegments(text);
+	return segments.map((seg, idx) => {
+		switch (seg.type) {
+			case "math-block":
+				return (
+					<div key={idx} className="chat-math-block" title={seg.content}>
+						{formatLatexExpression(seg.content)}
+					</div>
+				);
+			case "math-inline":
+				return (
+					<span key={idx} className="chat-math-inline" title={seg.content}>
+						{formatLatexExpression(seg.content)}
+					</span>
+				);
+			case "code-block":
+				return (
+					<pre key={idx} className="md-code-block">
+						<code>{seg.content}</code>
+					</pre>
+				);
+			case "code-inline":
+				return (
+					<code key={idx} className="md-inline-code">
+						{seg.content}
+					</code>
+				);
+			case "bold":
+				return <strong key={idx}>{seg.content}</strong>;
+			case "link":
+				return (
+					<a
+						key={idx}
+						href={seg.content}
+						target="_blank"
+						rel="noreferrer"
+						className="chat-link"
+					>
+						{seg.label ?? seg.content}
+					</a>
+				);
+			default:
+				return <span key={idx}>{seg.content}</span>;
 		}
-		if (part.startsWith("$") && part.endsWith("$") && part.length > 2) {
-			return (
-				<code key={idx} className="md-inline-code" style={{ fontStyle: "italic" }}>
-					{part.slice(1, -1)}
-				</code>
-			);
-		}
-		if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-			return (
-				<code key={idx} className="md-inline-code">
-					{part.slice(1, -1)}
-				</code>
-			);
-		}
-		if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-			return <strong key={idx}>{part.slice(2, -2)}</strong>;
-		}
-		return <span key={idx}>{part}</span>;
 	});
 }
 
@@ -342,11 +364,11 @@ export function TerminalCard({
 
 	const handleAttach = async (pickFolder: boolean) => {
 		if (pickFolder) {
-			const picked = await window.orquestra.pickDirectory(effectiveCwd);
+			const picked = await session.pickDirectory(effectiveCwd);
 			if (picked) setPrompt((prev) => (prev ? `${prev} ${picked}` : picked));
 			return;
 		}
-		const files = await window.orquestra.pickFiles(effectiveCwd);
+		const files = await session.pickFiles(effectiveCwd);
 		if (files.length > 0) {
 			setAttachedFiles((prev) => [...new Set([...prev, ...files])]);
 		}
@@ -534,11 +556,35 @@ export function TerminalCard({
 										<div>{renderChatInline(msg.text)}</div>
 										{msg.attachments && msg.attachments.length > 0 && (
 											<div className="chat-attachments">
-												{msg.attachments.map((att, idx) => (
-													<span key={idx} className="chat-attachment-chip">
-														<FileText size={10} /> {att.split("/").pop() || att}
-													</span>
-												))}
+												{msg.attachments.map((att, idx) => {
+													const info = classifyAttachment(att);
+													if (info.kind === "image" && info.previewUrl) {
+														return (
+															<div key={idx} style={{ width: "100%" }}>
+																<img
+																	src={info.previewUrl}
+																	alt={info.name}
+																	className="chat-img-preview"
+																/>
+																<span className="chat-attachment-chip" style={{ marginTop: 4 }}>
+																	<FileText size={10} /> {info.name}
+																</span>
+															</div>
+														);
+													}
+													return (
+														<span
+															key={idx}
+															className="chat-attachment-chip"
+															title={info.previewUrl ?? att}
+														>
+															<FileText size={10} /> {info.name}
+															{info.kind === "pdf" || info.kind === "html"
+																? ` (${info.kind.toUpperCase()})`
+																: ""}
+														</span>
+													);
+												})}
 											</div>
 										)}
 										{msg.question && (

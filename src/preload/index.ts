@@ -25,6 +25,8 @@ const api: OrquestraApi = {
 	getCliInfo: () => ipcRenderer.invoke("app:cli-info"),
 	listDir: (dirPath: string) => ipcRenderer.invoke("fs:list-dir", dirPath),
 	readFileSnippet: (filePath: string) => ipcRenderer.invoke("fs:read-snippet", filePath),
+	writeLinkedNoteFile: (filePath: string, content: string) =>
+		ipcRenderer.invoke("fs:write-note", { filePath, content }),
 	gitDiff: (dirPath: string) => ipcRenderer.invoke("git:diff", dirPath),
 	floorCreate: (req) => ipcRenderer.invoke("floor:create", req),
 	floorLand: (req) => ipcRenderer.invoke("floor:land", req),

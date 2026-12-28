@@ -111,6 +111,40 @@ interface CanvasProps {
 	onClearDrawings: () => void;
 	onAnswerChatQuestion: (nodeId: string, messageId: string, selectedLabel: string) => void;
 	onAppendChatMessage: (nodeId: string, thread: ChatThreadColor, text: string, attachments?: string[]) => void;
+	onSyncLinkedFile?: (filePath: string, content: string) => Promise<{ ok: boolean; error?: string }>;
+}
+
+const SNAP_GRID = 16;
+const SNAP_THRESHOLD = 10;
+
+function snapNodePatch(
+	movingId: string,
+	patch: Partial<CanvasNode>,
+	allNodes: readonly CanvasNode[],
+): Partial<CanvasNode> {
+	if (patch.x === undefined && patch.y === undefined) return patch;
+	let nextX = patch.x !== undefined ? Math.round(patch.x / SNAP_GRID) * SNAP_GRID : undefined;
+	let nextY = patch.y !== undefined ? Math.round(patch.y / SNAP_GRID) * SNAP_GRID : undefined;
+	for (const other of allNodes) {
+		if (other.id === movingId) continue;
+		if (nextX !== undefined) {
+			if (Math.abs(patch.x! - other.x) <= SNAP_THRESHOLD) nextX = other.x;
+			else if (Math.abs(patch.x! - (other.x + other.width + 24)) <= SNAP_THRESHOLD) {
+				nextX = other.x + other.width + 24;
+			}
+		}
+		if (nextY !== undefined) {
+			if (Math.abs(patch.y! - other.y) <= SNAP_THRESHOLD) nextY = other.y;
+			else if (Math.abs(patch.y! - (other.y + other.height + 24)) <= SNAP_THRESHOLD) {
+				nextY = other.y + other.height + 24;
+			}
+		}
+	}
+	return {
+		...patch,
+		...(nextX !== undefined ? { x: nextX } : {}),
+		...(nextY !== undefined ? { y: nextY } : {}),
+	};
 }
 
 export function Canvas({
@@ -149,6 +183,7 @@ export function Canvas({
 	onClearDrawings,
 	onAnswerChatQuestion,
 	onAppendChatMessage,
+	onSyncLinkedFile,
 }: CanvasProps) {
 	const stageRef = useRef<HTMLDivElement | null>(null);
 	const [spaceHeld, setSpaceHeld] = useState(false);
@@ -168,6 +203,13 @@ export function Canvas({
 	const [drawColor, setDrawColor] = useState(DRAW_COLORS[0]!);
 	const [draftStroke, setDraftStroke] = useState<Array<{ x: number; y: number }> | null>(null);
 	const [activeStackTab, setActiveStackTab] = useState<Record<string, string>>({});
+	const [selectedMultiIds, setSelectedMultiIds] = useState<string[]>([]);
+	const [marqueeBox, setMarqueeBox] = useState<{
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+	} | null>(null);
 	const [contextMenu, setContextMenu] = useState<{
 		x: number;
 		y: number;
@@ -302,6 +344,10 @@ export function Canvas({
 					[selectedNodeId]: (prev[selectedNodeId] ?? 0) + 1,
 				}));
 			}
+			if (e.key === "Delete" && selectedNodeId && !inInput && !customOpen && !portalOpen) {
+				e.preventDefault();
+				requestCloseNode(selectedNodeId);
+			}
 			if (e.ctrlKey && (e.key === "=" || e.key === "+")) {
 				e.preventDefault();
 				const anchor = { x: stageSize.width / 2, y: stageSize.height / 2 };
@@ -424,7 +470,53 @@ export function Canvas({
 		const isPrimaryBackground = e.button === 0 && (e.target === stageRef.current || spaceHeld);
 		if (!isMiddle && !isPrimaryBackground) return;
 
+		// Shift + arrastar no fundo abre seleção múltipla por laço (marquee)
+		if (e.shiftKey && e.button === 0 && e.target === stageRef.current) {
+			const rect = stageRef.current?.getBoundingClientRect();
+			if (!rect) return;
+			e.preventDefault();
+			const startW = screenToWorld(viewport, {
+				x: e.clientX - rect.left,
+				y: e.clientY - rect.top,
+			});
+			setSelectedMultiIds([]);
+			setMarqueeBox({ x: startW.x, y: startW.y, width: 0, height: 0 });
+
+			const onMove = (ev: PointerEvent) => {
+				const curW = screenToWorld(viewport, {
+					x: ev.clientX - rect.left,
+					y: ev.clientY - rect.top,
+				});
+				const box = {
+					x: Math.min(startW.x, curW.x),
+					y: Math.min(startW.y, curW.y),
+					width: Math.abs(curW.x - startW.x),
+					height: Math.abs(curW.y - startW.y),
+				};
+				setMarqueeBox(box);
+				const hits = visibleNodes
+					.filter(
+						(n) =>
+							n.x < box.x + box.width &&
+							n.x + n.width > box.x &&
+							n.y < box.y + box.height &&
+							n.y + n.height > box.y,
+					)
+					.map((n) => n.id);
+				setSelectedMultiIds(hits);
+			};
+			const onUp = () => {
+				window.removeEventListener("pointermove", onMove);
+				window.removeEventListener("pointerup", onUp);
+				setMarqueeBox(null);
+			};
+			window.addEventListener("pointermove", onMove);
+			window.addEventListener("pointerup", onUp);
+			return;
+		}
+
 		e.preventDefault();
+		if (selectedMultiIds.length > 0) setSelectedMultiIds([]);
 		if (connectMode) {
 			setConnectMode(false);
 			setConnectFromId(null);
@@ -879,6 +971,42 @@ export function Canvas({
 				</div>
 			)}
 
+			{selectedMultiIds.length >= 2 && (
+				<div className="multi-select-banner" role="status">
+					<span>{selectedMultiIds.length} cards selecionados</span>
+					<button
+						type="button"
+						className="btn accent"
+						style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+						onClick={() => {
+							onCreateBand(`Esquadrão ${visibleBands.length + 1}`, selectedMultiIds);
+							setSelectedMultiIds([]);
+						}}
+					>
+						Agrupar em Band
+					</button>
+					<button
+						type="button"
+						className="btn"
+						style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+						onClick={() => {
+							for (const id of selectedMultiIds) onStackNode(id, "Fichário");
+							setSelectedMultiIds([]);
+						}}
+					>
+						Empilhar
+					</button>
+					<button
+						type="button"
+						className="card-mini-btn"
+						title="Limpar seleção"
+						onClick={() => setSelectedMultiIds([])}
+					>
+						×
+					</button>
+				</div>
+			)}
+
 			{/* Mundo espacial transformado */}
 			<div
 				className="canvas-world"
@@ -970,113 +1098,129 @@ export function Canvas({
 					</svg>
 				)}
 
-				{visibleNodes.map((node) => {
-					if (isHiddenInStack(node)) return null;
+					{marqueeBox && (
+						<div
+							className="marquee-box"
+							style={{
+								left: marqueeBox.x,
+								top: marqueeBox.y,
+								width: marqueeBox.width,
+								height: marqueeBox.height,
+							}}
+						/>
+					)}
 
-					if (node.kind === "text") {
+					{visibleNodes.map((node) => {
+						if (isHiddenInStack(node)) return null;
+						const isSelected = node.id === selectedNodeId || selectedMultiIds.includes(node.id);
+						const updateSnapped = (patch: Partial<CanvasNode>) =>
+							onUpdateNode(node.id, snapNodePatch(node.id, patch, visibleNodes));
+
+						if (node.kind === "text") {
+							return (
+								<div key={node.id} data-node-id={node.id}>
+									<TextCard
+										node={node}
+										zoom={viewport.zoom}
+										selected={isSelected}
+										connecting={connectMode}
+										renameSignal={renameCounter[node.id] ?? 0}
+										onSelect={() => handleCardSelect(node.id)}
+										onUpdate={updateSnapped}
+									/>
+								</div>
+							);
+						}
+						if (node.kind === "note") {
+							const stackPeers = node.stackName ? noteStacks.get(node.stackName) : undefined;
+							return (
+								<div key={node.id} data-node-id={node.id}>
+									<NoteCard
+										node={node}
+										zoom={viewport.zoom}
+										selected={isSelected}
+										connecting={connectMode}
+										renameSignal={renameCounter[node.id] ?? 0}
+										stackPeers={stackPeers}
+										onSelectStackPeer={(peerId) => {
+											if (node.stackName) {
+												setActiveStackTab((prev) => ({
+													...prev,
+													[`note:${node.stackName}`]: peerId,
+												}));
+											}
+											onSelectNode(peerId);
+										}}
+										onUnstack={() => onUnstackNode(node.id)}
+										onSyncLinkedFile={onSyncLinkedFile}
+										onSelect={() => handleCardSelect(node.id)}
+										onUpdate={updateSnapped}
+									/>
+								</div>
+							);
+						}
+						if (node.kind === "portal") {
+							const stackPeers = node.stackName ? portalStacks.get(node.stackName) : undefined;
+							return (
+								<div key={node.id} data-node-id={node.id}>
+									<PortalCard
+										node={node}
+										zoom={viewport.zoom}
+										selected={isSelected}
+										connecting={connectMode}
+										renameSignal={renameCounter[node.id] ?? 0}
+										stackPeers={stackPeers}
+										onSelectStackPeer={(peerId) => {
+											if (node.stackName) {
+												setActiveStackTab((prev) => ({
+													...prev,
+													[`portal:${node.stackName}`]: peerId,
+												}));
+											}
+											onSelectNode(peerId);
+										}}
+										onUnstack={() => onUnstackNode(node.id)}
+										onDuplicate={() => onDuplicatePortal(node.id)}
+										onSelect={() => handleCardSelect(node.id)}
+										onUpdate={updateSnapped}
+									/>
+								</div>
+							);
+						}
+						if (node.kind === "files") {
+							return (
+								<div key={node.id} data-node-id={node.id}>
+									<FileTreeCard
+										node={node}
+										workspaceRootDir={activeDir}
+										zoom={viewport.zoom}
+										selected={isSelected}
+										connecting={connectMode}
+										renameSignal={renameCounter[node.id] ?? 0}
+										onSelect={() => handleCardSelect(node.id)}
+										onUpdate={updateSnapped}
+									/>
+								</div>
+							);
+						}
 						return (
 							<div key={node.id} data-node-id={node.id}>
-								<TextCard
+								<TerminalCard
 									node={node}
-									zoom={viewport.zoom}
-									selected={node.id === selectedNodeId}
-									connecting={connectMode}
-									renameSignal={renameCounter[node.id] ?? 0}
-									onSelect={() => handleCardSelect(node.id)}
-									onUpdate={(patch) => onUpdateNode(node.id, patch)}
-								/>
-							</div>
-						);
-					}
-					if (node.kind === "note") {
-						const stackPeers = node.stackName ? noteStacks.get(node.stackName) : undefined;
-						return (
-							<div key={node.id} data-node-id={node.id}>
-								<NoteCard
-									node={node}
-									zoom={viewport.zoom}
-									selected={node.id === selectedNodeId}
-									connecting={connectMode}
-									renameSignal={renameCounter[node.id] ?? 0}
-									stackPeers={stackPeers}
-									onSelectStackPeer={(peerId) => {
-										if (node.stackName) {
-											setActiveStackTab((prev) => ({
-												...prev,
-												[`note:${node.stackName}`]: peerId,
-											}));
-										}
-										onSelectNode(peerId);
-									}}
-									onUnstack={() => onUnstackNode(node.id)}
-									onSelect={() => handleCardSelect(node.id)}
-									onUpdate={(patch) => onUpdateNode(node.id, patch)}
-								/>
-							</div>
-						);
-					}
-					if (node.kind === "portal") {
-						const stackPeers = node.stackName ? portalStacks.get(node.stackName) : undefined;
-						return (
-							<div key={node.id} data-node-id={node.id}>
-								<PortalCard
-									node={node}
-									zoom={viewport.zoom}
-									selected={node.id === selectedNodeId}
-									connecting={connectMode}
-									renameSignal={renameCounter[node.id] ?? 0}
-									stackPeers={stackPeers}
-									onSelectStackPeer={(peerId) => {
-										if (node.stackName) {
-											setActiveStackTab((prev) => ({
-												...prev,
-												[`portal:${node.stackName}`]: peerId,
-											}));
-										}
-										onSelectNode(peerId);
-									}}
-									onUnstack={() => onUnstackNode(node.id)}
-									onDuplicate={() => onDuplicatePortal(node.id)}
-									onSelect={() => handleCardSelect(node.id)}
-									onUpdate={(patch) => onUpdateNode(node.id, patch)}
-								/>
-							</div>
-						);
-					}
-					if (node.kind === "files") {
-						return (
-							<div key={node.id} data-node-id={node.id}>
-								<FileTreeCard
-									node={node}
+									workspaceId={workspace.id}
 									workspaceRootDir={activeDir}
+									notes={notes}
+									roles={roles}
+									peerAgents={terminalNodes.filter((t) => t.id !== node.id)}
+									workspaces={allWorkspaces}
 									zoom={viewport.zoom}
-									selected={node.id === selectedNodeId}
+									selected={isSelected}
 									connecting={connectMode}
+									showComposer={showComposer}
+									restartSignal={restartCounter[node.id] ?? 0}
 									renameSignal={renameCounter[node.id] ?? 0}
 									onSelect={() => handleCardSelect(node.id)}
-									onUpdate={(patch) => onUpdateNode(node.id, patch)}
-								/>
-							</div>
-						);
-					}
-					return (
-						<div key={node.id} data-node-id={node.id}>
-							<TerminalCard
-								node={node}
-								workspaceId={workspace.id}
-								workspaceRootDir={activeDir}
-								notes={notes}
-								roles={roles}
-								peerAgents={terminalNodes.filter((t) => t.id !== node.id)}
-								workspaces={allWorkspaces}
-								zoom={viewport.zoom}
-								selected={node.id === selectedNodeId}
-								connecting={connectMode}
-								showComposer={showComposer}
-								restartSignal={restartCounter[node.id] ?? 0}
-								renameSignal={renameCounter[node.id] ?? 0}
-								onSelect={() => handleCardSelect(node.id)}
-								onUpdate={(patch) => onUpdateNode(node.id, patch)}
+									onUpdate={updateSnapped}
 								onAnswerChatQuestion={(msgId, sel) => onAnswerChatQuestion(node.id, msgId, sel)}
 								onAppendChatMessage={(thread, text, attachments) =>
 									onAppendChatMessage(node.id, thread, text, attachments)

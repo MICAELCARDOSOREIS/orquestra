@@ -148,6 +148,13 @@ function sanitizeFloors(raw: unknown, rootDir: string): Floor[] {
 					isWorktree: Boolean(f.isWorktree),
 					isGround: Boolean(f.isGround),
 					unloaded: Boolean(f.unloaded),
+					...(f.asleepReason === "asleep" || f.asleepReason === "kept_unloaded"
+						? { asleepReason: f.asleepReason }
+						: {}),
+					...(typeof f.prNumber === "number" && Number.isInteger(f.prNumber) && f.prNumber > 0
+						? { prNumber: f.prNumber }
+						: {}),
+					...(typeof f.prUrl === "string" && f.prUrl.trim() ? { prUrl: f.prUrl.trim() } : {}),
 					statusState: sanitizeFloorStatus(f.statusState),
 					statusText: typeof f.statusText === "string" ? f.statusText : "",
 					progress: typeof f.progress === "string" ? f.progress : undefined,
@@ -280,11 +287,16 @@ function sanitizeNode(
 			partition:
 				typeof n.partition === "string" && n.partition.trim()
 					? n.partition.trim()
-					: `persist:orquestra-${n.id}`,
+					: `persist:orquestra-portal-${n.id}`,
 			unloaded: Boolean(n.unloaded),
 			userAgent:
 				typeof n.userAgent === "string" && n.userAgent.trim() ? n.userAgent.trim() : undefined,
 			proxy: typeof n.proxy === "string" && n.proxy.trim() ? n.proxy.trim() : undefined,
+			proxyBypass:
+				typeof n.proxyBypass === "string" && n.proxyBypass.trim() ? n.proxyBypass.trim() : undefined,
+			...(n.proxyAllowDirect ? { proxyAllowDirect: true } : {}),
+			simulatorId:
+				typeof n.simulatorId === "string" && n.simulatorId.trim() ? n.simulatorId.trim() : undefined,
 			x,
 			y,
 			width:
@@ -374,6 +386,10 @@ function sanitizeNode(
 		cwd: typeof n.cwd === "string" && n.cwd.trim() ? n.cwd.trim() : undefined,
 		roleId: typeof n.roleId === "string" && n.roleId.trim() ? n.roleId.trim() : undefined,
 		account: typeof n.account === "string" && n.account.trim() ? n.account.trim() : undefined,
+		lastSessionId:
+			typeof n.lastSessionId === "string" && n.lastSessionId.trim()
+				? n.lastSessionId.trim()
+				: undefined,
 		maestro: Boolean(n.maestro),
 		chatMode: Boolean(n.chatMode),
 		activeThread,

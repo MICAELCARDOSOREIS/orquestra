@@ -1,5 +1,5 @@
 import { Eye, FileText, Layers, Lock, Pencil, StickyNote, Unlock } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
 import type { NoteNode } from "../../../shared/types.ts";
 
@@ -21,6 +21,7 @@ interface NoteCardProps {
 	stackPeers?: readonly NoteNode[];
 	onSelectStackPeer?: (nodeId: string) => void;
 	onUnstack?: () => void;
+	onSyncLinkedFile?: (filePath: string, content: string) => Promise<{ ok: boolean; error?: string }>;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<NoteNode>) => void;
 }
@@ -163,6 +164,7 @@ export function NoteCard({
 	stackPeers,
 	onSelectStackPeer,
 	onUnstack,
+	onSyncLinkedFile,
 	onSelect,
 	onUpdate,
 }: NoteCardProps) {
@@ -170,6 +172,26 @@ export function NoteCard({
 	const [titleDraft, setTitleDraft] = useState(node.name);
 	const [preview, setPreview] = useState(false);
 	const [paletteOpen, setPaletteOpen] = useState(false);
+	const [syncStatus, setSyncStatus] = useState<"idle" | "saving" | "ok" | "error">("idle");
+	const lastSyncedRef = useRef<string>(node.content);
+
+	// Sincronização bidirecional (debounced 400ms) para notas vinculadas a arquivos .md/.txt
+	useEffect(() => {
+		if (!node.linkedFilePath || !onSyncLinkedFile) return;
+		if (node.content === lastSyncedRef.current) return;
+		setSyncStatus("saving");
+		const timer = window.setTimeout(() => {
+			void onSyncLinkedFile(node.linkedFilePath!, node.content).then((res) => {
+				if (res.ok) {
+					lastSyncedRef.current = node.content;
+					setSyncStatus("ok");
+				} else {
+					setSyncStatus("error");
+				}
+			});
+		}, 400);
+		return () => window.clearTimeout(timer);
+	}, [node.content, node.linkedFilePath, onSyncLinkedFile]);
 
 	useEffect(() => {
 		if (renameSignal > 0) {
@@ -354,7 +376,12 @@ export function NoteCard({
 					)}
 					{node.linkedFilePath && (
 						<span className="card-status-chip" title={`Vinculado a ${node.linkedFilePath}`}>
-							<FileText size={10} /> arquivo
+							<FileText size={10} />{" "}
+							{syncStatus === "saving"
+								? "salvando…"
+								: syncStatus === "error"
+									? "erro sync"
+									: "arquivo"}
 						</span>
 					)}
 				</div>

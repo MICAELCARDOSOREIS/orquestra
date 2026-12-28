@@ -36,8 +36,9 @@ Comandos disponíveis:
                  [--question <texto>] [--option <label>] [--detail <texto>] [--recommended]
       Envia uma mensagem estruturada no histórico de chat do terminal.
 
-  recall [list] [--target <alvo>] [--thread <cor>] [--turns <n>] [--last <n>] [--all] [--json]
-      Consulta mensagens anteriores ou lista threads do chat do terminal.
+  recall [list | attachment <idOuNome>] [--target <alvo>] [--thread <cor>] [--turns <n>]
+         [--last <day|week|month|N>] [--from <ISO>] [--to <ISO>] [--all] [--json]
+      Consulta mensagens anteriores, filtra por período/anexo ou lista threads do chat.
 
   notify <mensagem> [--title <titulo>]
       Envia uma notificação ao usuário.
@@ -60,7 +61,8 @@ Comandos disponíveis:
   band dissolve <band>
       Gerencia grupos colaborativos (bands) entre cards.
 
-  arrange [alvo] [--map] [--name <novo>] [--x <n>] [--y <n>] [--width <n>] [--height <n>]
+  arrange [alvo] [--map] [--connector] [--agent|--note|--portal|--files|--text]
+                 [--name <novo>] [--x <n>] [--y <n>] [--width <n>] [--height <n>]
                  [--size <LxA|default>] [--right-of <ref>] [--left-of <ref>]
                  [--above <ref>] [--below <ref>] [--icon <icone>] [--color <hex>]
                  [--accent <hex>] [--stack <nome>] [--floor <id>]
@@ -76,16 +78,21 @@ Comandos disponíveis:
   note delete <alvo> [--stack]
       Gerencia notas Markdown e fichários no canvas.
 
-  portal create <url> [--name <nome>] [--accent <hex>] [--partition <p>] [--proxy <url>] [--ua <ua>] [--no-connect]
+  portal devices
+  portal create [url] [--simulator <id>] [--name <nome>] [--accent <hex>] [--partition <p>]
+                [--proxy <url>] [--proxy-bypass <regras>] [--proxy-allow-direct]
+                [--proxy-password-env <VAR>] [--ua <ua>] [--no-connect]
   portal navigate <alvo> <url>
   portal duplicate <alvo> [--name <nome>]
   portal unload <alvo> | load <alvo>
   portal stack <alvo> <fichario> | unstack <alvo>
-  portal edit <alvo> [--url <url>] [--proxy <url>] [--ua <ua>] [--name <nome>]
+  portal edit <alvo> [--url <url>] [--proxy <url>] [--proxy-bypass <regras>] [--proxy-allow-direct]
+              [--proxy-password-env <VAR>] [--ua <ua>] [--simulator <id>] [--name <nome>]
   portal close <alvo> [--stack]
-  portal <snapshot|click|fill|type|key|hover|scroll|scrollintoview|select|check|uncheck|
-          text|html|evaluate|wait|screenshot|back|forward|reload|info|resize|ua|logs-start|logs> <alvo> [args...]
-      Gerencia portais web e automação integrada via browser.
+  portal <snapshot|a11y|tap|swipe|button|home|lock|launch|terminate|rotate|shutdown|
+          click|fill|type|key|hover|scroll|scrollintoview|select|selectall|drag|upload|
+          check|uncheck|text|html|evaluate|wait|screenshot|back|forward|reload|info|resize|ua|logs-start|logs> <alvo> [args...]
+      Gerencia portais web, emuladores Android (adb) e automação integrada via browser.
 
   space list
   space create <nome> [--color <hex>] [--icon <icone>]
@@ -103,13 +110,15 @@ Comandos disponíveis:
       Gerencia workspaces e descarga de PTYs inativos.
 
   floor list [--all]
-  floor create <nome> [--branch <branch>] [--existing-branch] [--no-git] [--copy-mode] [--dir <caminho>] [--activate]
+  floor create [nome] [--branch <branch>] [--existing-branch] [--pr <N|URL>] [--partitura <nome>]
+               [--no-git] [--copy-mode] [--dir <caminho>] [--activate]
+  floor checks [alvo]
   floor status [alvo] [--state <idle|working|blocked|review|done>] [--text <texto>] [--progress <p>] [--clear] [--activate]
-  floor load <alvo> [--activate] | unload <alvo>
+  floor load <alvo> [--activate] | unload <alvo> [--keep-unloaded]
   floor set-dir <alvo> <caminho>
   floor land <alvo> [--into <branch>] [--delete-branch] [--keep-floor]
   floor delete <alvo> [--keep-branch] [--keep-folder]
-      Gerencia floors (git worktree, cópia isolada ou pastas locais).
+      Gerencia floors (git worktree, PR via gh, cópia isolada ou pastas locais).
 
   routine list
   routine show <alvo>
@@ -200,11 +209,18 @@ const VALUE_FLAGS = new Set([
 	"--detail",
 	"--turns",
 	"--last",
+	"--from",
+	"--to",
 	"--timeout",
 	"--batch",
 	"--replace",
 	"--url",
 	"--proxy",
+	"--proxy-bypass",
+	"--proxy-password-env",
+	"--simulator",
+	"--pr",
+	"--partitura",
 	"--ua",
 	"--partition",
 	"--selector",
@@ -373,19 +389,30 @@ function buildRequest(positionals, flags) {
 			};
 		}
 
-		case "recall":
+		case "recall": {
+			const recallSub = sub === "list" || sub === "attachment" ? sub : undefined;
+			const lastVal =
+				typeof flags.last === "string"
+					? ["day", "week", "month"].includes(flags.last.toLowerCase())
+						? flags.last.toLowerCase()
+						: toNum(flags.last)
+					: undefined;
 			return {
 				action: "recall",
-				subaction: sub === "list" ? "list" : undefined,
+				subaction: recallSub,
 				params: {
 					...baseParams,
+					...(recallSub === "attachment" && rest[0] ? { attachment: rest[0] } : {}),
 					...(typeof flags.target === "string" ? { target: flags.target } : {}),
 					...(typeof flags.thread === "string" ? { thread: flags.thread } : {}),
 					...(toNum(flags.turns) !== undefined ? { turns: toNum(flags.turns) } : {}),
-					...(toNum(flags.last) !== undefined ? { last: toNum(flags.last) } : {}),
+					...(lastVal !== undefined ? { last: lastVal } : {}),
+					...(typeof flags.from === "string" ? { from: flags.from } : {}),
+					...(typeof flags.to === "string" ? { to: flags.to } : {}),
 					...(flags.all ? { all: true } : {}),
 				},
 			};
+		}
 
 		case "notify": {
 			const message = [sub, ...rest].filter(Boolean).join(" ");
@@ -463,13 +490,26 @@ function buildRequest(positionals, flags) {
 			};
 		}
 
-		case "arrange":
+		case "arrange": {
+			const kindFlag = flags.agent
+				? "terminal"
+				: flags.note
+					? "note"
+					: flags.portal
+						? "portal"
+						: flags.files
+							? "files"
+							: flags.text
+								? "text"
+								: undefined;
 			return {
 				action: "arrange",
 				params: {
 					...baseParams,
 					...(sub ? { target: sub } : {}),
 					...(flags.map ? { map: true } : {}),
+					...(flags.connector ? { connector: true } : {}),
+					...(kindFlag ? { kind: kindFlag } : {}),
 					...(typeof flags.name === "string" ? { name: flags.name } : {}),
 					...(toNum(flags.x) !== undefined ? { x: toNum(flags.x) } : {}),
 					...(toNum(flags.y) !== undefined ? { y: toNum(flags.y) } : {}),
@@ -487,6 +527,7 @@ function buildRequest(positionals, flags) {
 					...(typeof flags.floor === "string" ? { floorId: flags.floor } : {}),
 				},
 			};
+		}
 
 		case "note": {
 			if (sub === "create") {
@@ -573,17 +614,24 @@ function buildRequest(positionals, flags) {
 		}
 
 		case "portal": {
+			if (sub === "devices") {
+				return { action: "portal", subaction: "devices", params: {} };
+			}
 			if (sub === "create") {
 				return {
 					action: "portal",
 					subaction: "create",
 					params: {
 						...baseParams,
-						url: rest[0],
+						...(rest[0] ? { url: rest[0] } : {}),
+						...(typeof flags.simulator === "string" ? { simulator: flags.simulator } : {}),
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
 						...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
 						...(typeof flags.partition === "string" ? { partition: flags.partition } : {}),
 						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
+						...(typeof flags["proxy-bypass"] === "string" ? { proxyBypass: flags["proxy-bypass"] } : {}),
+						...(flags["proxy-allow-direct"] ? { proxyAllowDirect: true } : {}),
+						...(typeof flags["proxy-password-env"] === "string" ? { proxyPasswordEnv: flags["proxy-password-env"] } : {}),
 						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
 						...(flags["no-connect"] ? { connectToCaller: false } : {}),
 					},
@@ -619,6 +667,10 @@ function buildRequest(positionals, flags) {
 						target: rest[0],
 						...(typeof flags.url === "string" ? { url: flags.url } : {}),
 						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
+						...(typeof flags["proxy-bypass"] === "string" ? { proxyBypass: flags["proxy-bypass"] } : {}),
+						...(flags["proxy-allow-direct"] ? { proxyAllowDirect: true } : {}),
+						...(typeof flags["proxy-password-env"] === "string" ? { proxyPasswordEnv: flags["proxy-password-env"] } : {}),
+						...(typeof flags.simulator === "string" ? { simulator: flags.simulator } : {}),
 						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
 					},
@@ -730,13 +782,33 @@ function buildRequest(positionals, flags) {
 					subaction: "create",
 					params: {
 						...baseParams,
-						name: rest[0],
+						...(rest[0] ? { name: rest[0] } : {}),
 						...(typeof flags.branch === "string" ? { branch: flags.branch } : {}),
+						...(typeof flags.pr === "string" ? { pr: flags.pr } : {}),
+						...(typeof flags.partitura === "string" ? { partitura: flags.partitura } : {}),
 						existingBranch: Boolean(flags["existing-branch"]),
 						noGit: Boolean(flags["no-git"]),
 						copyMode: Boolean(flags["copy-mode"]),
 						...(typeof flags.dir === "string" ? { dirPath: flags.dir } : {}),
 						activate: Boolean(flags.activate),
+					},
+				};
+			}
+			if (sub === "checks") {
+				return {
+					action: "floor",
+					subaction: "checks",
+					params: { ...baseParams, ...(rest[0] ? { target: rest[0] } : {}) },
+				};
+			}
+			if (sub === "unload") {
+				return {
+					action: "floor",
+					subaction: "unload",
+					params: {
+						...baseParams,
+						...(rest[0] ? { target: rest[0] } : {}),
+						...(flags["keep-unloaded"] ? { keepUnloaded: true } : {}),
 					},
 				};
 			}

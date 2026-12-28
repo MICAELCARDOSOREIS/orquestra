@@ -30,4 +30,12 @@ export class ElectronTerminalDataSource implements ITerminalDataSource {
 	onStatus(cb: (ev: PtyStatusEvent) => void): () => void {
 		return window.orquestra.onPtyStatus(cb);
 	}
+
+	pickDirectory(defaultPath?: string): Promise<string | null> {
+		return window.orquestra.pickDirectory(defaultPath);
+	}
+
+	pickFiles(defaultPath?: string): Promise<string[]> {
+		return window.orquestra.pickFiles(defaultPath);
+	}
 }

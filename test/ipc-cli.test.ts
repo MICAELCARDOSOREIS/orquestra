@@ -143,6 +143,7 @@ async function createTestHarness() {
 
 	const portalCalls: Array<{ nodeId: string; verb: string; args: Record<string, unknown> }> = [];
 	const syncedRoles: Array<{ workspaceRoot: string; roleName: string }> = [];
+	const androidCalls: string[][] = [];
 
 	const socketPath = path.join(dir, "orq.sock");
 	const server = new IpcSocketServer({
@@ -164,6 +165,24 @@ async function createTestHarness() {
 			syncedRoles.push({ workspaceRoot, roleName: role.name });
 			return path.join(workspaceRoot, "AGENTS.md");
 		},
+		androidOptions: {
+			executor: async (_bin, args) => {
+				androidCalls.push(args);
+				if (args[0] === "devices") {
+					return { stdout: Buffer.from("List of devices attached\nemulator-5554 device model:Pixel_8\n"), stderr: "" };
+				}
+				if (args.includes("cat")) {
+					return {
+						stdout: Buffer.from('<node text="Login" content-desc="" resource-id="id/login" class="Button" bounds="[0,0][100,50]" clickable="true" />'),
+						stderr: "",
+					};
+				}
+				if (args.includes("screencap")) {
+					return { stdout: Buffer.from("FAKEPNG"), stderr: "" };
+				}
+				return { stdout: Buffer.alloc(0), stderr: "" };
+			},
+		},
 	});
 	await server.start();
 
@@ -177,6 +196,7 @@ async function createTestHarness() {
 		notifications,
 		portalCalls,
 		syncedRoles,
+		androidCalls,
 		getState: () => state,
 		async cleanup() {
 			await server.close();
@@ -854,6 +874,137 @@ test("Onda 2 IPC: Maestro guard, ask sincrono/batch, say/recall, band, stacks, p
 		const dbg = await sendNdjson(h.socketPath, { action: "debug", callerNodeId: "term-inicial" });
 		assert.equal(dbg.ok, true);
 		assert.equal((dbg.data as { status: string }).status, "ok");
+	} finally {
+		await h.cleanup();
+	}
+});
+
+test("Onda 3 IPC: portal devices/--simulator/tap, proxyBypass, recall temporal + attachment, floor --partitura/asleepReason e arrange --agent/--connector", async () => {
+	const h = await createTestHarness();
+	try {
+		// 1. portal devices + create --simulator + verbos Android
+		const devs = await sendNdjson(h.socketPath, { action: "portal", subaction: "devices" });
+		assert.equal(devs.ok, true);
+		assert.equal((devs.data as { devices: Array<{ id: string }> }).devices[0]?.id, "emulator-5554");
+
+		const simPortal = await sendNdjson(h.socketPath, {
+			action: "portal",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: {
+				name: "Pixel",
+				simulator: "emulator-5554",
+				proxy: "http://127.0.0.1:8080",
+				proxyBypass: "localhost,127.0.0.1",
+				proxyAllowDirect: true,
+			},
+		});
+		assert.equal(simPortal.ok, true);
+		const simData = (simPortal.data as { node: { id: string; simulatorId?: string; proxyBypass?: string; proxyAllowDirect?: boolean } }).node;
+		assert.equal(simData.simulatorId, "emulator-5554");
+		assert.equal(simData.proxyBypass, "localhost,127.0.0.1");
+		assert.equal(simData.proxyAllowDirect, true);
+
+		const tapRes = await sendNdjson(h.socketPath, {
+			action: "portal",
+			subaction: "tap",
+			params: { target: simData.id, args: ["50", "25"] },
+		});
+		assert.equal(tapRes.ok, true);
+		assert.ok(h.androidCalls.some((c) => c.join(" ") === "-s emulator-5554 shell input tap 50 25"));
+
+		const snapRes = await sendNdjson(h.socketPath, {
+			action: "portal",
+			subaction: "snapshot",
+			params: { target: simData.id },
+		});
+		assert.equal(snapRes.ok, true);
+		assert.equal((snapRes.data as { elements: Array<{ ref: string; text: string }> }).elements[0]?.ref, "@e1");
+
+		// 2. recall temporal + recall attachment
+		await sendNdjson(h.socketPath, {
+			action: "say",
+			callerNodeId: "term-inicial",
+			params: { thread: "blue", message: "Com anexo", attachments: ["/tmp/relatorio-final.pdf"] },
+		});
+		const recallDay = await sendNdjson(h.socketPath, {
+			action: "recall",
+			callerNodeId: "term-inicial",
+			params: { thread: "blue", last: "day" },
+		});
+		assert.equal(recallDay.ok, true);
+		assert.equal((recallDay.data as { total: number }).total, 1);
+
+		const futureFrom = await sendNdjson(h.socketPath, {
+			action: "recall",
+			callerNodeId: "term-inicial",
+			params: { thread: "blue", from: "2099-01-01T00:00:00.000Z" },
+		});
+		assert.equal(futureFrom.ok, true);
+		assert.equal((futureFrom.data as { total: number }).total, 0);
+
+		const attRes = await sendNdjson(h.socketPath, {
+			action: "recall",
+			subaction: "attachment",
+			callerNodeId: "term-inicial",
+			params: { attachment: "relatorio-final.pdf" },
+		});
+		assert.equal(attRes.ok, true);
+		assert.equal((attRes.data as { attachment: string }).attachment, "/tmp/relatorio-final.pdf");
+
+		// 3. floor create --partitura e unload --keep-unloaded
+		await sendNdjson(h.socketPath, {
+			action: "partitura",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: { name: "Kit Floor" },
+		});
+		const fCreated = await sendNdjson(h.socketPath, {
+			action: "floor",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: { name: "Andar Kit", noGit: true, partitura: "Kit Floor" },
+		});
+		assert.equal(fCreated.ok, true);
+		assert.equal((fCreated.data as { appliedPartitura?: string }).appliedPartitura, "Kit Floor");
+		const fId = (fCreated.data as { floor: { id: string } }).floor.id;
+
+		const fUnload = await sendNdjson(h.socketPath, {
+			action: "floor",
+			subaction: "unload",
+			params: { target: fId, keepUnloaded: true },
+		});
+		assert.equal(fUnload.ok, true);
+		assert.equal((fUnload.data as { floor: { asleepReason?: string } }).floor.asleepReason, "kept_unloaded");
+
+		const fLoad = await sendNdjson(h.socketPath, {
+			action: "floor",
+			subaction: "load",
+			params: { target: fId },
+		});
+		assert.equal(fLoad.ok, true);
+		assert.equal((fLoad.data as { floor: { asleepReason?: string } }).floor.asleepReason, undefined);
+
+		// 4. arrange --agent e --connector
+		await sendNdjson(h.socketPath, {
+			action: "note",
+			subaction: "create",
+			callerNodeId: "term-inicial",
+			params: { name: "Dup", content: "nota" },
+		});
+		const dupTerm = await sendNdjson(h.socketPath, {
+			action: "recruit",
+			callerNodeId: "term-inicial",
+			params: { name: "Dup", preset: "shell", x: 10, y: 10 },
+		});
+		const dupTermId = (dupTerm.data as { node: { id: string } }).node.id;
+
+		const arranged = await sendNdjson(h.socketPath, {
+			action: "arrange",
+			params: { target: "Dup", kind: "terminal", connector: true },
+		});
+		assert.equal(arranged.ok, true);
+		assert.equal((arranged.data as { node: { id: string } }).node.id, dupTermId);
 	} finally {
 		await h.cleanup();
 	}

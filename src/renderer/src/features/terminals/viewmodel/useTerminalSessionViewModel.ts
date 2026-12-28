@@ -43,6 +43,16 @@ const unconfiguredTerminalUseCases: ITerminalUseCases = {
 	},
 	subscribeData: () => () => {},
 	subscribeStatus: () => () => {},
+	pickDirectory: async () => {
+		throw new InfrastructureError(
+			"TerminalUseCases não configurado. Injete via parâmetro ou registre no container DI.",
+		);
+	},
+	pickFiles: async () => {
+		throw new InfrastructureError(
+			"TerminalUseCases não configurado. Injete via parâmetro ou registre no container DI.",
+		);
+	},
 };
 
 export function registerDefaultTerminalUseCases(useCases: ITerminalUseCases): void {
@@ -66,6 +76,8 @@ export interface TerminalSessionViewModel {
 	readonly resize: (cols: number, rows: number) => void;
 	readonly kill: () => Promise<void>;
 	readonly restart: (req: PtyStartRequest) => Promise<PtyStartResponse | null>;
+	readonly pickDirectory: (defaultPath?: string) => Promise<string | null>;
+	readonly pickFiles: (defaultPath?: string) => Promise<string[]>;
 }
 
 export function useTerminalSessionViewModel(
@@ -163,6 +175,16 @@ export function useTerminalSessionViewModel(
 		[useCases],
 	);
 
+	const pickDirectory = useCallback(
+		(defaultPath?: string) => useCases.pickDirectory(defaultPath),
+		[useCases],
+	);
+
+	const pickFiles = useCallback(
+		(defaultPath?: string) => useCases.pickFiles(defaultPath),
+		[useCases],
+	);
+
 	return {
 		status,
 		startSession,
@@ -171,5 +193,7 @@ export function useTerminalSessionViewModel(
 		resize,
 		kill,
 		restart,
+		pickDirectory,
+		pickFiles,
 	};
 }

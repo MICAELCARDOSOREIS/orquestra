@@ -18,4 +18,6 @@ export interface ITerminalDataSource {
 	kill(nodeId: string): Promise<void>;
 	onData(cb: (ev: PtyDataEvent) => void): () => void;
 	onStatus(cb: (ev: PtyStatusEvent) => void): () => void;
+	pickDirectory(defaultPath?: string): Promise<string | null>;
+	pickFiles(defaultPath?: string): Promise<string[]>;
 }

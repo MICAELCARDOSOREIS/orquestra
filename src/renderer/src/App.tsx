@@ -461,6 +461,9 @@ export function App() {
 				onAddDrawing={(stroke: DrawingStroke) => vm.addDrawingStroke(stroke)}
 				onClearDrawings={() => vm.clearFloorDrawings()}
 				onAnswerChatQuestion={(nodeId, msgId, sel) => vm.answerChatQuestion(nodeId, msgId, sel)}
+				onSyncLinkedFile={(filePath, content) =>
+					container.fileExplorerUseCases.writeLinkedNoteFile(filePath, content)
+				}
 				onAppendChatMessage={(
 					nodeId: string,
 					thread: ChatThreadColor,

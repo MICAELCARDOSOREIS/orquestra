@@ -3,12 +3,14 @@ import type {
 	FileSnippetResult,
 	GitDiffResult,
 	IFileExplorerDataSource,
+	WriteLinkedNoteResult,
 } from "../model/IFileExplorerDataSource.ts";
 
 export class MemoryFileExplorerDataSource implements IFileExplorerDataSource {
 	readonly directories = new Map<string, DirEntry[]>();
 	readonly files = new Map<string, FileSnippetResult>();
 	readonly diffs = new Map<string, GitDiffResult>();
+	readonly writtenFiles: Array<{ filePath: string; content: string }> = [];
 	failPath: string | null = null;
 
 	setDirectory(dirPath: string, entries: DirEntry[]): void {
@@ -43,6 +45,15 @@ export class MemoryFileExplorerDataSource implements IFileExplorerDataSource {
 			throw new Error(`Arquivo não encontrado: ${filePath}`);
 		}
 		return { ...found };
+	}
+
+	async writeLinkedNoteFile(filePath: string, content: string): Promise<WriteLinkedNoteResult> {
+		if (this.failPath === filePath) {
+			return { ok: false, error: `Permissão negada ao gravar ${filePath}` };
+		}
+		this.writtenFiles.push({ filePath, content });
+		this.files.set(filePath, { content, truncated: false });
+		return { ok: true };
 	}
 
 	async gitDiff(dirPath: string): Promise<GitDiffResult> {

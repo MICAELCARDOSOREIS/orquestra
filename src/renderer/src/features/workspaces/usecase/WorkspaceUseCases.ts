@@ -266,7 +266,7 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 						...node,
 						id: nextId,
 						floorId: mappedFloorId,
-						partition: `persist:orquestra-${nextId}`,
+						partition: `persist:orquestra-portal-${nextId}`,
 					};
 				}
 				return {
@@ -645,7 +645,7 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 			x: Math.round(source.x + 40),
 			y: Math.round(source.y + 40),
 			zIndex: maxZ + 1,
-			partition: source.partition ?? `persist:orquestra-${newId}`,
+			partition: source.partition ?? `persist:orquestra-portal-${newId}`,
 		};
 		const nextState = mapWorkspace(state, workspaceId, (w) => ({
 			...w,

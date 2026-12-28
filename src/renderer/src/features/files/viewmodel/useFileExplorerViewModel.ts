@@ -4,6 +4,7 @@ import { InfrastructureError } from "../../../shared/errors/domain-errors.ts";
 import {
 	type FileExplorerTab,
 	type GitDiffResult,
+	type WriteLinkedNoteResult,
 	getParentPath,
 } from "../model/IFileExplorerDataSource.ts";
 import type { IFileExplorerUseCases } from "../usecase/IFileExplorerUseCases.ts";
@@ -17,6 +18,11 @@ const unconfiguredFileExplorerUseCases: IFileExplorerUseCases = {
 		);
 	},
 	readSnippet: async () => {
+		throw new InfrastructureError(
+			"FileExplorerUseCases não configurado. Injete via parâmetro ou registre no container DI.",
+		);
+	},
+	writeLinkedNoteFile: async () => {
 		throw new InfrastructureError(
 			"FileExplorerUseCases não configurado. Injete via parâmetro ou registre no container DI.",
 		);
@@ -59,6 +65,10 @@ export interface FileExplorerViewModel {
 	readonly openDirectory: (dirPath: string) => Promise<void>;
 	readonly goUp: () => Promise<void>;
 	readonly selectFile: (filePath: string) => Promise<void>;
+	readonly writeLinkedNoteFile: (
+		filePath: string,
+		content: string,
+	) => Promise<WriteLinkedNoteResult>;
 	readonly refresh: () => Promise<void>;
 }
 
@@ -114,6 +124,25 @@ export function useFileExplorerViewModel(
 			}
 		},
 		[onSelectedFileChange, useCases],
+	);
+
+	const writeLinkedNoteFile = useCallback(
+		async (filePath: string, content: string): Promise<WriteLinkedNoteResult> => {
+			setError(null);
+			try {
+				const res = await useCases.writeLinkedNoteFile(filePath, content);
+				if (!res.ok) {
+					setError(res.error ?? "Não foi possível salvar o arquivo vinculado.");
+				}
+				return res;
+			} catch (err) {
+				const message =
+					err instanceof Error ? err.message : "Não foi possível salvar o arquivo vinculado.";
+				setError(message);
+				return { ok: false, error: message };
+			}
+		},
+		[useCases],
 	);
 
 	const loadDiff = useCallback(
@@ -186,6 +215,7 @@ export function useFileExplorerViewModel(
 		openDirectory: loadDir,
 		goUp,
 		selectFile,
+		writeLinkedNoteFile,
 		refresh,
 	};
 }

@@ -11,11 +11,17 @@ export interface GitDiffResult {
 	readonly diff: string;
 }
 
+export interface WriteLinkedNoteResult {
+	readonly ok: boolean;
+	readonly error?: string;
+}
+
 export type FileExplorerTab = "files" | "diff";
 
 export interface IFileExplorerDataSource {
 	listDir(dirPath: string): Promise<DirEntry[]>;
 	readFileSnippet(filePath: string): Promise<FileSnippetResult>;
+	writeLinkedNoteFile(filePath: string, content: string): Promise<WriteLinkedNoteResult>;
 	gitDiff(dirPath: string): Promise<GitDiffResult>;
 }
 
@@ -54,7 +60,12 @@ export function formatFileSize(bytes?: number): string {
 
 export function classifyDiffLine(line: string): DiffLineKind {
 	if (line.startsWith("@@")) return "hunk";
-	if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git") || line.startsWith("index ")) {
+	if (
+		line.startsWith("+++") ||
+		line.startsWith("---") ||
+		line.startsWith("diff --git") ||
+		line.startsWith("index ")
+	) {
 		return "meta";
 	}
 	if (line.startsWith("+")) return "add";

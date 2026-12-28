@@ -8,7 +8,9 @@ import { promisify } from "node:util";
 import { gitDiff, listDir, readFileSnippet } from "../src/main/fs-git.ts";
 import {
 	createFloorWorktree,
+	createPullRequestFloor,
 	deleteFloorWorktree,
+	getFloorPrChecks,
 	landFloorWorktree,
 } from "../src/main/git-floors.ts";
 
@@ -313,5 +315,64 @@ test("createFloorWorktree suporta existingBranch, copyMode, dirPath, copia .env 
 		assert.equal(await fs.readFile(path.join(copied.floor.dirPath, "README.md"), "utf8"), "# Orquestra\n");
 		assert.equal(await fs.readFile(path.join(copied.floor.dirPath, ".env"), "utf8"), "FOO=bar\n");
 		await deleteFloorWorktree({ rootDir: dir, floor: copied.floor });
+	});
+});
+
+test("createPullRequestFloor e getFloorPrChecks suportam fallback claro e retorno com prNumber/prUrl", async () => {
+	await withTempDir(async (dir) => {
+		await initGitRepo(dir);
+
+		// Rejeita flag maliciosa no parâmetro pr
+		const badPr = await createPullRequestFloor({ rootDir: dir, pr: "--exec=evil" });
+		assert.equal(badPr.ok, false);
+		assert.match(badPr.error ?? "", /inválida/i);
+
+		// Fallback claro quando gh não está disponível ou sem auth
+		const unavailable = await createPullRequestFloor({
+			rootDir: dir,
+			pr: 42,
+			runCommand: async () => ({ ok: false, error: "not logged into github" }),
+		});
+		assert.equal(unavailable.ok, false);
+		assert.match(unavailable.error ?? "", /gh auth status/i);
+
+		// Sucesso com runner simulando gh pr view + checks
+		await execFile("git", ["branch", "feat/pr-42"], { cwd: dir });
+		const prFloor = await createPullRequestFloor({
+			rootDir: dir,
+			pr: 42,
+			runCommand: async (bin, args) => {
+				if (bin === "gh" && args[1] === "view") {
+					return {
+						ok: true,
+						stdout: JSON.stringify({
+							number: 42,
+							title: "Novo Portal Android",
+							headRefName: "feat/pr-42",
+							url: "https://github.com/org/repo/pull/42",
+						}),
+					};
+				}
+				return { ok: true, stdout: "" };
+			},
+		});
+		assert.equal(prFloor.ok, true);
+		assert.ok(prFloor.floor);
+		assert.equal(prFloor.floor.prNumber, 42);
+		assert.equal(prFloor.floor.prUrl, "https://github.com/org/repo/pull/42");
+
+		const checks = await getFloorPrChecks({
+			rootDir: dir,
+			floor: prFloor.floor,
+			runCommand: async () => ({
+				ok: true,
+				stdout: JSON.stringify([{ name: "ci/test", state: "SUCCESS", bucket: "pass" }]),
+			}),
+		});
+		assert.equal(checks.ok, true);
+		assert.equal(checks.checks?.length, 1);
+		assert.equal(checks.checks?.[0]?.name, "ci/test");
+
+		await deleteFloorWorktree({ rootDir: dir, floor: prFloor.floor });
 	});
 });

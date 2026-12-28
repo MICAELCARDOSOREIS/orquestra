@@ -16,6 +16,11 @@ import {
 import { RoutineUseCases } from "../src/renderer/src/features/routines/usecase/RoutineUseCases.ts";
 import { MemoryTerminalDataSource } from "../src/renderer/src/features/terminals/infra/MemoryTerminalDataSource.ts";
 import {
+	classifyAttachment,
+	formatLatexExpression,
+	parseRichChatSegments,
+} from "../src/renderer/src/features/terminals/model/chat-rich-format.ts";
+import {
 	BRACKETED_PASTE_END,
 	BRACKETED_PASTE_START,
 	formatBracketedPaste,
@@ -545,8 +550,103 @@ test("TerminalUseCases e formatBracketedPaste (Bug #9): envolve multi-linha em b
 		InfrastructureError,
 	);
 
+	// Onda 3: pickDirectory e pickFiles via TerminalUseCases (sem acesso direto a window.orquestra)
+	ds.nextPickedDirectory = "/home/teste/projeto";
+	const pickedDir = await useCases.pickDirectory("  /home/teste  ");
+	assert.equal(pickedDir, "/home/teste/projeto");
+	assert.equal(ds.pickedDirectoryRequests.at(-1), "/home/teste");
+
+	ds.nextPickedDirectory = null;
+	assert.equal(await useCases.pickDirectory(), null);
+
+	ds.nextPickedFiles = ["/home/teste/diagrama.png", "/home/teste/spec.pdf"];
+	const pickedFiles = await useCases.pickFiles("/home/teste");
+	assert.deepEqual(pickedFiles, ["/home/teste/diagrama.png", "/home/teste/spec.pdf"]);
+	assert.equal(ds.pickedFilesRequests.at(-1), "/home/teste");
+
 	offData();
 	offStatus();
+});
+
+test("chat-rich-format (Onda 3): formatLatexExpression, classifyAttachment e parseRichChatSegments", () => {
+	// formatLatexExpression
+	assert.equal(formatLatexExpression("\\frac{a}{b}"), "(a)/(b)");
+	assert.equal(formatLatexExpression("\\sqrt{x^2 + y^2}"), "√(x² + y²)");
+	assert.equal(
+		formatLatexExpression("\\sum_{i=0}^{n} \\alpha_i \\cdot x^3 \\leq \\infty"),
+		"∑ᵢ₌₀ⁿ αᵢ · x³ ≤ ∞",
+	);
+	assert.equal(
+		formatLatexExpression("\\int a \\times b \\pm c \\neq 0 \\Rightarrow \\omega \\rightarrow \\geq 1"),
+		"∫ a × b ± c ≠ 0 ⇒ ω → ≥ 1",
+	);
+	assert.equal(formatLatexExpression("   "), "");
+
+	// classifyAttachment (previewUrl file:// apenas para image, pdf e html)
+	const img = classifyAttachment("/home/user/print tela.png");
+	assert.equal(img.kind, "image");
+	assert.equal(img.name, "print tela.png");
+	assert.equal(img.ext, "png");
+	assert.equal(img.previewUrl, "file:///home/user/print%20tela.png");
+
+	const pdf = classifyAttachment("/docs/relatorio.PDF");
+	assert.equal(pdf.kind, "pdf");
+	assert.equal(pdf.ext, "pdf");
+	assert.equal(pdf.previewUrl, "file:///docs/relatorio.PDF");
+
+	const html = classifyAttachment("/tmp/preview.html");
+	assert.equal(html.kind, "html");
+	assert.equal(html.previewUrl, "file:///tmp/preview.html");
+
+	const code = classifyAttachment("/repo/src/index.ts");
+	assert.equal(code.kind, "code");
+	assert.equal(code.ext, "ts");
+	assert.equal(code.previewUrl, undefined);
+
+	const bin = classifyAttachment("/tmp/dados.bin");
+	assert.equal(bin.kind, "file");
+	assert.equal(bin.previewUrl, undefined);
+
+	// parseRichChatSegments
+	const msg = [
+		"Veja **resultado** em `npm test` e $x^2 + \\alpha$:",
+		"$$\\frac{1}{2} + \\sqrt{9}$$",
+		"```ts\nconst x = 1;\n```",
+		"Docs: https://example.com/docs e [Guia](https://example.com/guia)",
+	].join("\n");
+
+	const segments = parseRichChatSegments(msg);
+	assert.equal(
+		segments.some((s) => s.type === "bold" && s.content === "resultado"),
+		true,
+	);
+	assert.equal(
+		segments.some((s) => s.type === "code-inline" && s.content === "npm test"),
+		true,
+	);
+	assert.equal(
+		segments.some((s) => s.type === "math-inline" && s.content === "x^2 + \\alpha"),
+		true,
+	);
+	assert.equal(
+		segments.some((s) => s.type === "math-block" && s.content === "\\frac{1}{2} + \\sqrt{9}"),
+		true,
+	);
+	assert.equal(
+		segments.some((s) => s.type === "code-block" && s.content === "const x = 1;"),
+		true,
+	);
+	assert.equal(
+		segments.some((s) => s.type === "link" && s.content === "https://example.com/docs"),
+		true,
+	);
+	assert.equal(
+		segments.some(
+			(s) => s.type === "link" && s.content === "https://example.com/guia" && s.label === "Guia",
+		),
+		true,
+	);
+	assert.deepEqual(parseRichChatSegments(""), []);
 });
 
 test("FileExplorerUseCases ordena entradas, lê snippet, consulta Git Diff e trata erros", async () => {
@@ -587,4 +687,18 @@ test("FileExplorerUseCases ordena entradas, lê snippet, consulta Git Diff e tra
 	ds.failPath = "/repo/README.md";
 	await assert.rejects(() => useCases.readSnippet("/repo/README.md"), InfrastructureError);
 	await assert.rejects(() => useCases.loadDirectory("/nao-existe"), InfrastructureError);
+
+	// Onda 3: writeLinkedNoteFile valida caminho e grava via DataSource
+	await assert.rejects(() => useCases.writeLinkedNoteFile("   ", "oi"), ValidationError);
+	await assert.rejects(() => useCases.writeLinkedNoteFile("/repo/bad\0.md", "oi"), ValidationError);
+
+	const writeOk = await useCases.writeLinkedNoteFile("/repo/nota.md", "# Spec\nAtualizada");
+	assert.deepEqual(writeOk, { ok: true });
+	assert.equal(ds.writtenFiles.length, 1);
+	assert.equal((await useCases.readSnippet("/repo/nota.md")).content, "# Spec\nAtualizada");
+
+	ds.failPath = "/repo/bloqueado.md";
+	const writeFail = await useCases.writeLinkedNoteFile("/repo/bloqueado.md", "texto");
+	assert.equal(writeFail.ok, false);
+	assert.match(writeFail.error ?? "", /Permissão negada/);
 });

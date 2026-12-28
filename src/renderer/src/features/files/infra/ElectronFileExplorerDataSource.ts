@@ -3,6 +3,7 @@ import type {
 	FileSnippetResult,
 	GitDiffResult,
 	IFileExplorerDataSource,
+	WriteLinkedNoteResult,
 } from "../model/IFileExplorerDataSource.ts";
 
 export class ElectronFileExplorerDataSource implements IFileExplorerDataSource {
@@ -12,6 +13,10 @@ export class ElectronFileExplorerDataSource implements IFileExplorerDataSource {
 
 	readFileSnippet(filePath: string): Promise<FileSnippetResult> {
 		return window.orquestra.readFileSnippet(filePath);
+	}
+
+	writeLinkedNoteFile(filePath: string, content: string): Promise<WriteLinkedNoteResult> {
+		return window.orquestra.writeLinkedNoteFile(filePath, content);
 	}
 
 	gitDiff(dirPath: string): Promise<GitDiffResult> {

@@ -136,6 +136,7 @@ export interface TerminalNode extends BaseNode {
 	cwd?: string;
 	roleId?: string;
 	account?: string;
+	lastSessionId?: string;
 	maestro?: boolean;
 	chatMode?: boolean;
 	activeThread?: ChatThreadColor;
@@ -157,6 +158,9 @@ export interface PortalNode extends BaseNode {
 	unloaded?: boolean;
 	userAgent?: string;
 	proxy?: string;
+	proxyBypass?: string;
+	proxyAllowDirect?: boolean;
+	simulatorId?: string;
 }
 
 export interface FileTreeNode extends BaseNode {
@@ -207,6 +211,9 @@ export interface Floor {
 	isWorktree: boolean;
 	isGround?: boolean;
 	unloaded?: boolean;
+	asleepReason?: "asleep" | "kept_unloaded";
+	prNumber?: number;
+	prUrl?: string;
 	statusState: FloorStatusState;
 	statusText: string;
 	progress?: string;
@@ -367,6 +374,7 @@ export interface OrquestraApi {
 	getCliInfo(): Promise<{ socketPath: string; cliPath: string }>;
 	listDir(dirPath: string): Promise<DirEntry[]>;
 	readFileSnippet(filePath: string): Promise<{ content: string; truncated: boolean }>;
+	writeLinkedNoteFile(filePath: string, content: string): Promise<{ ok: boolean; error?: string }>;
 	gitDiff(dirPath: string): Promise<{ branch: string; status: string; diff: string }>;
 	floorCreate(req: {
 		workspaceId: string;

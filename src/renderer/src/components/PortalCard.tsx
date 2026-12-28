@@ -305,11 +305,24 @@ export function PortalCard({
 					}
 					case "key": {
 						const rawKey = String(req.args.key ?? rawArgs[0] ?? "Enter");
-						const key = JSON.stringify(rawKey);
+						const parts = rawKey.split("+").map((p) => p.trim()).filter(Boolean);
+						const mods = {
+							ctrlKey: parts.some((p) => /^(ctrl|control)$/i.test(p)),
+							shiftKey: parts.some((p) => /^shift$/i.test(p)),
+							altKey: parts.some((p) => /^alt$/i.test(p)),
+							metaKey: parts.some((p) => /^(meta|cmd|super)$/i.test(p)),
+						};
+						const mainKey = parts.filter((p) => !/^(ctrl|control|shift|alt|meta|cmd|super)$/i.test(p)).pop() ?? rawKey;
+						const initJson = JSON.stringify({ key: mainKey, bubbles: true, cancelable: true, ...mods });
 						await wv.executeJavaScript(`(() => {
 							const el = document.activeElement || document.body;
-							el.dispatchEvent(new KeyboardEvent('keydown', { key: ${key}, bubbles: true }));
-							el.dispatchEvent(new KeyboardEvent('keyup', { key: ${key}, bubbles: true }));
+							const init = ${initJson};
+							if (init.ctrlKey && init.key.toLowerCase() === 'a') {
+								if (el && typeof el.select === 'function') el.select();
+								else document.execCommand('selectAll');
+							}
+							el.dispatchEvent(new KeyboardEvent('keydown', init));
+							el.dispatchEvent(new KeyboardEvent('keyup', init));
 						})()`, true);
 						reply(true, { key: rawKey });
 						return;
@@ -374,6 +387,51 @@ export function PortalCard({
 						const ms = Math.min(15_000, Math.max(50, Number.isFinite(rawMs) ? rawMs : 1000));
 						await new Promise((r) => setTimeout(r, ms));
 						reply(true, { waitedMs: ms });
+						return;
+					}
+					case "selectall": {
+						await wv.executeJavaScript(`(() => {
+							const el = document.activeElement;
+							if (el && typeof el.select === 'function') { el.select(); return true; }
+							return document.execCommand('selectAll');
+						})()`, true);
+						reply(true, { selectedAll: true });
+						return;
+					}
+					case "drag": {
+						const fromSel = JSON.stringify(resolveSelector());
+						const toSel = JSON.stringify(String(req.args.to ?? rawArgs[1] ?? ""));
+						const ok = await wv.executeJavaScript(`(() => {
+							const getEl = (s) => (s.startsWith('@e') && window.__orquestraRefs && window.__orquestraRefs[s]) || document.querySelector(s);
+							const from = getEl(${fromSel});
+							const to = getEl(${toSel});
+							if (!from || !to) return false;
+							const fr = from.getBoundingClientRect();
+							const tr = to.getBoundingClientRect();
+							from.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: fr.left + fr.width / 2, clientY: fr.top + fr.height / 2 }));
+							from.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + tr.height / 2 }));
+							to.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: tr.left + tr.width / 2, clientY: tr.top + tr.height / 2 }));
+							return true;
+						})()`, true);
+						reply(Boolean(ok), { from: resolveSelector(), to: req.args.to ?? rawArgs[1] }, ok ? undefined : "Origem ou destino não encontrado.");
+						return;
+					}
+					case "upload": {
+						const target = JSON.stringify(resolveSelector());
+						const filePath = String(req.args.value ?? req.args.file ?? rawArgs[1] ?? "");
+						if (!filePath) {
+							reply(false, undefined, "Caminho do arquivo não informado.");
+							return;
+						}
+						const ok = await wv.executeJavaScript(`(() => {
+							const sel = ${target};
+							const el = (sel.startsWith('@e') && window.__orquestraRefs && window.__orquestraRefs[sel]) || document.querySelector(sel);
+							if (!el || el.tagName.toLowerCase() !== 'input') return false;
+							el.setAttribute('data-orquestra-upload', ${JSON.stringify(filePath)});
+							el.dispatchEvent(new Event('change', { bubbles: true }));
+							return true;
+						})()`, true);
+						reply(Boolean(ok), { target: resolveSelector(), file: filePath }, ok ? undefined : "Input de arquivo não encontrado.");
 						return;
 					}
 					default:
@@ -586,7 +644,30 @@ export function PortalCard({
 			</div>
 
 			<div className="portal-body">
-				{unloaded ? (
+				{node.simulatorId ? (
+					<div
+						style={{
+							display: "flex",
+							flexDirection: "column",
+							alignItems: "center",
+							justifyContent: "center",
+							height: "100%",
+							gap: 10,
+							background: "#121215",
+							color: "var(--text-primary)",
+							padding: 16,
+							textAlign: "center",
+						}}
+					>
+						<Globe size={28} style={{ color: "#34d399" }} />
+						<strong style={{ fontSize: 14 }}>Dispositivo Android: {node.simulatorId}</strong>
+						<span style={{ fontSize: 12, color: "var(--text-secondary)", maxWidth: 340 }}>
+							Controlado via <code>adb</code>. Use <code>orquestra portal snapshot "{node.name}"</code>,{" "}
+							<code>tap</code>, <code>swipe</code>, <code>type</code>, <code>home</code> ou{" "}
+							<code>screenshot</code>.
+						</span>
+					</div>
+				) : unloaded ? (
 					<div
 						style={{
 							display: "flex",

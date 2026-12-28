@@ -45,6 +45,35 @@ export interface DeleteFloorWorktreeOptions {
 	groundFloorId?: string;
 }
 
+export type CommandRunner = (
+	bin: string,
+	args: string[],
+	cwd: string,
+) => Promise<{ ok: true; stdout: string } | { ok: false; error: string }>;
+
+export interface CreatePullRequestFloorOptions {
+	rootDir: string;
+	pr: string | number;
+	name?: string;
+	baseDir?: string;
+	runCommand?: CommandRunner;
+}
+
+export interface FloorPrChecksOptions {
+	rootDir: string;
+	floor: Floor;
+	runCommand?: CommandRunner;
+}
+
+export interface FloorPrChecksResult {
+	ok: boolean;
+	prNumber?: number;
+	prUrl?: string;
+	checks?: Array<{ name: string; state: string; bucket?: string; link?: string }>;
+	raw?: string;
+	error?: string;
+}
+
 export function slugifyFloorName(name: string): string {
 	return name
 		.normalize("NFD")
@@ -457,4 +486,156 @@ export async function deleteFloorWorktree(
 		worktreeRemoved,
 		message: `Floor '${floor.name}' removido.`,
 	};
+}
+
+async function defaultCommandRunner(
+	bin: string,
+	args: string[],
+	cwd: string,
+): Promise<{ ok: true; stdout: string } | { ok: false; error: string }> {
+	try {
+		const { stdout } = await execFile(bin, args, {
+			cwd,
+			maxBuffer: 2 * 1024 * 1024,
+			timeout: 30_000,
+			windowsHide: true,
+		});
+		return { ok: true, stdout };
+	} catch (err) {
+		const e = err as Error & { code?: string; stderr?: string };
+		if (e.code === "ENOENT") {
+			return { ok: false, error: `CLI '${bin}' não encontrado no PATH.` };
+		}
+		const detail = (e.stderr || e.message || String(err)).trim();
+		return { ok: false, error: detail };
+	}
+}
+
+function normalizePrRef(pr: string | number): string | null {
+	const raw = String(pr).trim();
+	if (!raw || raw.startsWith("-")) return null;
+	if (/^\d+$/.test(raw)) return raw;
+	try {
+		const parsed = new URL(raw);
+		if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+			return raw;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+export async function createPullRequestFloor(
+	opts: CreatePullRequestFloorOptions,
+): Promise<FloorActionResult> {
+	const prRef = normalizePrRef(opts.pr);
+	if (!prRef) {
+		return { ok: false, error: `Referência de PR inválida: '${opts.pr}'. Informe número ou URL http(s).` };
+	}
+
+	const rootDir = path.resolve(opts.rootDir);
+	const runner = opts.runCommand ?? defaultCommandRunner;
+
+	const viewRes = await runner(
+		"gh",
+		["pr", "view", prRef, "--json", "number,title,headRefName,url"],
+		rootDir,
+	);
+	if (!viewRes.ok) {
+		return {
+			ok: false,
+			error: `Falha ao consultar PR via 'gh' (verifique instalação e 'gh auth status'): ${viewRes.error}`,
+		};
+	}
+
+	let meta: { number?: number; title?: string; headRefName?: string; url?: string };
+	try {
+		meta = JSON.parse(viewRes.stdout) as { number?: number; title?: string; headRefName?: string; url?: string };
+	} catch {
+		return { ok: false, error: "Resposta JSON inválida de 'gh pr view'." };
+	}
+
+	const prNumber = typeof meta.number === "number" ? meta.number : undefined;
+	const branch = meta.headRefName?.trim();
+	if (!branch || !isValidBranchName(branch)) {
+		return { ok: false, error: `Branch de origem do PR inválida ou ausente: '${branch ?? ""}'.` };
+	}
+
+	const prUrl = typeof meta.url === "string" ? meta.url : undefined;
+	const floorName = opts.name?.trim() || (prNumber ? `PR #${prNumber}${meta.title ? ` ${meta.title}` : ""}` : meta.title || branch);
+
+	// Garante fetch da branch do PR sem alterar o HEAD do Ground
+	await runner("git", ["fetch", "origin", `${branch}:${branch}`], rootDir);
+	const existing = (await runGit(rootDir, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).ok;
+	if (!existing && prNumber) {
+		await runner("git", ["fetch", "origin", `pull/${prNumber}/head:${branch}`], rootDir);
+	}
+
+	const created = await createFloorWorktree({
+		rootDir,
+		name: floorName.slice(0, 64),
+		branch,
+		baseDir: opts.baseDir,
+	});
+	if (!created.ok || !created.floor) {
+		return created;
+	}
+
+	const floor: Floor = {
+		...created.floor,
+		...(prNumber !== undefined ? { prNumber } : {}),
+		...(prUrl ? { prUrl } : {}),
+	};
+
+	return {
+		ok: true,
+		floor,
+		message: `Floor '${floor.name}' criado para o PR #${prNumber ?? prRef}.`,
+	};
+}
+
+export async function getFloorPrChecks(
+	opts: FloorPrChecksOptions,
+): Promise<FloorPrChecksResult> {
+	const runner = opts.runCommand ?? defaultCommandRunner;
+	const prRef = opts.floor.prNumber !== undefined
+		? String(opts.floor.prNumber)
+		: opts.floor.prUrl || opts.floor.branch;
+	if (!prRef || prRef.startsWith("-")) {
+		return { ok: false, error: "Este floor não está associado a um PR ou branch válida." };
+	}
+
+	const cwd = opts.floor.dirPath || opts.rootDir;
+	const res = await runner(
+		"gh",
+		["pr", "checks", prRef, "--json", "name,state,bucket,link"],
+		cwd,
+	);
+	if (!res.ok) {
+		return {
+			ok: false,
+			prNumber: opts.floor.prNumber,
+			prUrl: opts.floor.prUrl,
+			error: `Falha ao consultar checks via 'gh' (verifique instalação e autenticação): ${res.error}`,
+		};
+	}
+
+	try {
+		const parsed = JSON.parse(res.stdout) as Array<{ name: string; state: string; bucket?: string; link?: string }>;
+		return {
+			ok: true,
+			prNumber: opts.floor.prNumber,
+			prUrl: opts.floor.prUrl,
+			checks: Array.isArray(parsed) ? parsed : [],
+			raw: res.stdout.trim(),
+		};
+	} catch {
+		return {
+			ok: true,
+			prNumber: opts.floor.prNumber,
+			prUrl: opts.floor.prUrl,
+			raw: res.stdout.trim(),
+		};
+	}
 }

@@ -11,8 +11,12 @@ export class MemoryTerminalDataSource implements ITerminalDataSource {
 	readonly written: Array<{ nodeId: string; data: string }> = [];
 	readonly resizes: Array<{ nodeId: string; cols: number; rows: number }> = [];
 	readonly killedNodeIds: string[] = [];
+	readonly pickedDirectoryRequests: Array<string | undefined> = [];
+	readonly pickedFilesRequests: Array<string | undefined> = [];
 	readonly replayByNode = new Map<string, string>();
 	nextStartError: string | null = null;
+	nextPickedDirectory: string | null | undefined = undefined;
+	nextPickedFiles: string[] = [];
 	#nextPid = 4000;
 	readonly #dataListeners = new Set<(ev: PtyDataEvent) => void>();
 	readonly #statusListeners = new Set<(ev: PtyStatusEvent) => void>();
@@ -60,6 +64,19 @@ export class MemoryTerminalDataSource implements ITerminalDataSource {
 		return () => {
 			this.#statusListeners.delete(cb);
 		};
+	}
+
+	async pickDirectory(defaultPath?: string): Promise<string | null> {
+		this.pickedDirectoryRequests.push(defaultPath);
+		if (this.nextPickedDirectory !== undefined) {
+			return this.nextPickedDirectory;
+		}
+		return defaultPath ?? null;
+	}
+
+	async pickFiles(defaultPath?: string): Promise<string[]> {
+		this.pickedFilesRequests.push(defaultPath);
+		return [...this.nextPickedFiles];
 	}
 
 	emitData(ev: PtyDataEvent): void {

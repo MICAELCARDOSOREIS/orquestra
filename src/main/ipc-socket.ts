@@ -46,8 +46,26 @@ import type {
 } from "../shared/types.ts";
 import { assertInsideAllowedRoots } from "./fs-git.ts";
 import {
+	androidHome,
+	androidKey,
+	androidLaunch,
+	androidLock,
+	androidRotate,
+	androidScreenshot,
+	androidShutdown,
+	androidSnapshot,
+	androidSwipe,
+	androidTap,
+	androidTerminate,
+	androidType,
+	listAndroidDevices,
+	type AndroidPortalOptions,
+} from "./android-portal.ts";
+import {
 	createFloorWorktree,
+	createPullRequestFloor,
 	deleteFloorWorktree,
+	getFloorPrChecks,
 	landFloorWorktree,
 } from "./git-floors.ts";
 import type { PtyManager } from "./pty-manager.ts";
@@ -75,6 +93,9 @@ const PORTAL_BRIDGE_VERBS = new Set([
 	"scroll",
 	"scrollintoview",
 	"select",
+	"selectall",
+	"drag",
+	"upload",
 	"check",
 	"uncheck",
 	"text",
@@ -90,6 +111,21 @@ const PORTAL_BRIDGE_VERBS = new Set([
 	"ua",
 	"logs-start",
 	"logs",
+]);
+const ANDROID_PORTAL_VERBS = new Set([
+	"tap",
+	"swipe",
+	"button",
+	"home",
+	"lock",
+	"launch",
+	"terminate",
+	"rotate",
+	"shutdown",
+	"a11y",
+	"snapshot",
+	"type",
+	"screenshot",
 ]);
 const ARRANGE_GAP = 32;
 
@@ -134,10 +170,13 @@ export interface IpcSocketServerDeps {
 	syncRoleFiles?: (workspaceRoot: string, role: AgentRole) => Promise<string>;
 	routineScheduler?: Pick<RoutineScheduler, "runNow">;
 	notify?: (title: string, body: string) => void | Promise<void>;
+	androidOptions?: AndroidPortalOptions;
 	floorOps?: {
 		create: typeof createFloorWorktree;
 		land: typeof landFloorWorktree;
 		delete: typeof deleteFloorWorktree;
+		createPr?: typeof createPullRequestFloor;
+		checks?: typeof getFloorPrChecks;
 	};
 }
 
@@ -474,6 +513,8 @@ export class IpcSocketServer {
 		create: typeof createFloorWorktree;
 		land: typeof landFloorWorktree;
 		delete: typeof deleteFloorWorktree;
+		createPr: typeof createPullRequestFloor;
+		checks: typeof getFloorPrChecks;
 	};
 	#server: net.Server | null = null;
 	readonly #connections = new Set<net.Socket>();
@@ -481,10 +522,12 @@ export class IpcSocketServer {
 
 	constructor(deps: IpcSocketServerDeps) {
 		this.#deps = deps;
-		this.#floorOps = deps.floorOps ?? {
-			create: createFloorWorktree,
-			land: landFloorWorktree,
-			delete: deleteFloorWorktree,
+		this.#floorOps = {
+			create: deps.floorOps?.create ?? createFloorWorktree,
+			land: deps.floorOps?.land ?? landFloorWorktree,
+			delete: deps.floorOps?.delete ?? deleteFloorWorktree,
+			createPr: deps.floorOps?.createPr ?? createPullRequestFloor,
+			checks: deps.floorOps?.checks ?? getFloorPrChecks,
 		};
 	}
 
@@ -591,7 +634,8 @@ export class IpcSocketServer {
 		const baseAction = action.includes(".") || action.includes(":") ? action.split(/[.:]/, 2)[0] ?? action : action;
 		const isLongRunning =
 			(baseAction === "ask" && !req.params?.noWait) ||
-			(baseAction === "portal" && Boolean(subaction && PORTAL_BRIDGE_VERBS.has(subaction)));
+			(baseAction === "portal" &&
+				Boolean(subaction && (PORTAL_BRIDGE_VERBS.has(subaction) || ANDROID_PORTAL_VERBS.has(subaction))));
 
 		// Requisições longas (ask síncrono e automação de portal) rodam fora da fila global
 		// para evitar deadlock quando o agente alvo chama orquestra list/note/say/ask.
@@ -1116,6 +1160,37 @@ export class IpcSocketServer {
 			return { id, ok: true, data: { nodeId: node.id, activeThread: node.activeThread ?? "blue", threads: summary } };
 		}
 
+		if (subaction === "attachment") {
+			const attRef = asString(params.attachment);
+			if (!attRef) {
+				return { id, ok: false, error: "Parâmetro 'attachment' é obrigatório." };
+			}
+			const lower = attRef.toLowerCase();
+			const allMsgs = Object.values(threads).flatMap((list) => list ?? []);
+			for (const msg of allMsgs) {
+				for (const att of msg.attachments ?? []) {
+					if (
+						att === attRef ||
+						path.basename(att).toLowerCase() === lower ||
+						att.toLowerCase().includes(lower)
+					) {
+						return {
+							id,
+							ok: true,
+							data: {
+								nodeId: node.id,
+								messageId: msg.id,
+								thread: msg.thread,
+								createdAt: msg.createdAt,
+								attachment: att,
+							},
+						};
+					}
+				}
+			}
+			return { id, ok: false, error: `Anexo '${attRef}' não encontrado no histórico.` };
+		}
+
 		let messages: ChatMessage[];
 		if (params.all) {
 			messages = Object.values(threads)
@@ -1126,9 +1201,40 @@ export class IpcSocketServer {
 			messages = [...(threads[thread] ?? [])];
 		}
 
-		const lastN = asNumber(params.last) ?? asNumber(params.turns);
-		if (lastN !== undefined && lastN > 0) {
-			messages = messages.slice(-Math.floor(lastN));
+		const fromRaw = asString(params.from);
+		if (fromRaw) {
+			const fromMs = Date.parse(fromRaw);
+			if (Number.isNaN(fromMs)) return { id, ok: false, error: `Data '--from' inválida: '${fromRaw}'.` };
+			messages = messages.filter((m) => Date.parse(m.createdAt) >= fromMs);
+		}
+		const toRaw = asString(params.to);
+		if (toRaw) {
+			const toMs = Date.parse(toRaw);
+			if (Number.isNaN(toMs)) return { id, ok: false, error: `Data '--to' inválida: '${toRaw}'.` };
+			messages = messages.filter((m) => Date.parse(m.createdAt) <= toMs);
+		}
+
+		const lastRaw = params.last;
+		const nowMs = Date.now();
+		if (typeof lastRaw === "string") {
+			const token = lastRaw.trim().toLowerCase();
+			if (token === "day") {
+				messages = messages.filter((m) => Date.parse(m.createdAt) >= nowMs - 86_400_000);
+			} else if (token === "week") {
+				messages = messages.filter((m) => Date.parse(m.createdAt) >= nowMs - 7 * 86_400_000);
+			} else if (token === "month") {
+				messages = messages.filter((m) => Date.parse(m.createdAt) >= nowMs - 30 * 86_400_000);
+			} else {
+				const parsed = Number(token);
+				if (Number.isFinite(parsed) && parsed > 0) {
+					messages = messages.slice(-Math.floor(parsed));
+				}
+			}
+		} else {
+			const lastN = asNumber(lastRaw) ?? asNumber(params.turns);
+			if (lastN !== undefined && lastN > 0) {
+				messages = messages.slice(-Math.floor(lastN));
+			}
 		}
 
 		return {
@@ -1445,7 +1551,8 @@ export class IpcSocketServer {
 		const targetRef = asString(params.target) ?? callerNodeId;
 		if (!targetRef) return { id, ok: false, error: "Parâmetro 'target' é obrigatório." };
 
-		const resolved = resolveNode(state, ws, targetRef);
+		const kindFilter = asString(params.kind) as CanvasNode["kind"] | undefined;
+		const resolved = resolveNode(state, ws, targetRef, kindFilter);
 		if (!resolved) return { id, ok: false, error: `Card '${targetRef}' não encontrado.` };
 
 		const node = resolved.node;
@@ -1453,6 +1560,17 @@ export class IpcSocketServer {
 		if (newName) {
 			node.name = newName;
 			if (node.kind === "note") node.pinnedName = true;
+		}
+		if (params.connector) {
+			const edge = resolved.workspace.edges.find((e) => e.fromId === node.id || e.toId === node.id);
+			if (edge) {
+				const peerId = edge.fromId === node.id ? edge.toId : edge.fromId;
+				const peer = resolved.workspace.nodes.find((n) => n.id === peerId);
+				if (peer) {
+					node.x = peer.x + peer.width + ARRANGE_GAP;
+					node.y = Math.round(peer.y + (peer.height - node.height) / 2);
+				}
+			}
 		}
 		const sizeStr = asString(params.size);
 		if (sizeStr) {
@@ -1727,15 +1845,36 @@ export class IpcSocketServer {
 		params: Record<string, unknown>,
 		callerNodeId?: string,
 	): Promise<IpcResponse> {
+		if (subaction === "devices") {
+			const devices = await listAndroidDevices(this.#deps.androidOptions);
+			return { id, ok: true, data: { devices } };
+		}
+
 		const state = await this.#deps.getState();
 		const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
 		if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
 
 		if (subaction === "create") {
+			const simulatorId = asString(params.simulator) ?? asString(params.simulatorId);
 			const rawUrl = asString(params.url);
-			if (!rawUrl) return { id, ok: false, error: "Parâmetro 'url' é obrigatório." };
-			const normalized = normalizePortalUrl(rawUrl);
-			if (!normalized.ok) return { id, ok: false, error: normalized.error };
+			let resolvedUrl = "about:blank";
+			if (rawUrl) {
+				const normalized = normalizePortalUrl(rawUrl);
+				if (!normalized.ok) return { id, ok: false, error: normalized.error };
+				resolvedUrl = normalized.url;
+			} else if (!simulatorId) {
+				return { id, ok: false, error: "Parâmetro 'url' (ou '--simulator <id>') é obrigatório." };
+			}
+
+			const proxyPasswordEnv = asString(params.proxyPasswordEnv);
+			if (proxyPasswordEnv) {
+				if (!/^[A-Z_][A-Z0-9_]*$/i.test(proxyPasswordEnv)) {
+					return { id, ok: false, error: `Nome de variável '--proxy-password-env' inválido: '${proxyPasswordEnv}'.` };
+				}
+				if (!process.env[proxyPasswordEnv]) {
+					return { id, ok: false, error: `Variável de ambiente '${proxyPasswordEnv}' não está definida.` };
+				}
+			}
 
 			const floor = resolveFloor(ws, asString(params.floorId));
 			const pos = findFreePosition(ws.nodes, DEFAULT_PORTAL_WIDTH, DEFAULT_PORTAL_HEIGHT, ws.viewport, 1280, 760);
@@ -1746,11 +1885,14 @@ export class IpcSocketServer {
 				id: makeId("portal"),
 				kind: "portal",
 				floorId: floor?.id ?? ws.activeFloorId,
-				name: asString(params.name) ?? new URL(normalized.url).hostname,
-				url: normalized.url,
+				name: asString(params.name) ?? (simulatorId ? `Android ${simulatorId}` : new URL(resolvedUrl).hostname),
+				url: resolvedUrl,
+				...(simulatorId ? { simulatorId } : {}),
 				...(asString(params.partition) ? { partition: asString(params.partition) } : {}),
 				...(asString(params.userAgent) ? { userAgent: asString(params.userAgent) } : {}),
 				...(asString(params.proxy) ? { proxy: asString(params.proxy) } : {}),
+				...(asString(params.proxyBypass) ? { proxyBypass: asString(params.proxyBypass) } : {}),
+				...(params.proxyAllowDirect !== undefined ? { proxyAllowDirect: Boolean(params.proxyAllowDirect) } : {}),
 				...(asString(params.stackName) ? { stackName: asString(params.stackName) } : {}),
 				x: asNumber(params.x) ?? pos.x,
 				y: asNumber(params.y) ?? pos.y,
@@ -1765,7 +1907,7 @@ export class IpcSocketServer {
 			}
 			ws.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
-			return { id, ok: true, data: { node: portal } };
+			return { id, ok: true, data: { node: portal, ...(proxyPasswordEnv ? { proxyPasswordEnvSet: true } : {}) } };
 		}
 
 		if (subaction === "close" && params.stack) {
@@ -1856,12 +1998,26 @@ export class IpcSocketServer {
 				if (!normalized.ok) return { id, ok: false, error: normalized.error };
 				portal.url = normalized.url;
 			}
+			const proxyPasswordEnv = asString(params.proxyPasswordEnv);
+			if (proxyPasswordEnv) {
+				if (!/^[A-Z_][A-Z0-9_]*$/i.test(proxyPasswordEnv)) {
+					return { id, ok: false, error: `Nome de variável '--proxy-password-env' inválido: '${proxyPasswordEnv}'.` };
+				}
+				if (!process.env[proxyPasswordEnv]) {
+					return { id, ok: false, error: `Variável de ambiente '${proxyPasswordEnv}' não está definida.` };
+				}
+			}
 			if (params.proxy !== undefined) portal.proxy = asString(params.proxy);
+			if (params.proxyBypass !== undefined) portal.proxyBypass = asString(params.proxyBypass);
+			if (params.proxyAllowDirect !== undefined) portal.proxyAllowDirect = Boolean(params.proxyAllowDirect);
 			if (params.userAgent !== undefined) portal.userAgent = asString(params.userAgent);
+			if (params.simulator !== undefined || params.simulatorId !== undefined) {
+				portal.simulatorId = asString(params.simulator) ?? asString(params.simulatorId);
+			}
 			if (params.name !== undefined && asString(params.name)) portal.name = asString(params.name)!;
 			resolved.workspace.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
-			return { id, ok: true, data: { node: portal } };
+			return { id, ok: true, data: { node: portal, ...(proxyPasswordEnv ? { proxyPasswordEnvSet: true } : {}) } };
 		}
 
 		if (subaction === "close") {
@@ -1872,6 +2028,80 @@ export class IpcSocketServer {
 			resolved.workspace.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
 			return { id, ok: true, data: { closedId: portal.id, name: portal.name } };
+		}
+
+		if (subaction && portal.simulatorId && ANDROID_PORTAL_VERBS.has(subaction)) {
+			const dev = portal.simulatorId;
+			const argsList = Array.isArray(params.args) ? params.args.map(String) : [];
+			const opts = this.#deps.androidOptions;
+			switch (subaction) {
+				case "snapshot":
+				case "a11y": {
+					const snap = await androidSnapshot(dev, opts);
+					return { id, ok: true, data: { deviceId: dev, elements: snap.elements } };
+				}
+				case "tap": {
+					const x = asNumber(params.x) ?? Number(argsList[0]);
+					const y = asNumber(params.y) ?? Number(argsList[1]);
+					if (!Number.isFinite(x) || !Number.isFinite(y)) {
+						return { id, ok: false, error: "Informe coordenadas x e y válidas para tap." };
+					}
+					await androidTap(dev, x, y, opts);
+					return { id, ok: true, data: { deviceId: dev, x, y } };
+				}
+				case "swipe": {
+					const x1 = asNumber(params.x1) ?? Number(argsList[0]);
+					const y1 = asNumber(params.y1) ?? Number(argsList[1]);
+					const x2 = asNumber(params.x2) ?? Number(argsList[2]);
+					const y2 = asNumber(params.y2) ?? Number(argsList[3]);
+					const ms = asNumber(params.ms) ?? (argsList[4] ? Number(argsList[4]) : 250);
+					if (![x1, y1, x2, y2].every((n) => Number.isFinite(n))) {
+						return { id, ok: false, error: "Informe x1 y1 x2 y2 válidos para swipe." };
+					}
+					await androidSwipe(dev, x1, y1, x2, y2, ms, opts);
+					return { id, ok: true, data: { deviceId: dev, x1, y1, x2, y2, ms } };
+				}
+				case "button": {
+					const key = asString(params.key) ?? argsList[0] ?? "back";
+					await androidKey(dev, key, opts);
+					return { id, ok: true, data: { deviceId: dev, key } };
+				}
+				case "home":
+					await androidHome(dev, opts);
+					return { id, ok: true, data: { deviceId: dev, action: "home" } };
+				case "lock":
+					await androidLock(dev, opts);
+					return { id, ok: true, data: { deviceId: dev, action: "lock" } };
+				case "type": {
+					const text = asRawString(params.text) ?? asRawString(params.value) ?? argsList.join(" ");
+					await androidType(dev, text, opts);
+					return { id, ok: true, data: { deviceId: dev, typed: text.length } };
+				}
+				case "launch": {
+					const pkg = asString(params.packageName) ?? argsList[0];
+					if (!pkg) return { id, ok: false, error: "Informe o nome do pacote Android." };
+					await androidLaunch(dev, pkg, opts);
+					return { id, ok: true, data: { deviceId: dev, packageName: pkg } };
+				}
+				case "terminate": {
+					const pkg = asString(params.packageName) ?? argsList[0];
+					if (!pkg) return { id, ok: false, error: "Informe o nome do pacote Android." };
+					await androidTerminate(dev, pkg, opts);
+					return { id, ok: true, data: { deviceId: dev, packageName: pkg } };
+				}
+				case "rotate": {
+					const orientation = asString(params.orientation) ?? argsList[0] ?? "portrait";
+					await androidRotate(dev, orientation, opts);
+					return { id, ok: true, data: { deviceId: dev, orientation } };
+				}
+				case "screenshot": {
+					const imageBase64 = await androidScreenshot(dev, opts);
+					return { id, ok: true, data: { deviceId: dev, format: "png", base64: imageBase64 } };
+				}
+				case "shutdown":
+					await androidShutdown(dev, opts);
+					return { id, ok: true, data: { deviceId: dev, action: "shutdown" } };
+			}
 		}
 
 		if (subaction && PORTAL_BRIDGE_VERBS.has(subaction)) {
@@ -2130,31 +2360,80 @@ export class IpcSocketServer {
 		}
 
 		if (subaction === "create") {
-			const name = asString(params.name);
-			if (!name) return { id, ok: false, error: "Parâmetro 'name' do floor é obrigatório." };
-			const res = await this.#floorOps.create({
-				rootDir: ws.rootDir,
-				name,
-				branch: asString(params.branch),
-				existingBranch: asBoolean(params.existingBranch),
-				noGit: asBoolean(params.noGit),
-				copyMode: asBoolean(params.copyMode),
-				dirPath: asString(params.dirPath),
-			});
+			const prRef = asString(params.pr) ?? (asNumber(params.pr) !== undefined ? String(params.pr) : undefined);
+			let res;
+			if (prRef) {
+				res = await this.#floorOps.createPr({
+					rootDir: ws.rootDir,
+					pr: prRef,
+					name: asString(params.name),
+				});
+			} else {
+				const name = asString(params.name);
+				if (!name) return { id, ok: false, error: "Parâmetro 'name' do floor é obrigatório." };
+				res = await this.#floorOps.create({
+					rootDir: ws.rootDir,
+					name,
+					branch: asString(params.branch),
+					existingBranch: asBoolean(params.existingBranch),
+					noGit: asBoolean(params.noGit),
+					copyMode: asBoolean(params.copyMode),
+					dirPath: asString(params.dirPath),
+				});
+			}
 			if (!res.ok || !res.floor) {
 				return { id, ok: false, error: res.error ?? "Falha ao criar floor." };
 			}
 			ws.floors.push(res.floor);
+
+			let appliedPartitura: string | undefined;
+			const partituraRef = asString(params.partitura);
+			if (partituraRef) {
+				const tpl = state.partituras.find(
+					(p) => p.id === partituraRef || p.name.toLowerCase() === partituraRef.toLowerCase(),
+				);
+				if (tpl) {
+					appliedPartitura = tpl.name;
+					const idByKey = new Map<string, string>();
+					let z = nextZIndex(ws.nodes);
+					for (const item of tpl.nodes) {
+						const { templateKey, ...rest } = item;
+						const newId = makeId(rest.kind === "terminal" ? "term" : rest.kind);
+						idByKey.set(templateKey, newId);
+						ws.nodes.push({ ...rest, id: newId, floorId: res.floor.id, zIndex: z++ } as CanvasNode);
+					}
+					for (const edgeTpl of tpl.edges) {
+						const a = idByKey.get(edgeTpl.fromKey);
+						const b = idByKey.get(edgeTpl.toKey);
+						if (a && b && a !== b) addEdgeIfMissing(ws, a, b);
+					}
+				}
+			}
+
 			if (asBoolean(params.activate)) {
 				ws.activeFloorId = res.floor.id;
 			}
 			ws.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
-			return { id, ok: true, data: { floor: res.floor, message: res.message } };
+			return {
+				id,
+				ok: true,
+				data: { floor: res.floor, message: res.message, ...(appliedPartitura ? { appliedPartitura } : {}) },
+			};
 		}
 
 		const floor = resolveFloor(ws, asString(params.target));
 		if (!floor) return { id, ok: false, error: "Floor não encontrado." };
+
+		if (subaction === "checks") {
+			const checksRes = await this.#floorOps.checks({ rootDir: ws.rootDir, floor });
+			return {
+				id,
+				ok: checksRes.ok,
+				data: checksRes,
+				...(checksRes.error ? { error: checksRes.error } : {}),
+			};
+		}
 
 		if (subaction === "set-dir") {
 			const dirPath = asString(params.dirPath);
@@ -2176,6 +2455,7 @@ export class IpcSocketServer {
 				}
 			}
 			floor.unloaded = true;
+			floor.asleepReason = params.keepUnloaded ? "kept_unloaded" : "asleep";
 			ws.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
 			return { id, ok: true, data: { floor, unloadedCount } };
@@ -2183,6 +2463,7 @@ export class IpcSocketServer {
 
 		if (subaction === "load") {
 			floor.unloaded = false;
+			floor.asleepReason = undefined;
 			if (asBoolean(params.activate)) ws.activeFloorId = floor.id;
 			ws.updatedAt = new Date().toISOString();
 			await this.#deps.saveState(state);
