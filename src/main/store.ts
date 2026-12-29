@@ -65,6 +65,7 @@ export function createDefaultState(homeDir: string): AppState {
 	return {
 		schemaVersion: 2,
 		revision: 1,
+		primaryCliId: null,
 		activeSpaceId: spaceId,
 		activeWorkspaceId: workspaceId,
 		spaces: [
@@ -118,10 +119,14 @@ export function createDefaultState(homeDir: string): AppState {
 function sanitizeViewport(raw: unknown): Viewport {
 	if (!raw || typeof raw !== "object") return { x: 160, y: 120, zoom: 1 };
 	const v = raw as Record<string, unknown>;
+	const limits: [number,number] | undefined = Array.isArray(v.limits) &&
+		Number.isFinite(v.limits[0]) && Number.isFinite(v.limits[1])
+		? [Math.max(.25,Math.min(1,v.limits[0])),Math.max(1,Math.min(2,v.limits[1]))] : undefined;
 	return {
+		...(limits ? {limits} : {}),
 		x: typeof v.x === "number" && Number.isFinite(v.x) ? v.x : 160,
 		y: typeof v.y === "number" && Number.isFinite(v.y) ? v.y : 120,
-		zoom: clampZoom(typeof v.zoom === "number" ? v.zoom : 1),
+		zoom: clampZoom(typeof v.zoom === "number" ? v.zoom : 1, limits),
 	};
 }
 
@@ -251,6 +256,7 @@ function sanitizeNode(
 	if (n.kind === "note") {
 		return {
 			id: n.id,
+			...(n.positionLocked === true ? {positionLocked:true} : {}),
 			kind: "note",
 			floorId,
 			stackName,
@@ -281,6 +287,7 @@ function sanitizeNode(
 	if (n.kind === "portal") {
 		return {
 			id: n.id,
+			...(n.positionLocked === true ? {positionLocked:true} : {}),
 			kind: "portal",
 			floorId,
 			stackName,
@@ -319,6 +326,7 @@ function sanitizeNode(
 	if (n.kind === "files") {
 		return {
 			id: n.id,
+			...(n.positionLocked === true ? {positionLocked:true} : {}),
 			kind: "files",
 			floorId,
 			stackName,
@@ -347,6 +355,7 @@ function sanitizeNode(
 	if (n.kind === "text") {
 		return {
 			id: n.id,
+			...(n.positionLocked === true ? {positionLocked:true} : {}),
 			kind: "text",
 			floorId,
 			stackName,
@@ -380,6 +389,7 @@ function sanitizeNode(
 
 	return {
 		id: n.id,
+		...(n.positionLocked === true ? {positionLocked:true} : {}),
 		kind: "terminal",
 		floorId,
 		stackName,
@@ -395,6 +405,9 @@ function sanitizeNode(
 				? n.lastSessionId.trim()
 				: undefined,
 		maestro: Boolean(n.maestro),
+		monitorActivity: n.monitorActivity === true,
+		terminalFont: typeof n.terminalFont === "number" && Number.isFinite(n.terminalFont)
+			? Math.max(10, Math.min(32, n.terminalFont)) : undefined,
 		chatMode: Boolean(n.chatMode),
 		activeThread,
 		threads: sanitizeThreads(n.threads),
@@ -765,14 +778,18 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 			? data.activeSpaceId
 			: activeWorkspace.spaceId;
 
+	const presets = sanitizePresets(data.presets, fallback.presets);
 	return {
 		schemaVersion: 2,
+		...(data.primaryCliId === null ? { primaryCliId: null } :
+			typeof data.primaryCliId === "string" && presets.some(p => p.id === data.primaryCliId)
+				? { primaryCliId: data.primaryCliId } : {}),
 		revision: typeof data.revision === "number" && Number.isInteger(data.revision) && data.revision > 0 ? data.revision : 1,
 		activeSpaceId,
 		activeWorkspaceId,
 		spaces: validSpaces,
 		workspaces: validWorkspaces,
-		presets: sanitizePresets(data.presets, fallback.presets),
+		presets,
 		roles: sanitizeRoles(data.roles, workspaceIds),
 		routines: sanitizeRoutines(data.routines, workspaceIds),
 		partituras: sanitizePartituras(data.partituras, workspaceIds),

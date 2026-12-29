@@ -1,4 +1,5 @@
 export interface Viewport {
+	limits?: [number, number];
 	x: number;
 	y: number;
 	zoom: number;
@@ -116,6 +117,7 @@ export interface ChatMessage {
 }
 
 interface BaseNode {
+	positionLocked?: boolean;
 	id: string;
 	name: string;
 	floorId?: string;
@@ -129,7 +131,12 @@ interface BaseNode {
 	accent: string;
 }
 
+export type TerminalBounds = Pick<TerminalNode, "x" | "y" | "width" | "height">;
+export type TerminalOptions = { bounds?: TerminalBounds } & Partial<Pick<TerminalNode, "name" | "cwd" | "accent" | "maestro" | "monitorActivity" | "terminalFont" | "roleId" | "account" | "chatMode">>;
+
 export interface TerminalNode extends BaseNode {
+	monitorActivity?: boolean;
+	terminalFont?: number;
 	kind: "terminal";
 	preset: TerminalPresetId;
 	command: string;
@@ -300,6 +307,8 @@ export interface Space {
 }
 
 export interface AppState {
+	/** null aguarda a primeira escolha. Perfis antigos não têm este campo. */
+	primaryCliId?: string | null;
 	schemaVersion: 2;
 	revision?: number;
 	activeSpaceId: string;

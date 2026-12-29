@@ -1,5 +1,66 @@
 import type { AppState } from "./types.ts";
 
+export interface StorageReader {
+	getItem(key: string): string | null;
+}
+
+export interface StorageRemover {
+	removeItem(key: string): void;
+}
+
+export const NOTE_PREF_PREFIXES = [
+	"note-preview:",
+	"note-size:",
+	"note-family:",
+	"note-mono:",
+] as const;
+
+/**
+ * Retorna as quatro chaves de preferência local associadas a uma nota,
+ * preservando os prefixos históricos gravados em `localStorage`.
+ */
+export function getNotePrefKeys(noteId: string): [string, string, string, string] {
+	return [
+		`${NOTE_PREF_PREFIXES[0]}${noteId}`,
+		`${NOTE_PREF_PREFIXES[1]}${noteId}`,
+		`${NOTE_PREF_PREFIXES[2]}${noteId}`,
+		`${NOTE_PREF_PREFIXES[3]}${noteId}`,
+	];
+}
+
+/**
+ * Remove com segurança todas as chaves de preferência das notas informadas.
+ */
+export function removeNotePrefs(storage: StorageRemover, noteIds: readonly string[]): void {
+	if (!storage || noteIds.length === 0) return;
+	for (const noteId of noteIds) {
+		if (!noteId) continue;
+		for (const key of getNotePrefKeys(noteId)) {
+			try {
+				storage.removeItem(key);
+			} catch {
+				// Ignora falha de acesso ao storage (ex.: contexto restrito ou indisponível).
+			}
+		}
+	}
+}
+
+/**
+ * Lê e desserializa um valor JSON do storage, devolvendo `fallback` se a chave
+ * não existir, o JSON estiver corrompido ou o storage lançar erro.
+ */
+export function safeReadStorageJson<T>(storage: StorageReader, key: string, fallback: T): T {
+	try {
+		const raw = storage.getItem(key);
+		if (raw === null) return fallback;
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed === null || parsed === undefined) return fallback;
+		return parsed as T;
+	} catch {
+		return fallback;
+	}
+}
+
 export const defaults = {
 	confirmExit: false,
 	tray: false,
