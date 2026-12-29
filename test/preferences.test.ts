@@ -2,12 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createDefaultState } from "../src/main/store.ts";
 import {
+	CANVAS_PREF_KEYS,
 	NOTE_PREF_PREFIXES,
 	changes,
 	defaults,
 	getNotePrefKeys,
 	removeNotePrefs,
+	safeReadStorageBool,
 	safeReadStorageJson,
+	safeReadStorageNumber,
+	safeReadStorageString,
+	safeWriteStorage,
 	sanitizePreferences,
 } from "../src/shared/preferences.ts";
 
@@ -174,4 +179,58 @@ test("safeReadStorageJson lê JSON válido e devolve fallback em erro ou conteú
 		},
 	};
 	assert.deepEqual(safeReadStorageJson(failingStorage, "qualquer", fallback), fallback);
+});
+
+test("Helpers de preferências do canvas preservam chaves e tratam valores inválidos/erros", () => {
+	assert.equal(CANVAS_PREF_KEYS.layout, "orquestra.layout");
+	assert.equal(CANVAS_PREF_KEYS.composer, "orquestra.composer");
+	assert.equal(CANVAS_PREF_KEYS.font, "orquestra.font");
+
+	const data = new Map<string, string>([
+		["str", "antigravity"],
+		["b-true", "true"],
+		["b-false", "false"],
+		["b-invalid", "talvez"],
+		["num-ok", "12.5"],
+		["num-low", "2"],
+		["num-high", "99"],
+		["num-nan", "abc"],
+		["num-empty", "   "],
+	]);
+	const storage = {
+		getItem: (k: string) => data.get(k) ?? null,
+		setItem: (k: string, v: string) => {
+			data.set(k, v);
+		},
+	};
+
+	assert.equal(safeReadStorageString(storage, "str", "code"), "antigravity");
+	assert.equal(safeReadStorageString(storage, "missing", "code"), "code");
+
+	assert.equal(safeReadStorageBool(storage, "b-true", false), true);
+	assert.equal(safeReadStorageBool(storage, "b-false", true), false);
+	assert.equal(safeReadStorageBool(storage, "b-invalid", true), true);
+	assert.equal(safeReadStorageBool(storage, "missing", false), false);
+
+	assert.equal(safeReadStorageNumber(storage, "num-ok", 16, 10, 24), 12.5);
+	assert.equal(safeReadStorageNumber(storage, "num-low", 16, 10, 24), 10);
+	assert.equal(safeReadStorageNumber(storage, "num-high", 16, 10, 24), 24);
+	assert.equal(safeReadStorageNumber(storage, "num-nan", 16, 10, 24), 16);
+	assert.equal(safeReadStorageNumber(storage, "num-empty", 16, 10, 24), 16);
+
+	safeWriteStorage(storage, "saved", "ok");
+	assert.equal(data.get("saved"), "ok");
+
+	const failing = {
+		getItem: () => {
+			throw new Error("Sem acesso");
+		},
+		setItem: () => {
+			throw new Error("Cota excedida");
+		},
+	};
+	assert.equal(safeReadStorageString(failing, "k", "code"), "code");
+	assert.equal(safeReadStorageBool(failing, "k", true), true);
+	assert.equal(safeReadStorageNumber(failing, "k", 16, 10, 24), 16);
+	assert.doesNotThrow(() => safeWriteStorage(failing, "k", "v"));
 });

@@ -1,5 +1,12 @@
 import { CanvasControls, type useCanvasPreferences, type Mode } from "./CanvasControls.tsx";
 import { snapshot, tile, splitBox, neighborCard, type Direction, type Edge, type Layout } from "../../../shared/layout.ts";
+import {
+	CANVAS_PREF_KEYS,
+	safeReadStorageBool,
+	safeReadStorageNumber,
+	safeReadStorageString,
+	safeWriteStorage,
+} from "../../../shared/preferences.ts";
 import { GripVertical, PanelsTopLeft } from "lucide-react";
 import type { TerminalNode } from "../../../shared/types.ts";
 import { ChoiceField } from "./ChoiceField.tsx";
@@ -303,28 +310,31 @@ export function Canvas({
 	const [page, setPage] = useState("Canvas");
 	const [query,setQuery] = useState("");
 	const matches = categories.filter(([name,,terms]) => searchable(name+" "+terms).includes(searchable(query)));
-	const [contrast,setContrast] = useState(()=>localStorage.getItem("orquestra.contrast")==="true");
-	const [reduced,setReduced] = useState(()=>localStorage.getItem("orquestra.reduced")==="true");
+	const [contrast,setContrast] = useState(()=>safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.contrast, false));
+	const [reduced,setReduced] = useState(()=>safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.reduced, false));
 	useEffect(()=>{
 		document.documentElement.classList.toggle("high-contrast",contrast);
 		document.documentElement.classList.toggle("reduce-motion",reduced);
-		localStorage.setItem("orquestra.contrast",String(contrast));
-		localStorage.setItem("orquestra.reduced",String(reduced));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.contrast, String(contrast));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.reduced, String(reduced));
 	},[contrast,reduced]);
-	const [grid,setGrid]=useState(()=>localStorage.getItem("orquestra.grid") === "true");
-	const [showMinimap, setShowMinimap] = useState(() => localStorage.getItem("orquestra.minimap") === "true");
-	const [focusHover, setFocusHover] = useState(() => localStorage.getItem("orquestra.hover") === "true");
-	const [rightPan, setRightPan] = useState(() => localStorage.getItem("orquestra.pan") === "true");
-	const [zoomDelta, setZoomDelta] = useState(() => Math.max(5, Math.min(15, Number(localStorage.getItem("orquestra.zoom")) || 10)));
-	const [fontSize, setFontSize] = useState(() => Number(localStorage.getItem("orquestra.font")) || 16);
-	const [cursorBlink, setCursorBlink] = useState(() => localStorage.getItem("orquestra.blink") !== "false");
+	const [grid,setGrid]=useState(()=>safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.grid, false));
+	const [showMinimap, setShowMinimap] = useState(() => safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.minimap, false));
+	const [focusHover, setFocusHover] = useState(() => safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.hover, false));
+	const [rightPan, setRightPan] = useState(() => safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.pan, false));
+	const [zoomDelta, setZoomDelta] = useState(() => safeReadStorageNumber(window.localStorage, CANVAS_PREF_KEYS.zoom, 10, 5, 15));
+	const [fontSize, setFontSize] = useState(() => safeReadStorageNumber(window.localStorage, CANVAS_PREF_KEYS.font, 16, 10, 24));
+	const [cursorBlink, setCursorBlink] = useState(() => safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.blink, true));
 	useEffect(() => {
-		for (const [key,value] of Object.entries({minimap:showMinimap, hover:focusHover, pan:rightPan, zoom:zoomDelta, font:fontSize, blink:cursorBlink})) {
-			localStorage.setItem("orquestra." + key, String(value));
-		}
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.minimap, String(showMinimap));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.hover, String(focusHover));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.pan, String(rightPan));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.zoom, String(zoomDelta));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.font, String(fontSize));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.blink, String(cursorBlink));
 	}, [showMinimap, focusHover, rightPan, zoomDelta, fontSize, cursorBlink]);
-	const [showComposer, setShowComposer] = useState(() => localStorage.getItem("orquestra.composer") !== "false");
-	useEffect(() => { localStorage.setItem("orquestra.composer", String(showComposer)); }, [showComposer]);
+	const [showComposer, setShowComposer] = useState(() => safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.composer, true));
+	useEffect(() => { safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.composer, String(showComposer)); }, [showComposer]);
 	const [connectFromId, setConnectFromId] = useState<string | null>(null);
 	const draftCable = useRef<SVGPathElement>(null);
 	const [connectMode, setConnectMode] = useState(false);
@@ -351,12 +361,12 @@ export function Canvas({
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [activeStackTab, setActiveStackTab] = useState<Record<string, string>>({});
 	const [selectedMultiIds, setSelectedMultiIds] = useState<string[]>([]);
-	const [miniSidebar, setMiniSidebar] = useState(() => localStorage.getItem("orquestra.miniSidebar") === "true");
+	const [miniSidebar, setMiniSidebar] = useState(() => safeReadStorageBool(window.localStorage, CANVAS_PREF_KEYS.miniSidebar, false));
 	const [extraActions, setExtraActions] = useState(false);
 	const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
 	const [editorMenuOpen, setEditorMenuOpen] = useState(false);
 	const [editor, setEditor] = useState<"code" | "antigravity">(() =>
-		localStorage.getItem("orquestra.editor") === "antigravity" ? "antigravity" : "code");
+		safeReadStorageString(window.localStorage, CANVAS_PREF_KEYS.editor, "code") === "antigravity" ? "antigravity" : "code");
 	const [editorError, setEditorError] = useState(false);
 	const editorLabel = editor === "code" ? "VS Code" : "Antigravity";
 	const settings = useRef<HTMLDialogElement>(null);
@@ -409,7 +419,7 @@ export function Canvas({
 		} else if (prefToggleSignal.key === "grid") {
 			const next = !grid;
 			setGrid(next);
-			localStorage.setItem("orquestra.grid", String(next));
+			safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.grid, String(next));
 			onNotify?.({ kind: "info", message: next ? "Grade de pontos exibida." : "Grade de pontos oculta." });
 		} else if (prefToggleSignal.key === "minimap") {
 			const next = !showMinimap;
@@ -1706,7 +1716,7 @@ export function Canvas({
 								</button>
 								<button type="button" role="menuitemcheckbox" aria-checked={miniSidebar} className="hud-submenu-item"
 									onClick={() => {
-										localStorage.setItem("orquestra.miniSidebar", String(!miniSidebar));
+										safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.miniSidebar, String(!miniSidebar));
 										setMiniSidebar(!miniSidebar);
 										setCanvasMenuOpen(false);
 										if (!miniSidebar && !sidebarCollapsed) onToggleSidebar();
@@ -1917,7 +1927,7 @@ export function Canvas({
 						{editorError && <div role="alert" className="hud-submenu-meta">Não foi possível abrir o editor. Verifique a instalação e a pasta.</div>}
 						{(["code","antigravity"] as const).map(id => (
 							<button type="button" role="menuitemradio" aria-checked={editor === id} key={id} className="hud-submenu-item"
-								onClick={() => {setEditor(id); localStorage.setItem("orquestra.editor", id); setEditorError(false); setEditorMenuOpen(false);}}>
+								onClick={() => {setEditor(id); safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.editor, id); setEditorError(false); setEditorMenuOpen(false);}}>
 								<Code2 size={14}/> {id === "code" ? "Visual Studio Code" : "Antigravity"}
 								{editor === id && <span className="hud-submenu-shortcut">✓</span>}
 							</button>
@@ -1995,8 +2005,8 @@ export function Canvas({
 				<label><input type="checkbox" checked={rightPan} onChange={() => setRightPan(v => !v)}/> Mover a câmera com o botão direito</label>
 				<label>Passo do zoom <input type="range" aria-valuetext={zoomDelta+"%"} min="5" max="15" step="5" value={zoomDelta} onChange={e => setZoomDelta(Number(e.target.value))}/>{zoomDelta}%</label>
 				<div className="settings-label">Visualização</div>
-				<label><input type="checkbox" checked={grid} onChange={e=>{setGrid(e.target.checked);localStorage.setItem("orquestra.grid",String(e.target.checked));}}/> Exibir grade de pontos</label>
-				<label><input type="checkbox" checked={showComposer} onChange={() => setShowComposer(v => !v)}/> Mostrar campo de mensagem flutuante</label>
+				<label><input type="checkbox" checked={grid} onChange={e=>{setGrid(e.target.checked);safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.grid, String(e.target.checked));}}/> Exibir grade de pontos</label>
+				<label><input type="checkbox" checked={showComposer} onChange={() => setShowComposer(v => !v)}/> Mostrar campo de mensagem</label>
 				<label><input type="checkbox" checked={showMinimap} onChange={() => setShowMinimap(v => !v)}/> Mostrar minimapa</label>
 				</>}
 				{page === "Terminal" && <>
@@ -3372,7 +3382,7 @@ export function Canvas({
 				duplicate={()=>{if(selectedNode?.kind==="terminal"){setControls(false);setDuplicate(selectedNode);setCustomOpen(true);}}}
 				layouts={()=>{setControls(false);onOpenPartituras();}}
 				group={selectedMultiIds.length>1 ? name=>{onCreateBand(name,selectedMultiIds);setControls(false);} : undefined}
-				grid={grid} toggleGrid={()=>{localStorage.setItem("orquestra.grid",String(!grid));setGrid(!grid);}}
+				grid={grid} toggleGrid={()=>{safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.grid, String(!grid));setGrid(!grid);}}
 				font={selectedNode?.kind==="terminal"?selectedNode.terminalFont??fontSize:fontSize}
 				changeFont={value=>selectedNode?.kind==="terminal" && onUpdateNode(selectedNode.id,{terminalFont:value})}/>}
 			{customOpen && <NewTerminal duplicate={duplicate} primaryCli={primaryCli} presets={availableProfiles} directory={activeDir} remote={remoteSpace}

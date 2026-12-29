@@ -1,5 +1,10 @@
 import { useState } from "react";
 import { Grid2X2, Hand, Magnet, Maximize2, Redo2, Undo2, Layers, Copy, Lock, Unlock, RotateCcw } from "lucide-react";
+import {
+	CANVAS_PREF_KEYS,
+	safeReadStorageJson,
+	safeWriteStorage,
+} from "../../../shared/preferences.ts";
 import type { CanvasNode } from "../../../shared/types.ts";
 import { ModalDialog } from "./ModalDialog.tsx";
 import "./CanvasControls.css";
@@ -12,12 +17,16 @@ export const defaults = {
 export type Preferences = typeof defaults;
 export function useCanvasPreferences() {
 	const [prefs,set] = useState<Preferences>(() => {
-		try { return {...defaults, ...JSON.parse(localStorage.getItem("orquestra.layout") || "{}")}; }
-		catch { return defaults; }
+		const saved = safeReadStorageJson<Partial<Preferences>>(
+			window.localStorage,
+			CANVAS_PREF_KEYS.layout,
+			{},
+		);
+		return { ...defaults, ...(typeof saved === "object" && saved !== null ? saved : {}) };
 	});
 	function update(patch:Partial<Preferences>) {
 		const next = {...prefs,...patch};
-		localStorage.setItem("orquestra.layout",JSON.stringify(next));
+		safeWriteStorage(window.localStorage, CANVAS_PREF_KEYS.layout, JSON.stringify(next));
 		set(next);
 	}
 	return {prefs,update};
