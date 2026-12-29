@@ -2,9 +2,12 @@ import {
 	AppWindow,
 	BookOpen,
 	Bot,
+	ChevronDown,
 	Clock,
 	Code2,
+	Copy,
 	Cpu,
+	Crown,
 	Eraser,
 	Folder,
 	GitBranch,
@@ -15,13 +18,17 @@ import {
 	Maximize2,
 	Menu,
 	MessageSquare,
+	MessageSquareText,
 	Minus,
 	MoreHorizontal,
 	MousePointer2,
+	Palette,
+	Paperclip,
 	PenTool,
 	Plus,
 	RotateCw,
 	SlidersHorizontal,
+	Smartphone,
 	Sparkles,
 	SquarePen,
 	StickyNote,
@@ -86,6 +93,9 @@ interface CanvasProps {
 	onOpenPartituras: () => void;
 	onOpenRoutines: () => void;
 	onOpenPresets: () => void;
+	onOpenPalette?: () => void;
+	onImportNoteFile?: () => void;
+	cliInfo?: { socketPath: string; cliPath: string } | null;
 	onSelectNode: (nodeId: string | null) => void;
 	onChangeViewport: (viewport: Viewport) => void;
 	onAddTerminal: (
@@ -162,6 +172,9 @@ export function Canvas({
 	onOpenPartituras,
 	onOpenRoutines,
 	onOpenPresets,
+	onOpenPalette,
+	onImportNoteFile,
+	cliInfo,
 	onSelectNode,
 	onChangeViewport,
 	onAddTerminal,
@@ -204,6 +217,11 @@ export function Canvas({
 	const [draftStroke, setDraftStroke] = useState<Array<{ x: number; y: number }> | null>(null);
 	const [activeStackTab, setActiveStackTab] = useState<Record<string, string>>({});
 	const [selectedMultiIds, setSelectedMultiIds] = useState<string[]>([]);
+	const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
+	const [cliMenuOpen, setCliMenuOpen] = useState(false);
+	const [portalMenuOpen, setPortalMenuOpen] = useState(false);
+	const [colorMenuOpen, setColorMenuOpen] = useState(false);
+	const [cliCopied, setCliCopied] = useState<string | null>(null);
 	const [marqueeBox, setMarqueeBox] = useState<{
 		x: number;
 		y: number;
@@ -328,6 +346,10 @@ export function Canvas({
 			}
 			if (e.key === "Escape") {
 				if (contextMenu) setContextMenu(null);
+				if (canvasMenuOpen) setCanvasMenuOpen(false);
+				if (cliMenuOpen) setCliMenuOpen(false);
+				if (portalMenuOpen) setPortalMenuOpen(false);
+				if (colorMenuOpen) setColorMenuOpen(false);
 				if (customOpen) setCustomOpen(false);
 				if (portalOpen) setPortalOpen(false);
 				if (confirmCloseId) setConfirmCloseId(null);
@@ -379,6 +401,10 @@ export function Canvas({
 	}, [
 		connectMode,
 		contextMenu,
+		canvasMenuOpen,
+		cliMenuOpen,
+		portalMenuOpen,
+		colorMenuOpen,
 		customOpen,
 		portalOpen,
 		confirmCloseId,
@@ -666,17 +692,120 @@ export function Canvas({
 					>
 						<Menu size={15} />
 					</button>
-					<button
-						type="button"
-						className="icon-btn"
-						title="Enquadrar todos os cards (Ctrl+Shift+F)"
-						aria-label="Enquadrar todos os cards"
-						onClick={() =>
-							onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height))
-						}
-					>
-						<MoreHorizontal size={15} />
-					</button>
+					<div className="hud-menu-anchor">
+						<button
+							type="button"
+							className={`icon-btn ${canvasMenuOpen ? "active" : ""}`}
+							title="Opções do canvas"
+							aria-label="Opções do canvas"
+							aria-expanded={canvasMenuOpen}
+							onClick={() => {
+								setCanvasMenuOpen((v) => !v);
+								setCliMenuOpen(false);
+								setPortalMenuOpen(false);
+								setColorMenuOpen(false);
+							}}
+						>
+							<MoreHorizontal size={15} />
+						</button>
+						{canvasMenuOpen && (
+							<div className="hud-submenu" role="menu" aria-label="Menu do canvas">
+								<div className="hud-submenu-header">Canvas</div>
+								<button
+									type="button"
+									className="hud-submenu-item"
+									onClick={() => {
+										setCanvasMenuOpen(false);
+										onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height));
+									}}
+								>
+									<Maximize2 size={13} />
+									<span>Enquadrar tudo</span>
+									<span className="hud-submenu-shortcut">Ctrl+Shift+F</span>
+								</button>
+								<button
+									type="button"
+									className="hud-submenu-item"
+									onClick={() => {
+										setCanvasMenuOpen(false);
+										onChangeViewport({ ...viewport, zoom: 1 });
+									}}
+								>
+									<span>Zoom 100%</span>
+									<span className="hud-submenu-shortcut">Ctrl+0</span>
+								</button>
+								{onOpenPalette && (
+									<button
+										type="button"
+										className="hud-submenu-item"
+										onClick={() => {
+											setCanvasMenuOpen(false);
+											onOpenPalette();
+										}}
+									>
+										<Sparkles size={13} />
+										<span>Paleta de comandos</span>
+										<span className="hud-submenu-shortcut">Ctrl+K</span>
+									</button>
+								)}
+								<div className="hud-submenu-divider" />
+								<button
+									type="button"
+									className="hud-submenu-item"
+									onClick={() => {
+										setCanvasMenuOpen(false);
+										setShowComposer((v) => !v);
+									}}
+								>
+									<MessageSquare size={13} />
+									<span>{showComposer ? "Ocultar composer" : "Mostrar composer"}</span>
+								</button>
+								<button
+									type="button"
+									className="hud-submenu-item"
+									onClick={() => {
+										setCanvasMenuOpen(false);
+										onToggleFloors();
+									}}
+								>
+									<Layers size={13} />
+									<span>Gerenciar Floors</span>
+								</button>
+								{terminalNodes.length >= 2 && (
+									<button
+										type="button"
+										className="hud-submenu-item"
+										onClick={() => {
+											setCanvasMenuOpen(false);
+											onCreateBand(
+												`Esquadrão ${visibleBands.length + 1}`,
+												terminalNodes.map((t) => t.id),
+											);
+										}}
+									>
+										<Users size={13} />
+										<span>Agrupar agentes em Band</span>
+									</button>
+								)}
+								{visibleDrawings.length > 0 && (
+									<>
+										<div className="hud-submenu-divider" />
+										<button
+											type="button"
+											className="hud-submenu-item danger"
+											onClick={() => {
+												setCanvasMenuOpen(false);
+												onClearDrawings();
+											}}
+										>
+											<Eraser size={13} />
+											<span>Limpar desenhos ({visibleDrawings.length})</span>
+										</button>
+									</>
+								)}
+							</div>
+						)}
+					</div>
 				</div>
 
 				{activeFloor && !activeFloor.isGround && (
@@ -718,6 +847,76 @@ export function Canvas({
 				>
 					<Clock size={15} />
 				</button>
+				<div className="hud-menu-anchor">
+					<button
+						type="button"
+						className={`icon-btn ${cliMenuOpen ? "active" : ""}`}
+						style={{ width: "auto", padding: "0 7px", gap: 2 }}
+						title="CLI & Socket IPC do Orquestra"
+						aria-label="Submenu CLI e Socket IPC"
+						aria-expanded={cliMenuOpen}
+						onClick={() => {
+							setCliMenuOpen((v) => !v);
+							setCanvasMenuOpen(false);
+							setPortalMenuOpen(false);
+							setColorMenuOpen(false);
+						}}
+					>
+						<TerminalIcon size={14} />
+						<ChevronDown size={11} />
+					</button>
+					{cliMenuOpen && (
+						<div className="hud-submenu align-right" role="menu" aria-label="Menu CLI e IPC">
+							<div className="hud-submenu-header">Orquestra CLI</div>
+							{cliInfo && (
+								<div className="hud-submenu-meta">
+									Socket: {cliInfo.socketPath}
+								</div>
+							)}
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									void navigator.clipboard?.writeText(
+										cliInfo ? `ORQUESTRA_SOCKET="${cliInfo.socketPath}" orquestra list` : "orquestra list",
+									);
+									setCliCopied("list");
+									window.setTimeout(() => setCliCopied(null), 1500);
+								}}
+							>
+								<Copy size={13} />
+								<span>{cliCopied === "list" ? "Copiado!" : "Copiar comando orquestra list"}</span>
+							</button>
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									void navigator.clipboard?.writeText(
+										cliInfo ? `ORQUESTRA_SOCKET="${cliInfo.socketPath}" orquestra debug` : "orquestra debug",
+									);
+									setCliCopied("debug");
+									window.setTimeout(() => setCliCopied(null), 1500);
+								}}
+							>
+								<TerminalIcon size={13} />
+								<span>{cliCopied === "debug" ? "Copiado!" : "Copiar comando orquestra debug"}</span>
+							</button>
+							<div className="hud-submenu-divider" />
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									setCliMenuOpen(false);
+									setCustomCmd("");
+									setCustomOpen(true);
+								}}
+							>
+								<Plus size={13} />
+								<span>Abrir comando personalizado…</span>
+							</button>
+						</div>
+					)}
+				</div>
 				<button
 					type="button"
 					className="icon-btn"
@@ -776,6 +975,17 @@ export function Canvas({
 					>
 						<Link2 size={15} />
 					</button>
+					{onImportNoteFile && (
+						<button
+							type="button"
+							className="icon-btn"
+							title="Importar arquivo (.md/.txt) como Nota vinculada"
+							aria-label="Importar arquivo como Nota"
+							onClick={onImportNoteFile}
+						>
+							<Paperclip size={15} />
+						</button>
+					)}
 					<button
 						type="button"
 						className="icon-btn"
@@ -785,15 +995,50 @@ export function Canvas({
 					>
 						<Folder size={15} />
 					</button>
-					<button
-						type="button"
-						className="icon-btn"
-						title="Novo Portal Web (<webview>)"
-						aria-label="Novo Portal Web"
-						onClick={() => setPortalOpen(true)}
-					>
-						<Globe size={15} />
-					</button>
+					<div className="hud-menu-anchor">
+						<button
+							type="button"
+							className={`icon-btn ${portalMenuOpen ? "active" : ""}`}
+							title="Novo Portal (Web, Mobile ou Android)"
+							aria-label="Novo Portal"
+							aria-expanded={portalMenuOpen}
+							onClick={() => {
+								setPortalMenuOpen((v) => !v);
+								setCanvasMenuOpen(false);
+								setCliMenuOpen(false);
+								setColorMenuOpen(false);
+							}}
+						>
+							<Globe size={15} />
+						</button>
+						{portalMenuOpen && (
+							<div className="hud-submenu" role="menu" aria-label="Menu de Portais">
+								<div className="hud-submenu-header">Abrir Portal</div>
+								<button
+									type="button"
+									className="hud-submenu-item"
+									onClick={() => {
+										setPortalMenuOpen(false);
+										setPortalOpen(true);
+									}}
+								>
+									<Globe size={13} />
+									<span>Portal Web (URL)…</span>
+								</button>
+								<button
+									type="button"
+									className="hud-submenu-item"
+									onClick={() => {
+										setPortalMenuOpen(false);
+										onAddPortal("http://localhost:3000", stageSize);
+									}}
+								>
+									<Smartphone size={13} />
+									<span>Preview localhost:3000</span>
+								</button>
+							</div>
+						)}
+					</div>
 					<button
 						type="button"
 						className="icon-btn"
@@ -874,16 +1119,73 @@ export function Canvas({
 						</button>
 						<span className="toolbar-divider" />
 						{selectedNode.kind === "terminal" && (
+							<>
+								<button
+									type="button"
+									className={`icon-btn ${showComposer ? "active" : ""}`}
+									title={showComposer ? "Ocultar composer flutuante" : "Mostrar composer flutuante"}
+									aria-label="Alternar composer"
+									onClick={() => setShowComposer((v) => !v)}
+								>
+									<MessageSquare size={15} />
+								</button>
+								<button
+									type="button"
+									className={`icon-btn ${selectedNode.chatMode ? "active" : ""}`}
+									title={selectedNode.chatMode ? "Alternar para Terminal PTY" : "Alternar para Modo Chat (7 threads)"}
+									aria-label="Alternar Modo Chat"
+									onClick={() => onUpdateNode(selectedNode.id, { chatMode: !selectedNode.chatMode })}
+								>
+									<MessageSquareText size={15} />
+								</button>
+								<button
+									type="button"
+									className={`icon-btn ${selectedNode.maestro ? "active" : ""}`}
+									title={selectedNode.maestro ? "Desativar modo Maestro" : "Ativar modo Maestro"}
+									aria-label="Alternar modo Maestro"
+									onClick={() => onUpdateNode(selectedNode.id, { maestro: !selectedNode.maestro })}
+								>
+									<Crown size={14} />
+								</button>
+							</>
+						)}
+						<div className="hud-menu-anchor">
 							<button
 								type="button"
-								className={`icon-btn ${showComposer ? "active" : ""}`}
-								title={showComposer ? "Ocultar composer flutuante" : "Mostrar composer flutuante"}
-								aria-label="Alternar composer"
-								onClick={() => setShowComposer((v) => !v)}
+								className={`icon-btn ${colorMenuOpen ? "active" : ""}`}
+								title="Cor do card"
+								aria-label="Cor do card"
+								aria-expanded={colorMenuOpen}
+								onClick={() => {
+									setColorMenuOpen((v) => !v);
+									setCanvasMenuOpen(false);
+									setCliMenuOpen(false);
+									setPortalMenuOpen(false);
+								}}
 							>
-								<MessageSquare size={15} />
+								<Palette size={14} />
 							</button>
-						)}
+							{colorMenuOpen && (
+								<div className="hud-submenu" role="menu" aria-label="Escolher cor do card">
+									<div className="hud-submenu-header">Cor do card</div>
+									<div className="hud-submenu-swatches">
+										{DRAW_COLORS.map((c) => (
+											<button
+												key={c}
+												type="button"
+												className={`color-dot-btn ${selectedNode.accent === c ? "active" : ""}`}
+												style={{ background: c }}
+												title={`Cor ${c}`}
+												onClick={() => {
+													onUpdateNode(selectedNode.id, { accent: c });
+													setColorMenuOpen(false);
+												}}
+											/>
+										))}
+									</div>
+								</div>
+							)}
+						</div>
 						<button
 							type="button"
 							className="icon-btn active"

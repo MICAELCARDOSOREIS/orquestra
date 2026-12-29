@@ -130,6 +130,7 @@ export function TerminalCard({
 	const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
 	const [openPreviews, setOpenPreviews] = useState<Record<string, boolean>>({});
 	const [showMentions, setShowMentions] = useState(false);
+	const [attachMenuOpen, setAttachMenuOpen] = useState(false);
 
 	const effectiveCwd = node.cwd || workspaceRootDir;
 	const activeThread: ChatThreadColor = node.activeThread ?? "blue";
@@ -709,18 +710,102 @@ export function TerminalCard({
 							className="floating-composer multiline"
 							onSubmit={(e) => {
 								e.preventDefault();
+								setAttachMenuOpen(false);
 								submitPrompt();
 							}}
 						>
-							<button
-								type="button"
-								className="composer-attach-btn"
-								title="Anexar arquivos (Shift+Clique para pasta)"
-								aria-label="Anexar arquivos"
-								onClick={(e) => void handleAttach(e.shiftKey)}
-							>
-								<Paperclip size={15} />
-							</button>
+							<div className="hud-menu-anchor">
+								<button
+									type="button"
+									className={`composer-attach-btn ${attachMenuOpen ? "active" : ""}`}
+									title="Anexar arquivo, pasta ou menção"
+									aria-label="Abrir submenu de anexos"
+									aria-expanded={attachMenuOpen}
+									onClick={() => setAttachMenuOpen((v) => !v)}
+								>
+									<Paperclip size={15} />
+								</button>
+								{attachMenuOpen && (
+									<div className="hud-submenu drop-up" role="menu" aria-label="Menu de anexos e contexto">
+										<div className="hud-submenu-header">Anexar</div>
+										<button
+											type="button"
+											className="hud-submenu-item"
+											onClick={() => {
+												setAttachMenuOpen(false);
+												void handleAttach(false);
+											}}
+										>
+											<FileText size={13} />
+											<span>Anexar arquivo(s)</span>
+										</button>
+										<button
+											type="button"
+											className="hud-submenu-item"
+											onClick={() => {
+												setAttachMenuOpen(false);
+												void handleAttach(true);
+											}}
+										>
+											<Folder size={13} />
+											<span>Inserir caminho de pasta</span>
+										</button>
+										<div className="hud-submenu-divider" />
+										<div className="hud-submenu-header">Mencionar</div>
+										{notes.length > 0 && (
+											<button
+												type="button"
+												className="hud-submenu-item"
+												onClick={() => {
+													setAttachMenuOpen(false);
+													setPrompt((prev) => `${prev}@`);
+													setShowMentions(true);
+												}}
+											>
+												<span>@Nota ({notes.length})</span>
+											</button>
+										)}
+										{peerAgents.length > 0 && (
+											<button
+												type="button"
+												className="hud-submenu-item"
+												onClick={() => {
+													setAttachMenuOpen(false);
+													setPrompt((prev) => `${prev}@`);
+													setShowMentions(true);
+												}}
+											>
+												<span>@Agente ({peerAgents.length})</span>
+											</button>
+										)}
+										<button
+											type="button"
+											className="hud-submenu-item"
+											onClick={() => {
+												setAttachMenuOpen(false);
+												setPrompt((prev) => `${prev}@Workspace:`);
+												setShowMentions(true);
+											}}
+										>
+											<span>@Workspace</span>
+										</button>
+										<button
+											type="button"
+											className="hud-submenu-item"
+											onClick={() => {
+												setAttachMenuOpen(false);
+												setPrompt((prev) =>
+													prev
+														? `${prev} crie um novo floor isolado com orquestra floor create`
+														: "crie um novo floor isolado com orquestra floor create ",
+												);
+											}}
+										>
+											<span>@NovoFloor</span>
+										</button>
+									</div>
+								)}
+							</div>
 							<textarea
 								rows={1}
 								className="composer-textarea"
@@ -734,10 +819,12 @@ export function TerminalCard({
 								onKeyDown={(e) => {
 									if (e.key === "Enter" && !e.shiftKey) {
 										e.preventDefault();
+										setAttachMenuOpen(false);
 										submitPrompt();
 									} else if (e.key === "Escape") {
 										e.stopPropagation();
 										setShowMentions(false);
+										setAttachMenuOpen(false);
 										onReleaseFocus();
 									}
 								}}

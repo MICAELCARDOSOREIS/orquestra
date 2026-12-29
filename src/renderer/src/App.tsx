@@ -56,6 +56,11 @@ export function App() {
 	const [partiturasOpen, setPartiturasOpen] = useState(false);
 	const [presetsOpen, setPresetsOpen] = useState(false);
 	const [confirmDeleteWs, setConfirmDeleteWs] = useState<Workspace | null>(null);
+	const [cliInfo, setCliInfo] = useState<{ socketPath: string; cliPath: string } | null>(null);
+
+	useEffect(() => {
+		void window.orquestra.getCliInfo().then(setCliInfo).catch(() => {});
+	}, []);
 
 	useEffect(() => {
 		if (!vm.activeWorkspace || selectedNodeId !== null) return;
@@ -385,7 +390,15 @@ export function App() {
 						};
 					});
 				}}
-				onCreateSpace={() => vm.createSpace()}
+				onCreateSpace={(remoteKind) => {
+					if (remoteKind === "ssh") {
+						vm.createSpace("Remoto SSH", "#38bdf8");
+					} else if (remoteKind === "docker") {
+						vm.createSpace("Container", "#a855f7");
+					} else {
+						vm.createSpace();
+					}
+				}}
 				onEditSpace={(spaceId, patch) => vm.editSpace(spaceId, patch)}
 				onTestRemoteSpace={(remote) => vm.testRemoteSpace(remote)}
 				onDeleteSpace={(spaceId) => vm.deleteSpace(spaceId)}
@@ -437,6 +450,44 @@ export function App() {
 				onOpenPartituras={() => setPartiturasOpen(true)}
 				onOpenRoutines={() => setRoutinesOpen(true)}
 				onOpenPresets={() => setPresetsOpen(true)}
+				onOpenPalette={() => setPaletteOpen(true)}
+				cliInfo={cliInfo}
+				onImportNoteFile={() => {
+					void container.terminalUseCases.pickFiles(activeWorkspace.rootDir).then(async (files) => {
+						const first = files[0];
+						if (!first) return;
+						const snippet = await container.fileExplorerUseCases
+							.readSnippet(first)
+							.catch(() => ({ content: "", truncated: false }));
+						const pos = findFreePosition(
+							floorNodes,
+							DEFAULT_NOTE_WIDTH,
+							DEFAULT_NOTE_HEIGHT,
+							activeWorkspace.viewport,
+							defaultStage.width,
+							defaultStage.height,
+						);
+						const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
+						const note: NoteNode = {
+							id: uid("note"),
+							kind: "note",
+							floorId: activeWorkspace.activeFloorId,
+							name: first.split("/").pop() || "Nota importada",
+							pinnedName: true,
+							linkedFilePath: first,
+							content: snippet.content,
+							locked: false,
+							x: pos.x,
+							y: pos.y,
+							width: DEFAULT_NOTE_WIDTH,
+							height: DEFAULT_NOTE_HEIGHT,
+							zIndex: maxZ + 1,
+							accent: "#facc15",
+						};
+						updateActiveWorkspace((ws) => ({ ...ws, nodes: [...ws.nodes, note] }));
+						setSelectedNodeId(note.id);
+					});
+				}}
 				onSelectNode={handleSelectNode}
 				onChangeViewport={handleChangeViewport}
 				onAddTerminal={handleAddTerminal}

@@ -42,7 +42,7 @@ interface SidebarProps {
 	activeWorkspaceId: string;
 	activePtys: Readonly<Record<string, ActivePtyInfo>>;
 	onSelectSpace: (spaceId: string) => void;
-	onCreateSpace: () => void;
+	onCreateSpace: (remoteKind?: RemoteSpaceKind) => void;
 	onEditSpace?: (
 		spaceId: string,
 		patch: { name?: string; color?: string; remote?: RemoteSpaceConfig | null },
@@ -92,6 +92,9 @@ export function Sidebar({
 	const [remotePortDraft, setRemotePortDraft] = useState("");
 	const [remoteDirDraft, setRemoteDirDraft] = useState("");
 	const [remoteTestMsg, setRemoteTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+	const [topAddMenuOpen, setTopAddMenuOpen] = useState(false);
+	const [telemetryOpen, setTelemetryOpen] = useState(false);
+	const [spaceMenuOpen, setSpaceMenuOpen] = useState(false);
 
 	const filtered = workspaces.filter((ws) => {
 		if (ws.spaceId !== activeSpaceId) return false;
@@ -347,15 +350,62 @@ export function Sidebar({
 						onChange={(e) => setQuery(e.target.value)}
 					/>
 				</div>
-				<button
-					type="button"
-					className="icon-btn"
-					title="Novo workspace"
-					aria-label="Novo workspace"
-					onClick={onOpenNewWorkspace}
-				>
-					<Plus size={16} />
-				</button>
+				<div className="hud-menu-anchor">
+					<button
+						type="button"
+						className="icon-btn"
+						title="Criar workspace, clone ou espaço"
+						aria-label="Menu criar"
+						aria-expanded={topAddMenuOpen}
+						onClick={() => {
+							setTopAddMenuOpen((v) => !v);
+							setSpaceMenuOpen(false);
+							setTelemetryOpen(false);
+						}}
+					>
+						<Plus size={16} />
+					</button>
+					{topAddMenuOpen && (
+						<div className="hud-submenu align-right" role="menu" aria-label="Menu criar">
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									setTopAddMenuOpen(false);
+									onOpenNewWorkspace();
+								}}
+							>
+								<Folder size={13} />
+								<span>Novo workspace</span>
+							</button>
+							{onDuplicateWorkspace && (
+								<button
+									type="button"
+									className="hud-submenu-item"
+									onClick={() => {
+										setTopAddMenuOpen(false);
+										onDuplicateWorkspace(activeWorkspaceId);
+									}}
+								>
+									<Copy size={13} />
+									<span>Clonar workspace ativo</span>
+								</button>
+							)}
+							<div className="hud-submenu-divider" />
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									setTopAddMenuOpen(false);
+									onCreateSpace();
+								}}
+							>
+								<Plus size={13} />
+								<span>Novo espaço local</span>
+							</button>
+						</div>
+					)}
+				</div>
 			</div>
 
 			{spaces.length >= 1 && (
@@ -619,18 +669,103 @@ export function Sidebar({
 			</div>
 
 			<div className="sidebar-footer">
-				<span className="sidebar-footer-stat" title={`${totalLivePtys} PTY(s) ativo(s) em memória`}>
-					<BarChart2 size={14} />
-				</span>
-				<button
-					type="button"
-					className="icon-btn"
-					title="Novo espaço"
-					aria-label="Novo espaço"
-					onClick={onCreateSpace}
-				>
-					<Plus size={14} />
-				</button>
+				<div className="hud-menu-anchor">
+					<button
+						type="button"
+						className={`icon-btn ${telemetryOpen ? "active" : ""}`}
+						title={`${totalLivePtys} PTY(s) ativo(s) em memória`}
+						aria-label="Uso de recursos e terminais"
+						aria-expanded={telemetryOpen}
+						onClick={() => {
+							setTelemetryOpen((v) => !v);
+							setSpaceMenuOpen(false);
+							setTopAddMenuOpen(false);
+						}}
+					>
+						<BarChart2 size={14} />
+					</button>
+					{telemetryOpen && (
+						<div className="hud-submenu drop-up" role="dialog" aria-label="Status dos recursos">
+							<div className="hud-submenu-header">Sessões ativas</div>
+							<div className="hud-submenu-meta">
+								PTYs ativos: {totalLivePtys}
+								<br />
+								Workspaces: {workspaces.length} · Espaços: {spaces.length}
+							</div>
+							<div className="hud-submenu-divider" />
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									setTelemetryOpen(false);
+									for (const ws of workspaces) {
+										if (ws.id !== activeWorkspaceId && countLivePtys(ws.id) > 0) {
+											onUnloadWorkspace(ws.id);
+										}
+									}
+								}}
+							>
+								<PowerOff size={13} />
+								<span>Descarregar inativos</span>
+							</button>
+						</div>
+					)}
+				</div>
+
+				<div className="hud-menu-anchor">
+					<button
+						type="button"
+						className={`icon-btn ${spaceMenuOpen ? "active" : ""}`}
+						title="Novo espaço (local, SSH ou container)"
+						aria-label="Menu novo espaço"
+						aria-expanded={spaceMenuOpen}
+						onClick={() => {
+							setSpaceMenuOpen((v) => !v);
+							setTelemetryOpen(false);
+							setTopAddMenuOpen(false);
+						}}
+					>
+						<Plus size={14} />
+					</button>
+					{spaceMenuOpen && (
+						<div className="hud-submenu drop-up align-right" role="menu" aria-label="Novo espaço">
+							<div className="hud-submenu-header">Novo espaço</div>
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									setSpaceMenuOpen(false);
+									onCreateSpace();
+								}}
+							>
+								<Plus size={13} />
+								<span>Espaço local</span>
+							</button>
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									setSpaceMenuOpen(false);
+									onCreateSpace("ssh");
+								}}
+							>
+								<Terminal size={13} />
+								<span>Espaço remoto (SSH)</span>
+							</button>
+							<button
+								type="button"
+								className="hud-submenu-item"
+								onClick={() => {
+									setSpaceMenuOpen(false);
+									onCreateSpace("docker");
+								}}
+							>
+								<Folder size={13} />
+								<span>Container (Docker/Podman)</span>
+							</button>
+						</div>
+					)}
+				</div>
 			</div>
 		</aside>
 	);

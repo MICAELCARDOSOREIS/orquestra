@@ -1729,3 +1729,107 @@ textarea:focus-visible {
 	text-decoration: underline;
 }
 
+/* ===== Submenus Flutuantes 1:1 Maestri ===== */
+.hud-menu-anchor {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.hud-submenu {
+	position: absolute;
+	top: calc(100% + 8px);
+	left: 0;
+	z-index: 110;
+	min-width: 224px;
+	padding: 6px;
+	border-radius: 11px;
+	background: rgba(28, 28, 31, 0.98);
+	border: 1px solid var(--border-strong);
+	box-shadow: 0 18px 46px rgba(0, 0, 0, 0.68);
+	backdrop-filter: blur(12px);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.hud-submenu.align-right {
+	left: auto;
+	right: 0;
+}
+
+.hud-submenu.drop-up {
+	top: auto;
+	bottom: calc(100% + 8px);
+}
+
+.hud-submenu-header {
+	padding: 5px 9px 4px;
+	font-size: 10.5px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--text-muted);
+}
+
+.hud-submenu-meta {
+	padding: 4px 9px 6px;
+	font-size: 11px;
+	font-family: var(--font-mono);
+	color: var(--text-secondary);
+	word-break: break-all;
+}
+
+.hud-submenu-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	padding: 7px 9px;
+	border: none;
+	border-radius: 7px;
+	background: transparent;
+	color: var(--text-primary);
+	font-size: 12.5px;
+	text-align: left;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.hud-submenu-item:hover {
+	background: rgba(255, 255, 255, 0.09);
+}
+
+.hud-submenu-item.danger {
+	color: #f87171;
+}
+
+.hud-submenu-shortcut {
+	margin-left: auto;
+	font-size: 10.5px;
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+}
+
+.hud-submenu-divider {
+	height: 1px;
+	margin: 4px 6px;
+	background: var(--border-subtle);
+}
+
+.hud-submenu-swatches {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 6px 9px;
+}
+
+.sidebar-footer {
+	position: relative;
+}
+
+.sidebar-top {
+	position: relative;
+}
+
+
