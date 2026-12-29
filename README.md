@@ -12,6 +12,24 @@ Abra **Configurações** em `Ctrl+,` ou pelas reticências do canvas. Em **Acess
 - **Notas, Partituras, Rotinas e Portais:** notas Markdown com fichários, busca de fontes e vínculo bidirecional com arquivos `.md`/`.txt`; partituras salváveis, duplicáveis e transferíveis em JSON; rotinas e lembretes com histórico de até 100 disparos; portais web/móveis e consulta ADB.
 - **UX e acessibilidade:** foco claro entre canvas e terminal (`Ctrl+Shift+Esc` devolve foco ao canvas), modais `<dialog>` com Escape em camadas, toasts em Top Layer, respeito a `prefers-reduced-motion: reduce`, contraste >= 4,5:1 e controle de memória (*unload* de workspaces/floors inativos).
 
+### Organização do canvas
+
+Abra **Organizar canvas** no canto superior direito ou em **Configurações → Canvas**. As preferências visuais são locais. Os limites de zoom ficam no espaço de trabalho.
+
+| Modo | Uso |
+| --- | --- |
+| Assistido | Encaixa cartões ao soltar. Permite desligar o magnetismo, as guias e a divisão por borda. |
+| Livre | Permite mover, redimensionar e sobrepor cartões sem encaixe. |
+| Grade | Distribui os cartões em linhas e colunas e respeita posições bloqueadas. Volte ao Assistido ou Livre para editar manualmente. |
+| Foco | Amplia um cartão temporariamente. Clique duas vezes no cabeçalho do terminal ou pressione Esc para voltar. |
+
+- No modo Assistido, arraste o cabeçalho do terminal até a borda esquerda, direita, superior ou inferior. A divisão usa o outro terminal desbloqueado mais à frente quando há espaço.
+- No canvas, use **Ctrl+Z** e **Ctrl+Shift+Z** para desfazer e refazer movimentos. O histórico guarda até 40 ajustes e é reiniciado ao trocar de andar ou espaço de trabalho.
+- Selecione um cartão e abra **Organizar canvas** para bloquear sua posição. Para terminais, ajuste também a fonte ou revise uma cópia das configurações antes de criar uma nova sessão.
+- Selecione vários cartões por arraste para agrupá-los por projeto. Use **Salvar ou aplicar layout** para abrir Partituras.
+- Arraste as alças pontilhadas para mover as barras. Use **Repor posição das barras** se precisar recuperá-las. O minimapa permite ir diretamente a um cartão pelo nome.
+- A atividade é estimada pela saída da sessão nos últimos 2,5 segundos. Uma pausa na saída não garante que o agente terminou. O indicador de conclusão depende do encerramento da sessão.
+
 ## Pré-requisitos
 
 - Linux (Wayland/Niri ou X11), Node.js 24+, `npm`, toolchain C++ (`make`, `g++`, `python3`) para o módulo nativo `node-pty`.
