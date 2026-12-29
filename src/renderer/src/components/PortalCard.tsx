@@ -1,4 +1,5 @@
 import { ChoiceField } from "./ChoiceField.tsx";
+import { LinuxAppView } from "./LinuxAppView.tsx";
 import {
 	AlertTriangle,
 	ArrowLeft,
@@ -224,10 +225,11 @@ export function PortalCard({
 	const [pageError, setPageError] = useState<{ code: number; description: string; url: string } | null>(null);
 	const unloaded = Boolean(node.unloaded);
 	const isAndroidPortal = Boolean(node.simulatorId);
-	const webNavDisabled = unloaded || isAndroidPortal;
+	const isLinuxAppPortal = Boolean(node.linuxApp);
+	const webNavDisabled = unloaded || isAndroidPortal || isLinuxAppPortal;
 	const partition = node.partition || `persist:orquestra-portal-${node.id}`;
 	const hasStackTabs = Boolean(stackPeers && stackPeers.length > 1);
-	const hasDeviceBar = !node.simulatorId;
+	const hasDeviceBar = !node.simulatorId && !node.linuxApp;
 	const chromeHeight = getPortalChromeHeight({ hasDeviceBar, hasStackTabs });
 	const resolvedUa = resolveUserAgent(node.userAgent);
 	const viewportSize = getPortalViewportSize(node.width, node.height, chromeHeight);
@@ -287,7 +289,7 @@ export function PortalCard({
 	// Aplica userAgent real no <webview> ao montar e quando o perfil muda
 	useEffect(() => {
 		const wv = webviewRef.current;
-		if (!wv || unloaded || node.simulatorId) return;
+		if (!wv || unloaded || node.simulatorId || node.linuxApp) return;
 		if (lastAppliedUaRef.current !== resolvedUa.value) {
 			lastAppliedUaRef.current = resolvedUa.value;
 			try {
@@ -946,8 +948,14 @@ export function PortalCard({
 						type="text"
 						className="portal-url-input"
 						spellCheck={false}
-						disabled={isAndroidPortal}
-						value={isAndroidPortal ? `adb://${node.simulatorId}` : urlDraft}
+						disabled={isAndroidPortal || isLinuxAppPortal}
+						value={
+							isLinuxAppPortal
+								? `linux://${node.linuxApp!.command}`
+								: isAndroidPortal
+									? `adb://${node.simulatorId}`
+									: urlDraft
+						}
 						aria-label="Endereço do portal"
 						onChange={(e) => setUrlDraft(e.target.value)}
 						onKeyDown={(e) => {
@@ -1052,7 +1060,14 @@ export function PortalCard({
 			)}
 
 			<div className="portal-body">
-				{node.simulatorId ? (
+				{node.linuxApp ? (
+					<LinuxAppView
+						nodeId={node.id}
+						name={node.name}
+						config={node.linuxApp}
+						unloaded={unloaded}
+					/>
+				) : node.simulatorId ? (
 					<div className="portal-android-view">
 						<div className="portal-android-toolbar">
 							<strong className="portal-android-title">Android: {node.simulatorId}</strong>

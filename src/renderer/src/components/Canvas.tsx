@@ -194,7 +194,14 @@ interface CanvasProps {
 		container: { width: number; height: number },
 		page?: Partial<Pick<NoteNode, "x" | "y" | "width" | "height" | "stackName" | "accent">>,
 	) => string;
-	onAddPortal: (url: string, container: { width: number; height: number }, mode?: "mobile" | "android", simulatorId?: string) => void;
+	onAddPortal: (
+		url: string,
+		container: { width: number; height: number },
+		mode?: "mobile" | "android" | "linux",
+		simulatorId?: string,
+		linuxApp?: import("../../../shared/types.ts").LinuxAppConfig,
+		portalName?: string,
+	) => void;
 	onAddFileTree: (container: { width: number; height: number }) => void;
 	onAddText: (container: { width: number; height: number }) => void;
 	onUpdateNode: (nodeId: string, patch: Partial<CanvasNode>) => void;
@@ -345,6 +352,10 @@ export function Canvas({
 	const [deviceStatus, setDeviceStatus] = useState("");
 	const [portalOpen, setPortalOpen] = useState(false);
 	const [portalUrl, setPortalUrl] = useState("http://localhost:3000");
+	const [linuxAppOpen, setLinuxAppOpen] = useState(false);
+	const [linuxAppCmd, setLinuxAppCmd] = useState("spotify");
+	const [linuxAppName, setLinuxAppName] = useState("");
+	const [linuxAppDeps, setLinuxAppDeps] = useState<import("../../../shared/types.ts").LinuxAppDependencyStatus | null>(null);
 	const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
 	const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
 	const [restartCounter, setRestartCounter] = useState<Record<string, number>>({});
@@ -2254,6 +2265,19 @@ export function Canvas({
 									className="hud-submenu-item"
 									onClick={() => {
 										setPortalMenuOpen(false);
+										setLinuxAppOpen(true);
+										void window.orquestra.linuxAppCheck().then(setLinuxAppDeps).catch(() => setLinuxAppDeps(null));
+									}}
+								>
+									<AppWindow size={13} aria-hidden="true" />
+									<span>App Linux embutido…</span>
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									className="hud-submenu-item"
+									onClick={() => {
+										setPortalMenuOpen(false);
 										setMobilePortal(false); setPortalOpen(true);
 									}}
 								>
@@ -3388,6 +3412,114 @@ export function Canvas({
 			{customOpen && <NewTerminal duplicate={duplicate} primaryCli={primaryCli} presets={availableProfiles} directory={activeDir} remote={remoteSpace}
 				close={() => {setCustomOpen(false);setDuplicate(undefined);}}
 				create={(id, command, options) => onAddTerminal(id, stageSize, command, { ...options, bounds: customOpen === true ? undefined : customOpen })} />}
+
+			{/* Modal: Novo App Linux Embutido */}
+			<ModalDialog
+				open={linuxAppOpen}
+				size="md"
+				title="Abrir app Linux dentro do Orquestra"
+				ariaLabel="Abrir app Linux embutido"
+				closeLabel="Fechar app Linux"
+				icon={<AppWindow size={17} />}
+				onRequestClose={() => setLinuxAppOpen(false)}
+				onClose={() => setLinuxAppOpen(false)}
+				autoFocusSelector="#linux-app-cmd-modal"
+			>
+				<form
+					className="orq-form-card"
+					onSubmit={(e) => {
+						e.preventDefault();
+						const cmd = linuxAppCmd.trim();
+						if (!cmd) return;
+						const presetMatch = linuxAppDeps?.presets.find((p) => p.command === cmd);
+						onAddPortal(
+							"about:blank",
+							stageSize,
+							"linux",
+							undefined,
+							{
+								command: cmd,
+								preset: presetMatch?.label,
+								width: 1280,
+								height: 720,
+							},
+							linuxAppName.trim() || presetMatch?.label || cmd.split(/\s+/)[0],
+						);
+						setLinuxAppName("");
+						setLinuxAppOpen(false);
+					}}
+				>
+					{linuxAppDeps && !linuxAppDeps.ok && (
+						<div className="orq-alert orq-alert-warning" role="status">
+							<span className="orq-alert-text">
+								Para abrir apps sem janela externa no Niri, instale:{" "}
+								<code>{linuxAppDeps.installCommand ?? "sudo pacman -S labwc wayvnc"}</code>
+							</span>
+						</div>
+					)}
+					{linuxAppDeps && linuxAppDeps.presets.length > 0 && (
+						<div className="orq-field">
+							<span className="orq-field-label">Atalhos rápidos</span>
+							<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+								{linuxAppDeps.presets.map((preset) => (
+									<button
+										key={preset.id}
+										type="button"
+										className={`btn ${linuxAppCmd === preset.command ? "accent" : ""}`}
+										onClick={() => {
+											setLinuxAppCmd(preset.command);
+											setLinuxAppName(preset.label);
+										}}
+										title={preset.installed ? `Detectado: ${preset.command}` : `Não encontrado no PATH (${preset.command})`}
+									>
+										{preset.label}
+										{!preset.installed ? " · não instalado" : ""}
+									</button>
+								))}
+							</div>
+						</div>
+					)}
+					<div className="orq-field">
+						<label className="orq-field-label" htmlFor="linux-app-cmd-modal">
+							Comando ou aplicativo
+						</label>
+						<input
+							id="linux-app-cmd-modal"
+							type="text"
+							className="orq-input orq-input-mono"
+							spellCheck={false}
+							placeholder="spotify, blender, godot, firefox…"
+							value={linuxAppCmd}
+							data-autofocus
+							onChange={(e) => setLinuxAppCmd(e.target.value)}
+						/>
+						<span className="orq-field-hint">
+							Abre em sessão Wayland/Xwayland isolada (sem janela externa no Niri), mantendo o áudio no sistema.
+						</span>
+					</div>
+					<div className="orq-field">
+						<label className="orq-field-label" htmlFor="linux-app-name-modal">
+							Nome do card (opcional)
+						</label>
+						<input
+							id="linux-app-name-modal"
+							type="text"
+							className="orq-input"
+							placeholder="Ex.: Spotify, Blender cena 1…"
+							value={linuxAppName}
+							onChange={(e) => setLinuxAppName(e.target.value)}
+						/>
+					</div>
+					<div className="orq-form-actions">
+						<button type="button" className="btn" onClick={() => setLinuxAppOpen(false)}>
+							Cancelar
+						</button>
+						<button type="submit" className="btn accent" disabled={!linuxAppCmd.trim()}>
+							Abrir dentro do Orquestra
+						</button>
+					</div>
+				</form>
+			</ModalDialog>
 
 			{/* Modal: Novo Portal Web */}
 			<ModalDialog

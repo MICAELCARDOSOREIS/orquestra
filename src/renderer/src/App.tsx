@@ -22,6 +22,7 @@ import type {
 	ChatThreadColor,
 	DrawingStroke,
 	FileTreeNode,
+	LinuxAppConfig,
 	NoteNode,
 	PortalNode,
 	RemoteSpaceConfig,
@@ -517,10 +518,21 @@ export function App() {
 		return note.id;
 	};
 
-	const handleAddPortal = (rawUrl: string, containerSize: { width: number; height: number }, mode?: "mobile" | "android", simulatorId?: string) => {
-		const width = mode ? 390 : DEFAULT_PORTAL_WIDTH;
-		const height = mode ? 844 + getPortalChromeHeight({hasDeviceBar: !simulatorId, hasStackTabs:false}) : DEFAULT_PORTAL_HEIGHT;
-		const url = normalizeUrl(rawUrl);
+	const handleAddPortal = (
+		rawUrl: string,
+		containerSize: { width: number; height: number },
+		mode?: "mobile" | "android" | "linux",
+		simulatorId?: string,
+		linuxApp?: LinuxAppConfig,
+		portalName?: string,
+	) => {
+		const isLinux = mode === "linux" && Boolean(linuxApp);
+		const width = mode === "mobile" || mode === "android" ? 390 : DEFAULT_PORTAL_WIDTH;
+		const height =
+			mode === "mobile" || mode === "android"
+				? 844 + getPortalChromeHeight({ hasDeviceBar: !simulatorId, hasStackTabs: false })
+				: DEFAULT_PORTAL_HEIGHT;
+		const url = isLinux ? "about:blank" : normalizeUrl(rawUrl);
 		const pos = findFreePosition(
 			floorNodes,
 			width,
@@ -535,8 +547,17 @@ export function App() {
 			id,
 			kind: "portal",
 			floorId: activeWorkspace.activeFloorId,
-			name: simulatorId ? `Android ${simulatorId}` : mode ? "Portal móvel" : "Portal",
-			simulatorId,
+			name:
+				portalName?.trim() ||
+				(isLinux
+					? linuxApp!.preset || linuxApp!.command
+					: simulatorId
+						? `Android ${simulatorId}`
+						: mode === "mobile"
+							? "Portal móvel"
+							: "Portal"),
+			simulatorId: isLinux ? undefined : simulatorId,
+			linuxApp: isLinux ? linuxApp : undefined,
 			userAgent: mode === "mobile" ? "android" : undefined,
 			url,
 			partition: `persist:orquestra-portal-${id}`,
@@ -545,7 +566,7 @@ export function App() {
 			width,
 			height,
 			zIndex: maxZ + 1,
-			accent: "#38bdf8",
+			accent: isLinux ? "#a78bfa" : "#38bdf8",
 		};
 		updateActiveWorkspace((ws) => ({
 			...ws,
@@ -626,6 +647,9 @@ export function App() {
 		}
 		if (target?.kind === "terminal") {
 			void vm.killNode(nodeId);
+		}
+		if (target?.kind === "portal" && target.linuxApp) {
+			void window.orquestra.linuxAppStop(nodeId);
 		}
 		updateActiveWorkspace((ws) => ({
 			...ws,
@@ -1100,6 +1124,12 @@ export function App() {
 									const noteIds = target.nodes
 										.filter((n) => n.kind === "note")
 										.map((n) => n.id);
+									const linuxAppIds = target.nodes
+										.filter((n) => n.kind === "portal" && n.linuxApp)
+										.map((n) => n.id);
+									for (const appId of linuxAppIds) {
+										void window.orquestra.linuxAppStop(appId);
+									}
 									await vm.deleteWorkspace(target.id);
 									if (state.workspaces.length > 1 && noteIds.length > 0) {
 										removeNotePrefs(window.localStorage, noteIds);

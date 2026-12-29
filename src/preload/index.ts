@@ -58,6 +58,11 @@ const api: OrquestraApi = {
 	androidScreenshot: (deviceId: string) => ipcRenderer.invoke("android:screenshot", deviceId),
 	androidKey: (deviceId: string, key: string) =>
 		ipcRenderer.invoke("android:key", { deviceId, key }),
+	linuxAppCheck: () => ipcRenderer.invoke("linux-app:check"),
+	linuxAppStart: (nodeId, config) => ipcRenderer.invoke("linux-app:start", { nodeId, config }),
+	linuxAppStop: (nodeId) => ipcRenderer.invoke("linux-app:stop", nodeId),
+	linuxAppStatus: (nodeId) => ipcRenderer.invoke("linux-app:status", nodeId),
+	linuxAppList: () => ipcRenderer.invoke("linux-app:list"),
 	testRemoteSpace: (remote) => ipcRenderer.invoke("space:test-remote", remote),
 	ptyStart: (req: PtyStartRequest) => ipcRenderer.invoke("pty:start", req),
 	ptyWrite: (nodeId: string, data: string) => ipcRenderer.send("pty:write", { nodeId, data }),

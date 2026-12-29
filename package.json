@@ -19,6 +19,7 @@
     "check": "npm run check:architecture && npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {
+    "@novnc/novnc": "^1.7.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "lucide-react": "^0.511.0",

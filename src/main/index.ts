@@ -21,6 +21,7 @@ import type {
 	TerminalNode,
 } from "../shared/types.ts";
 import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
+import { LinuxAppPortalManager } from "./linux-app-portal.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
@@ -1058,6 +1059,38 @@ void app.whenReady().then(async () => {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
 	});
+	const linuxAppManager = new LinuxAppPortalManager();
+	ipcMain.handle("linux-app:check", (ev) => {
+		assertAuthorizedSender(ev);
+		return linuxAppManager.check();
+	});
+	ipcMain.handle("linux-app:start", async (ev, payload: { nodeId?: string; config?: { command?: string; args?: string[]; preset?: string; width?: number; height?: number } }) => {
+		assertAuthorizedSender(ev);
+		if (!payload || typeof payload.nodeId !== "string" || !payload.nodeId.trim() || !payload.config || typeof payload.config.command !== "string") {
+			return { ok: false, error: "Configuração de app Linux inválida." };
+		}
+		return linuxAppManager.start(payload.nodeId, {
+			command: payload.config.command,
+			args: Array.isArray(payload.config.args) ? payload.config.args.filter((a): a is string => typeof a === "string") : undefined,
+			preset: typeof payload.config.preset === "string" ? payload.config.preset : undefined,
+			width: typeof payload.config.width === "number" ? payload.config.width : undefined,
+			height: typeof payload.config.height === "number" ? payload.config.height : undefined,
+		});
+	});
+	ipcMain.handle("linux-app:stop", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) return false;
+		return linuxAppManager.stop(nodeId);
+	});
+	ipcMain.handle("linux-app:status", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) return null;
+		return linuxAppManager.getStatus(nodeId);
+	});
+	ipcMain.handle("linux-app:list", (ev) => {
+		assertAuthorizedSender(ev);
+		return linuxAppManager.list();
+	});
 	ipcMain.handle("space:test-remote", (ev, remote) => {
 		assertAuthorizedSender(ev);
 		return testRemoteConnection(remote);
@@ -1170,6 +1203,7 @@ void app.whenReady().then(async () => {
 			// já removido
 		}
 		ptyManager.killAll();
+		void linuxAppManager.stopAll();
 	});
 });
 

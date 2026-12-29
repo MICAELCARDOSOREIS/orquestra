@@ -308,6 +308,45 @@ function sanitizeNode(
 			...(n.proxyAllowDirect ? { proxyAllowDirect: true } : {}),
 			simulatorId:
 				typeof n.simulatorId === "string" && n.simulatorId.trim() ? n.simulatorId.trim() : undefined,
+			...(n.linuxApp &&
+			typeof n.linuxApp === "object" &&
+			typeof (n.linuxApp as Record<string, unknown>).command === "string" &&
+			((n.linuxApp as Record<string, unknown>).command as string).trim()
+				? {
+						linuxApp: {
+							command: ((n.linuxApp as Record<string, unknown>).command as string).trim(),
+							...(Array.isArray((n.linuxApp as Record<string, unknown>).args)
+								? {
+										args: ((n.linuxApp as Record<string, unknown>).args as unknown[]).filter(
+											(a): a is string => typeof a === "string",
+										),
+									}
+								: {}),
+							...(typeof (n.linuxApp as Record<string, unknown>).preset === "string" &&
+							((n.linuxApp as Record<string, unknown>).preset as string).trim()
+								? { preset: ((n.linuxApp as Record<string, unknown>).preset as string).trim() }
+								: {}),
+							...(typeof (n.linuxApp as Record<string, unknown>).width === "number" &&
+							Number.isFinite((n.linuxApp as Record<string, unknown>).width)
+								? {
+										width: Math.max(
+											320,
+											Math.min(3840, Math.round((n.linuxApp as Record<string, unknown>).width as number)),
+										),
+									}
+								: {}),
+							...(typeof (n.linuxApp as Record<string, unknown>).height === "number" &&
+							Number.isFinite((n.linuxApp as Record<string, unknown>).height)
+								? {
+										height: Math.max(
+											240,
+											Math.min(2160, Math.round((n.linuxApp as Record<string, unknown>).height as number)),
+										),
+									}
+								: {}),
+						},
+					}
+				: {}),
 			x,
 			y,
 			width:

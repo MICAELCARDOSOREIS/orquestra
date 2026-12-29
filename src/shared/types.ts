@@ -158,6 +158,56 @@ export interface NoteNode extends BaseNode {
 	linkedFilePath?: string;
 }
 
+export interface LinuxAppConfig {
+	command: string;
+	args?: string[];
+	preset?: string;
+	width?: number;
+	height?: number;
+}
+
+export interface LinuxAppPreset {
+	id: string;
+	label: string;
+	command: string;
+	args?: string[];
+	installed: boolean;
+}
+
+export interface LinuxAppDependencyStatus {
+	ok: boolean;
+	labwc: boolean;
+	wayvnc: boolean;
+	gpu: boolean;
+	missing: string[];
+	installCommand?: string;
+	presets: LinuxAppPreset[];
+}
+
+export interface LinuxAppSessionInfo {
+	nodeId: string;
+	state: "running" | "stopped" | "error";
+	wsUrl?: string;
+	username?: string;
+	password?: string;
+	waylandDisplay?: string;
+	display?: string;
+	renderer?: "gles2" | "pixman";
+	width: number;
+	height: number;
+	pid?: number;
+	command: string;
+	error?: string;
+}
+
+export interface LinuxAppStartResult {
+	ok: boolean;
+	session?: LinuxAppSessionInfo;
+	error?: string;
+	missingDeps?: string[];
+	installCommand?: string;
+}
+
 export interface PortalNode extends BaseNode {
 	kind: "portal";
 	url: string;
@@ -169,6 +219,7 @@ export interface PortalNode extends BaseNode {
 	proxyOnly?: string;
 	proxyAllowDirect?: boolean;
 	simulatorId?: string;
+	linuxApp?: LinuxAppConfig;
 }
 
 export interface FileTreeNode extends BaseNode {
@@ -521,6 +572,11 @@ export interface OrquestraApi {
 	androidDevices(): Promise<Array<{ id: string; state: string; model?: string }>>;
 	androidScreenshot(deviceId: string): Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
 	androidKey(deviceId: string, key: string): Promise<{ ok: boolean; error?: string }>;
+	linuxAppCheck(): Promise<LinuxAppDependencyStatus>;
+	linuxAppStart(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult>;
+	linuxAppStop(nodeId: string): Promise<boolean>;
+	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
+	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
 	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;
