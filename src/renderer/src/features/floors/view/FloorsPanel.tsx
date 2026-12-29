@@ -1,5 +1,8 @@
 import {
+	AlertTriangle,
 	Check,
+	CheckCircle2,
+	Copy,
 	GitBranch,
 	GitMerge,
 	Layers,
@@ -9,8 +12,10 @@ import {
 	Trash2,
 	X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Floor, FloorStatusState, Workspace } from "../../../../../shared/types.ts";
+import { ModalDialog } from "../../../components/ModalDialog.tsx";
+import { plural } from "../../../shared/ui-format.ts";
 import {
 	FLOOR_STATUS_COLORS,
 	FLOOR_STATUS_LABELS,
@@ -20,8 +25,11 @@ import {
 import type { IFloorUseCases } from "../usecase/IFloorUseCases.ts";
 import { useFloorsViewModel } from "../viewmodel/useFloorsViewModel.ts";
 
+type FloorCreateMode = "worktree" | "copy" | "visual";
+
 export interface FloorsPanelProps {
 	open: boolean;
+	startCreating?: boolean;
 	workspace: Workspace;
 	onClose: () => void;
 	onWorkspaceChange: (nextWorkspace: Workspace) => void;
@@ -30,6 +38,7 @@ export interface FloorsPanelProps {
 
 export function FloorsPanel({
 	open,
+	startCreating,
 	workspace,
 	onClose,
 	onWorkspaceChange,
@@ -38,51 +47,139 @@ export function FloorsPanel({
 	const vm = useFloorsViewModel({ workspace, onWorkspaceChange }, useCases);
 	const [showCreate, setShowCreate] = useState(false);
 	const [name, setName] = useState("");
+	const [nameError, setNameError] = useState("");
 	const [branch, setBranch] = useState("");
+	const [branchError, setBranchError] = useState("");
+	const [mode, setMode] = useState<FloorCreateMode>("worktree");
 	const [existingBranch, setExistingBranch] = useState(false);
-	const [noGit, setNoGit] = useState(false);
-	const [copyMode, setCopyMode] = useState(false);
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+	const [confirmUnloadId, setConfirmUnloadId] = useState<string | null>(null);
 	const [keepBranch, setKeepBranch] = useState(false);
 	const [keepFolder, setKeepFolder] = useState(false);
 	const [landTarget, setLandTarget] = useState<Floor | null>(null);
 	const [intoBranch, setIntoBranch] = useState("");
 	const [deleteBranchOnLand, setDeleteBranchOnLand] = useState(false);
 	const [keepFloorOnLand, setKeepFloorOnLand] = useState(false);
+	const [copiedFloorId, setCopiedFloorId] = useState<string | null>(null);
+	const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+	const nameInputRef = useRef<HTMLInputElement>(null);
+	const branchInputRef = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
-		if (!open) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open, onClose]);
+		if (open && startCreating) {
+			setShowCreate(true);
+		}
+		if (!open) {
+			setConfirmDeleteId(null);
+			setConfirmUnloadId(null);
+			setConfirmDiscard(false);
+			setLandTarget(null);
+			setNameError("");
+			setBranchError("");
+		}
+	}, [open, startCreating]);
 
-	if (!open) return null;
+	useEffect(() => {
+		if (!copiedFloorId) return;
+		const timer = window.setTimeout(() => setCopiedFloorId(null), 1600);
+		return () => window.clearTimeout(timer);
+	}, [copiedFloorId]);
+
+	const handleCopyPath = async (floor: Floor) => {
+		try {
+			await navigator.clipboard?.writeText(floor.dirPath);
+			setCopiedFloorId(floor.id);
+		} catch {
+			// Ignora erro caso clipboard não esteja acessível
+		}
+	};
+
+	const resetCreateForm = () => {
+		setName("");
+		setNameError("");
+		setBranch("");
+		setBranchError("");
+		setMode("worktree");
+		setExistingBranch(false);
+		setConfirmDiscard(false);
+	};
+
+	const isCreateDirty = showCreate && Boolean(name.trim() || branch.trim());
+
+	const handleRequestClose = () => {
+		if (confirmDiscard) {
+			setConfirmDiscard(false);
+			return;
+		}
+		if (confirmDeleteId) {
+			setConfirmDeleteId(null);
+			return;
+		}
+		if (confirmUnloadId) {
+			setConfirmUnloadId(null);
+			return;
+		}
+		if (landTarget) {
+			setLandTarget(null);
+			return;
+		}
+		if (showCreate) {
+			if (isCreateDirty) {
+				setConfirmDiscard(true);
+				return;
+			}
+			resetCreateForm();
+			setShowCreate(false);
+			return;
+		}
+		onClose();
+	};
 
 	const handleCreateSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
+		if (vm.creating) return;
+
+		const cleanName = name.trim();
+		const cleanBranch = branch.trim();
+		let hasError = false;
+
+		if (!cleanName) {
+			setNameError("Informe um nome para o floor.");
+			hasError = true;
+		} else {
+			setNameError("");
+		}
+
+		if (mode === "worktree" && existingBranch && !cleanBranch) {
+			setBranchError("Informe o nome da branch Git existente.");
+			hasError = true;
+		} else {
+			setBranchError("");
+		}
+
+		if (hasError) {
+			if (!cleanName) nameInputRef.current?.focus();
+			else branchInputRef.current?.focus();
+			return;
+		}
+
 		const created = await vm.createFloor({
-			name,
-			branch: noGit || copyMode ? undefined : branch,
-			existingBranch: !noGit && !copyMode && existingBranch,
-			noGit,
-			copyMode: !noGit && copyMode,
+			name: cleanName,
+			branch: mode === "worktree" ? cleanBranch || undefined : undefined,
+			existingBranch: mode === "worktree" && existingBranch,
+			noGit: mode === "visual",
+			copyMode: mode === "copy",
 		});
 		if (created) {
-			setName("");
-			setBranch("");
-			setExistingBranch(false);
-			setNoGit(false);
-			setCopyMode(false);
+			resetCreateForm();
 			setShowCreate(false);
 		}
 	};
 
 	const handleConfirmLand = async (e: React.FormEvent) => {
 		e.preventDefault();
-		if (!landTarget) return;
+		if (!landTarget || vm.busyFloorId === landTarget.id) return;
 		const ok = await vm.landFloor({
 			floorId: landTarget.id,
 			intoBranch: intoBranch.trim() || undefined,
@@ -98,492 +195,488 @@ export function FloorsPanel({
 	};
 
 	return (
-		<div
-			className="modal-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-label={`Floors de ${workspace.name}`}
-			onClick={onClose}
-		>
-			<div
-				className="modal-card"
-				style={{
-					maxWidth: 660,
-					background: "#1c1c1c",
-					borderColor: "var(--border-strong)",
-					maxHeight: "84vh",
-					display: "flex",
-					flexDirection: "column",
-					gap: 12,
-				}}
-				onClick={(e) => e.stopPropagation()}
-			>
-				<div
-					style={{
-						display: "flex",
-						alignItems: "center",
-						justifyContent: "space-between",
-						gap: 10,
+		<ModalDialog
+			open={open}
+			size="md"
+			title="Floors & Worktrees"
+			subtitle={`${workspace.name} · ${plural(vm.floors.length, "andar", "andares")}`}
+			ariaLabel={`Floors de ${workspace.name}`}
+			closeLabel="Fechar painel de floors"
+			icon={<Layers size={17} />}
+			onRequestClose={handleRequestClose}
+			onClose={onClose}
+			autoFocusSelector={showCreate ? "#floor-name-input" : undefined}
+			headerActions={
+				<button
+					type="button"
+					className={showCreate ? "btn btn-sm" : "btn accent btn-sm"}
+					aria-expanded={showCreate}
+					onClick={() => {
+						vm.clearFeedback();
+						setLandTarget(null);
+						setConfirmDeleteId(null);
+						setConfirmUnloadId(null);
+						if (showCreate) {
+							resetCreateForm();
+							setShowCreate(false);
+						} else {
+							setShowCreate(true);
+						}
 					}}
 				>
-					<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-						<Layers size={16} style={{ color: "#3b82f6" }} />
-						<div>
-							<h3 style={{ margin: 0, fontSize: 15 }}>Floors &amp; Worktrees</h3>
-							<div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-								{workspace.name} · {vm.floors.length} andar(es)
-							</div>
-						</div>
-					</div>
-
-					<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-						<button
-							type="button"
-							className="btn accent"
-							onClick={() => {
-								vm.clearFeedback();
-								setShowCreate((v) => !v);
-							}}
-						>
-							<Plus size={14} />
-							Novo floor
-						</button>
-						<button
-							type="button"
-							className="icon-btn"
-							aria-label="Fechar painel de floors"
-							onClick={onClose}
-						>
-							<X size={15} />
-						</button>
-					</div>
+					{showCreate ? <X size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
+					{showCreate ? "Fechar formulário" : "Novo floor"}
+				</button>
+			}
+		>
+			{vm.error && (
+				<div role="alert" className="orq-alert orq-alert-error">
+					<AlertTriangle size={15} aria-hidden="true" />
+					<span className="orq-alert-text">{vm.error}</span>
+					<button
+						type="button"
+						className="orq-alert-dismiss"
+						aria-label="Dispensar erro"
+						onClick={vm.clearFeedback}
+					>
+						<X size={14} aria-hidden="true" />
+					</button>
 				</div>
+			)}
 
-				{vm.error && (
-					<div
-						role="alert"
-						style={{
-							padding: "8px 12px",
-							borderRadius: 8,
-							background: "rgba(248, 113, 113, 0.14)",
-							border: "1px solid rgba(248, 113, 113, 0.4)",
-							color: "#fca5a5",
-							fontSize: 12.5,
-						}}
+			{vm.notice && (
+				<div role="status" className="orq-alert orq-alert-info">
+					<CheckCircle2 size={15} aria-hidden="true" />
+					<span className="orq-alert-text">{vm.notice}</span>
+					<button
+						type="button"
+						className="orq-alert-dismiss"
+						aria-label="Dispensar aviso"
+						onClick={vm.clearFeedback}
 					>
-						{vm.error}
+						<X size={14} aria-hidden="true" />
+					</button>
+				</div>
+			)}
+
+			{showCreate && (
+				<form
+					className="orq-form-card"
+					noValidate
+					onSubmit={(e) => void handleCreateSubmit(e)}
+				>
+					<div className="orq-form-header">
+						<h3 className="orq-form-title">Novo floor</h3>
+						<span className="orq-field-hint">Isole contexto, branch ou pasta</span>
 					</div>
-				)}
 
-				{vm.notice && (
-					<div
-						role="status"
-						style={{
-							padding: "8px 12px",
-							borderRadius: 8,
-							background: "rgba(59, 130, 246, 0.14)",
-							border: "1px solid rgba(59, 130, 246, 0.4)",
-							color: "#bfdbfe",
-							fontSize: 12.5,
-						}}
-					>
-						{vm.notice}
+					<div className="orq-field">
+						<label className="orq-field-label" htmlFor="floor-name-input">
+							Nome do floor
+						</label>
+						<input
+							ref={nameInputRef}
+							id="floor-name-input"
+							name="floorName"
+							type="text"
+							className="orq-input"
+							placeholder="ex.: feat-auth, hotfix-pty"
+							spellCheck={false}
+							value={name}
+							data-autofocus
+							aria-invalid={nameError ? "true" : undefined}
+							aria-describedby={nameError ? "floor-name-error" : undefined}
+							onChange={(e) => {
+								setName(e.target.value);
+								if (nameError) setNameError("");
+							}}
+						/>
+						{nameError && (
+							<span id="floor-name-error" className="orq-field-error">
+								<AlertTriangle size={12} aria-hidden="true" />
+								{nameError}
+							</span>
+						)}
 					</div>
-				)}
 
-				{showCreate && (
-					<form
-						onSubmit={(e) => void handleCreateSubmit(e)}
-						style={{
-							padding: 12,
-							borderRadius: 10,
-							background: "#232323",
-							border: "1px solid var(--border-subtle)",
-						}}
-					>
-						<div className="field">
-							<label htmlFor="floor-name-input">Nome do floor</label>
-							<input
-								id="floor-name-input"
-								type="text"
-								className="text-input"
-								placeholder="ex.: feat-auth, hotfix-pty..."
-								value={name}
-								autoFocus
-								onChange={(e) => setName(e.target.value)}
-							/>
+					<fieldset className="orq-fieldset">
+						<legend className="orq-legend">Modo de isolamento</legend>
+						<div className="orq-radio-cards">
+							<label className={`orq-radio-card ${mode === "worktree" ? "selected" : ""}`}>
+								<input
+									type="radio"
+									name="floor-mode"
+									value="worktree"
+									checked={mode === "worktree"}
+									onChange={() => {
+										setMode("worktree");
+										setBranchError("");
+									}}
+								/>
+								<span className="orq-radio-card-head">
+									<GitBranch size={13} aria-hidden="true" />
+									Git worktree
+								</span>
+								<span className="orq-radio-card-desc">Branch separada em pasta própria</span>
+							</label>
+
+							<label className={`orq-radio-card ${mode === "copy" ? "selected" : ""}`}>
+								<input
+									type="radio"
+									name="floor-mode"
+									value="copy"
+									checked={mode === "copy"}
+									onChange={() => {
+										setMode("copy");
+										setExistingBranch(false);
+										setBranchError("");
+									}}
+								/>
+								<span className="orq-radio-card-head">
+									<Copy size={13} aria-hidden="true" />
+									Cópia isolada
+								</span>
+								<span className="orq-radio-card-desc">Duplica a pasta sem git worktree</span>
+							</label>
+
+							<label className={`orq-radio-card ${mode === "visual" ? "selected" : ""}`}>
+								<input
+									type="radio"
+									name="floor-mode"
+									value="visual"
+									checked={mode === "visual"}
+									onChange={() => {
+										setMode("visual");
+										setExistingBranch(false);
+										setBranchError("");
+									}}
+								/>
+								<span className="orq-radio-card-head">
+									<Layers size={13} aria-hidden="true" />
+									Camada visual
+								</span>
+								<span className="orq-radio-card-desc">Mesmo diretório, apenas separa cards</span>
+							</label>
 						</div>
+					</fieldset>
 
-						{!noGit && !copyMode && (
-							<div className="field">
-								<label htmlFor="floor-branch-input">
+					{mode === "worktree" ? (
+						<>
+							<div className="orq-field">
+								<label className="orq-field-label" htmlFor="floor-branch-input">
 									{existingBranch ? "Branch Git existente" : "Branch Git (opcional)"}
 								</label>
 								<input
+									ref={branchInputRef}
 									id="floor-branch-input"
+									name="floorBranch"
 									type="text"
-									className="text-input"
+									className="orq-input orq-input-mono"
+									spellCheck={false}
 									placeholder={
 										existingBranch
 											? "ex.: feature/login-oauth"
 											: "Padrão automático baseado no nome"
 									}
 									value={branch}
-									onChange={(e) => setBranch(e.target.value)}
-								/>
-							</div>
-						)}
-
-						<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-							{!noGit && !copyMode && (
-								<label
-									style={{
-										display: "inline-flex",
-										alignItems: "center",
-										gap: 8,
-										fontSize: 12,
-										color: "var(--text-secondary)",
-										cursor: "pointer",
+									aria-invalid={branchError ? "true" : undefined}
+									aria-describedby={branchError ? "floor-branch-error" : "floor-branch-hint"}
+									onChange={(e) => {
+										setBranch(e.target.value);
+										if (branchError) setBranchError("");
 									}}
-								>
+								/>
+								{branchError ? (
+									<span id="floor-branch-error" className="orq-field-error">
+										<AlertTriangle size={12} aria-hidden="true" />
+										{branchError}
+									</span>
+								) : (
+									<span id="floor-branch-hint" className="orq-field-hint">
+										Deixe em branco para criar uma branch a partir do nome do floor.
+									</span>
+								)}
+							</div>
+
+							<div className="orq-checkbox-list">
+								<label className="orq-checkbox-label">
 									<input
 										type="checkbox"
 										checked={existingBranch}
-										onChange={(e) => setExistingBranch(e.target.checked)}
+										onChange={(e) => {
+											setExistingBranch(e.target.checked);
+											setBranchError("");
+										}}
 									/>
 									Usar branch existente no worktree
 								</label>
-							)}
+							</div>
+						</>
+					) : (
+						<div className="orq-field-hint">
+							{mode === "copy"
+								? "Uma cópia independente dos arquivos será criada sem vínculo com git worktree."
+								: "Os terminais continuarão usando o mesmo diretório do Ground, organizando apenas o canvas."}
+						</div>
+					)}
 
-							{!noGit && (
-								<label
-									style={{
-										display: "inline-flex",
-										alignItems: "center",
-										gap: 8,
-										fontSize: 12,
-										color: "var(--text-secondary)",
-										cursor: "pointer",
+					{confirmDiscard && (
+						<div className="orq-confirm-bar is-warn" role="region" aria-label="Descartar rascunho">
+							<span>Descartar os dados preenchidos neste novo floor?</span>
+							<div className="orq-confirm-actions">
+								<button
+									type="button"
+									className="btn btn-sm"
+									autoFocus
+									onClick={() => setConfirmDiscard(false)}
+								>
+									Continuar editando
+								</button>
+								<button
+									type="button"
+									className="btn btn-sm danger"
+									onClick={() => {
+										resetCreateForm();
+										setShowCreate(false);
 									}}
 								>
-									<input
-										type="checkbox"
-										checked={copyMode}
-										onChange={(e) => {
-											setCopyMode(e.target.checked);
-											if (e.target.checked) setExistingBranch(false);
-										}}
-									/>
-									Modo cópia isolada (duplica pasta sem git worktree)
-								</label>
-							)}
+									Descartar
+								</button>
+							</div>
+						</div>
+					)}
 
-							<label
-								style={{
-									display: "inline-flex",
-									alignItems: "center",
-									gap: 8,
-									fontSize: 12,
-									color: "var(--text-secondary)",
-									cursor: "pointer",
-								}}
-							>
-								<input
-									type="checkbox"
-									checked={noGit}
-									onChange={(e) => {
-										setNoGit(e.target.checked);
-										if (e.target.checked) {
-											setCopyMode(false);
-											setExistingBranch(false);
-										}
-									}}
-								/>
-								Criar sem git worktree (apenas camada visual no mesmo diretório)
-							</label>
-						</div>
+					<div className="orq-form-actions">
+						<button
+							type="button"
+							className="btn"
+							onClick={() => {
+								resetCreateForm();
+								setShowCreate(false);
+							}}
+						>
+							Cancelar
+						</button>
+						<button type="submit" className="btn accent" aria-disabled={vm.creating}>
+							{vm.creating ? "Criando…" : "Criar floor"}
+						</button>
+					</div>
+				</form>
+			)}
 
-						<div className="modal-actions" style={{ marginTop: 12 }}>
-							<button type="button" className="btn" onClick={() => setShowCreate(false)}>
-								Cancelar
-							</button>
-							<button type="submit" className="btn accent" disabled={vm.creating}>
-								{vm.creating ? "Criando..." : "Criar floor"}
-							</button>
-						</div>
-					</form>
-				)}
-
-				{landTarget && (
-					<form
-						onSubmit={(e) => void handleConfirmLand(e)}
-						style={{
-							padding: 12,
-							borderRadius: 10,
-							background: "#232323",
-							border: "1px solid rgba(59, 130, 246, 0.45)",
-						}}
-					>
-						<div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>
-							Integrar (Land) floor “{landTarget.name}”
-						</div>
-						<div className="field">
-							<label htmlFor="floor-into-branch">Branch de destino (opcional)</label>
-							<input
-								id="floor-into-branch"
-								type="text"
-								className="text-input"
-								placeholder="ex.: develop (vazio usa a branch atual do Ground)"
-								value={intoBranch}
-								onChange={(e) => setIntoBranch(e.target.value)}
-							/>
-						</div>
-						<div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-							<label
-								style={{
-									display: "inline-flex",
-									alignItems: "center",
-									gap: 8,
-									fontSize: 12,
-									color: "var(--text-secondary)",
-									cursor: "pointer",
-								}}
-							>
-								<input
-									type="checkbox"
-									checked={deleteBranchOnLand}
-									onChange={(e) => setDeleteBranchOnLand(e.target.checked)}
-								/>
-								Remover branch após integrar
-							</label>
-							<label
-								style={{
-									display: "inline-flex",
-									alignItems: "center",
-									gap: 8,
-									fontSize: 12,
-									color: "var(--text-secondary)",
-									cursor: "pointer",
-								}}
-							>
-								<input
-									type="checkbox"
-									checked={keepFloorOnLand}
-									onChange={(e) => setKeepFloorOnLand(e.target.checked)}
-								/>
-								Manter floor e worktree abertos após integrar (keepFloor)
-							</label>
-						</div>
-						<div className="modal-actions" style={{ marginTop: 12 }}>
-							<button type="button" className="btn" onClick={() => setLandTarget(null)}>
-								Cancelar
-							</button>
-							<button
-								type="submit"
-								className="btn accent"
-								disabled={vm.busyFloorId === landTarget.id}
-							>
-								<GitMerge size={14} />
-								{vm.busyFloorId === landTarget.id ? "Integrando..." : "Confirmar Land"}
-							</button>
-						</div>
-					</form>
-				)}
-
-				<div
-					style={{
-						overflowY: "auto",
-						display: "flex",
-						flexDirection: "column",
-						gap: 8,
-						paddingRight: 2,
-					}}
+			{landTarget && (
+				<form
+					className="orq-form-card is-accent"
+					onSubmit={(e) => void handleConfirmLand(e)}
 				>
-					{vm.floors.map((floor) => {
-						const active = floor.id === workspace.activeFloorId;
-						const ground = isGroundFloor(floor);
-						const busy = vm.busyFloorId === floor.id;
-						const nodeCount = workspace.nodes.filter(
-							(n) => (n.floorId ?? "floor-ground") === floor.id,
-						).length;
-						const statusColor = FLOOR_STATUS_COLORS[floor.statusState];
+					<h3 className="orq-form-title">Integrar (Land) floor “{landTarget.name}”</h3>
+					<div className="orq-field">
+						<label className="orq-field-label" htmlFor="floor-into-branch">
+							Branch de destino (opcional)
+						</label>
+						<input
+							id="floor-into-branch"
+							name="intoBranch"
+							type="text"
+							className="orq-input orq-input-mono"
+							spellCheck={false}
+							data-autofocus
+							placeholder="ex.: develop (vazio usa a branch atual do Ground)"
+							value={intoBranch}
+							onChange={(e) => setIntoBranch(e.target.value)}
+						/>
+					</div>
+					<div className="orq-checkbox-list">
+						<label className="orq-checkbox-label">
+							<input
+								type="checkbox"
+								checked={deleteBranchOnLand}
+								onChange={(e) => setDeleteBranchOnLand(e.target.checked)}
+							/>
+							Remover branch após integrar
+						</label>
+						<label className="orq-checkbox-label">
+							<input
+								type="checkbox"
+								checked={keepFloorOnLand}
+								onChange={(e) => setKeepFloorOnLand(e.target.checked)}
+							/>
+							Manter floor e worktree abertos após integrar
+						</label>
+					</div>
+					<div className="orq-form-actions">
+						<button type="button" className="btn" onClick={() => setLandTarget(null)}>
+							Cancelar
+						</button>
+						<button
+							type="submit"
+							className="btn accent"
+							aria-disabled={vm.busyFloorId === landTarget.id}
+						>
+							<GitMerge size={14} aria-hidden="true" />
+							{vm.busyFloorId === landTarget.id ? "Integrando…" : "Confirmar Land"}
+						</button>
+					</div>
+				</form>
+			)}
 
-						return (
-							<div
-								key={floor.id}
-								style={{
-									padding: 12,
-									borderRadius: 10,
-									background: active ? "#262626" : "#171717",
-									border: active
-										? "1px solid rgba(59, 130, 246, 0.55)"
-										: "1px solid var(--border-subtle)",
-									opacity: floor.unloaded ? 0.72 : 1,
-									display: "flex",
-									flexDirection: "column",
-									gap: 8,
-								}}
-							>
-								<div
-									style={{
-										display: "flex",
-										alignItems: "center",
-										justifyContent: "space-between",
-										gap: 10,
-									}}
-								>
-									<button
-										type="button"
-										onClick={() => vm.switchFloor(floor.id)}
-										style={{
-											flex: 1,
-											textAlign: "left",
-											background: "transparent",
-											border: "none",
-											padding: 0,
-											display: "flex",
-											flexDirection: "column",
-											gap: 3,
-										}}
-									>
-										<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+			<div className="orq-item-list" aria-label="Lista de andares">
+				{vm.floors.map((floor) => {
+					const active = floor.id === workspace.activeFloorId;
+					const ground = isGroundFloor(floor);
+					const busy = vm.busyFloorId === floor.id;
+					const nodeCount = workspace.nodes.filter(
+						(n) => (n.floorId ?? "floor-ground") === floor.id,
+					).length;
+					const statusColor = FLOOR_STATUS_COLORS[floor.statusState];
+					const statusLabel = FLOOR_STATUS_LABELS[floor.statusState];
+					const showGroundChip = ground && floor.name.trim().toLowerCase() !== "ground";
+					const isConfirmingDelete = confirmDeleteId === floor.id && !ground;
+					const isConfirmingUnload = confirmUnloadId === floor.id && !floor.unloaded;
+					const isCopied = copiedFloorId === floor.id;
+
+					return (
+						<article
+							key={floor.id}
+							className={`orq-item-card ${active ? "is-active" : ""} ${floor.unloaded ? "is-muted" : ""}`}
+						>
+							<div className="orq-item-row">
+								<div className="orq-item-main">
+									<div className="orq-item-title-row">
+										<button
+											type="button"
+											className="orq-item-title-btn"
+											aria-current={active ? "true" : undefined}
+											aria-label={`${active ? "Floor ativo" : "Ir para floor"} ${floor.name} (${statusLabel})`}
+											onClick={() => vm.switchFloor(floor.id)}
+										>
 											<span
-												style={{
-													width: 8,
-													height: 8,
-													borderRadius: "50%",
-													background: statusColor,
-													flexShrink: 0,
-												}}
+												className="orq-status-dot"
+												style={{ background: statusColor }}
+												aria-hidden="true"
 											/>
-											<span style={{ fontWeight: 600, fontSize: 13.5, color: "#ececec" }}>
-												{floor.name}
+											<span>{floor.name}</span>
+										</button>
+										{showGroundChip && <span className="orq-badge">Ground</span>}
+										{ground && !showGroundChip && <span className="orq-badge">Principal</span>}
+										{active && (
+											<span className="orq-badge orq-badge-blue">
+												<Check size={11} aria-hidden="true" />
+												Ativo
 											</span>
-											{ground && <span className="card-status-chip">Ground</span>}
-											{active && (
-												<span
-													className="card-status-chip"
-													style={{
-														background: "rgba(59, 130, 246, 0.18)",
-														color: "#93c5fd",
-													}}
-												>
-													<Check size={10} style={{ marginRight: 3 }} />
-													Ativo
-												</span>
-											)}
-											{floor.unloaded && (
-												<span
-													className="card-status-chip"
-													style={{
-														background: "rgba(245, 158, 11, 0.16)",
-														color: "#fcd34d",
-													}}
-												>
-													Descarregado
-												</span>
-											)}
-											<span className="card-status-chip">{nodeCount} card(s)</span>
-										</div>
+										)}
+										{floor.unloaded && (
+											<span className="orq-badge orq-badge-amber">Descarregado</span>
+										)}
+										<span className="orq-badge">
+											{plural(nodeCount, "card", "cards")}
+										</span>
+									</div>
 
-										<div
-											style={{
-												display: "flex",
-												alignItems: "center",
-												gap: 10,
-												fontSize: 11.5,
-												color: "var(--text-muted)",
-												fontFamily: "var(--font-mono)",
+									<div className="orq-item-meta">
+										{floor.branch && (
+											<span className="orq-item-path-row" title={`Branch: ${floor.branch}`}>
+												<GitBranch size={12} aria-hidden="true" />
+												<bdi>{floor.branch}</bdi>
+											</span>
+										)}
+										<div className="orq-item-path-row" title={floor.dirPath}>
+											<bdi className="orq-item-path-text">{floor.dirPath}</bdi>
+											<button
+												type="button"
+												className="card-mini-btn"
+												aria-label={
+													isCopied
+														? `Caminho de ${floor.name} copiado`
+														: `Copiar caminho de ${floor.name}`
+												}
+												title={isCopied ? "Copiado" : "Copiar caminho"}
+												onClick={() => void handleCopyPath(floor)}
+											>
+												{isCopied ? (
+													<Check size={12} aria-hidden="true" />
+												) : (
+													<Copy size={12} aria-hidden="true" />
+												)}
+											</button>
+										</div>
+									</div>
+								</div>
+
+								<div className="orq-item-actions">
+									<select
+										className="orq-select orq-select-compact"
+										aria-label={`Status do floor ${floor.name}`}
+										value={floor.statusState}
+										onChange={(e) =>
+											vm.updateFloorStatus({
+												floorId: floor.id,
+												statusState: e.target.value as FloorStatusState,
+											})
+										}
+									>
+										{FLOOR_STATUS_OPTIONS.map((status) => (
+											<option key={status} value={status}>
+												{FLOOR_STATUS_LABELS[status]}
+											</option>
+										))}
+									</select>
+
+									{floor.unloaded ? (
+										<button
+											type="button"
+											className="icon-btn"
+											title="Reativar floor"
+											aria-label={`Reativar floor ${floor.name}`}
+											disabled={busy}
+											onClick={() => vm.loadFloor(floor.id)}
+										>
+											<Power size={15} aria-hidden="true" />
+										</button>
+									) : (
+										<button
+											type="button"
+											className="icon-btn"
+											title="Descarregar processos do floor (economizar RAM)"
+											aria-label={`Descarregar floor ${floor.name}`}
+											disabled={busy}
+											onClick={() => {
+												if (nodeCount > 0) {
+													setConfirmDeleteId(null);
+													setConfirmUnloadId(isConfirmingUnload ? null : floor.id);
+												} else {
+													void vm.unloadFloor(floor.id);
+												}
 											}}
 										>
-											{floor.branch && (
-												<span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-													<GitBranch size={11} />
-													{floor.branch}
-												</span>
-											)}
-											<span
-												style={{
-													overflow: "hidden",
-													textOverflow: "ellipsis",
-													whiteSpace: "nowrap",
-												}}
-											>
-												{floor.dirPath}
-											</span>
-										</div>
-									</button>
+											<PowerOff size={15} aria-hidden="true" />
+										</button>
+									)}
 
-									<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-										<select
-											aria-label={`Status do floor ${floor.name}`}
-											value={floor.statusState}
-											onChange={(e) =>
-												vm.updateFloorStatus({
-													floorId: floor.id,
-													statusState: e.target.value as FloorStatusState,
-												})
-											}
-											style={{
-												height: 28,
-												borderRadius: 6,
-												border: "1px solid var(--border-strong)",
-												background: "#171717",
-												color: "#ececec",
-												fontSize: 11.5,
-												padding: "0 6px",
+									{!ground && floor.isWorktree && (
+										<button
+											type="button"
+											className="icon-btn"
+											title="Integrar (Land) worktree"
+											aria-label={`Integrar floor ${floor.name}`}
+											disabled={busy}
+											onClick={() => {
+												setShowCreate(false);
+												setConfirmDeleteId(null);
+												setConfirmUnloadId(null);
+												setLandTarget(floor);
+												setIntoBranch("");
+												setDeleteBranchOnLand(false);
+												setKeepFloorOnLand(false);
 											}}
 										>
-											{FLOOR_STATUS_OPTIONS.map((status) => (
-												<option key={status} value={status}>
-													{FLOOR_STATUS_LABELS[status]}
-												</option>
-											))}
-										</select>
+											<GitMerge size={15} aria-hidden="true" />
+										</button>
+									)}
 
-										{floor.unloaded ? (
-											<button
-												type="button"
-												className="icon-btn"
-												title="Reativar floor"
-												aria-label={`Reativar floor ${floor.name}`}
-												disabled={busy}
-												onClick={() => vm.loadFloor(floor.id)}
-											>
-												<Power size={14} />
-											</button>
-										) : (
-											<button
-												type="button"
-												className="icon-btn"
-												title="Descarregar processos do floor (economizar RAM)"
-												aria-label={`Descarregar floor ${floor.name}`}
-												disabled={busy}
-												onClick={() => void vm.unloadFloor(floor.id)}
-											>
-												<PowerOff size={14} />
-											</button>
-										)}
-
-										{!ground && floor.isWorktree && (
-											<button
-												type="button"
-												className="icon-btn"
-												title="Integrar (Land) worktree"
-												aria-label={`Integrar floor ${floor.name}`}
-												disabled={busy}
-												onClick={() => {
-													setLandTarget(floor);
-													setIntoBranch("");
-													setDeleteBranchOnLand(false);
-													setKeepFloorOnLand(false);
-												}}
-											>
-												<GitMerge size={14} />
-											</button>
-										)}
-
-										{!ground && (
+									{!ground && (
+										<>
+											<span className="orq-action-divider" aria-hidden="true" />
 											<button
 												type="button"
 												className="icon-btn danger"
@@ -591,60 +684,78 @@ export function FloorsPanel({
 												aria-label={`Excluir floor ${floor.name}`}
 												disabled={busy}
 												onClick={() => {
-													setConfirmDeleteId(confirmDeleteId === floor.id ? null : floor.id);
+													setConfirmUnloadId(null);
+													setConfirmDeleteId(isConfirmingDelete ? null : floor.id);
 													setKeepBranch(false);
 													setKeepFolder(false);
 												}}
 											>
-												<Trash2 size={14} />
+												<Trash2 size={15} aria-hidden="true" />
 											</button>
-										)}
+										</>
+									)}
+								</div>
+							</div>
+
+							{(floor.statusText || floor.progress) && (
+								<div className="orq-item-meta">
+									<span>{floor.statusText}</span>
+									{floor.progress && (
+										<span className="orq-badge orq-badge-blue orq-badge-mono">
+											{floor.progress}
+										</span>
+									)}
+								</div>
+							)}
+
+							{isConfirmingUnload && (
+								<div
+									className="orq-confirm-bar is-warn"
+									role="region"
+									aria-label={`Confirmar descarga de ${floor.name}`}
+								>
+									<span>
+										Descarregar <strong>{floor.name}</strong>? Os processos dos{" "}
+										{plural(nodeCount, "card", "cards")} deste floor serão encerrados para liberar
+										RAM.
+									</span>
+									<div className="orq-confirm-actions">
+										<button
+											type="button"
+											className="btn btn-sm"
+											autoFocus
+											onClick={() => setConfirmUnloadId(null)}
+										>
+											Cancelar
+										</button>
+										<button
+											type="button"
+											className="btn btn-sm accent"
+											aria-disabled={busy}
+											onClick={async () => {
+												if (busy) return;
+												const ok = await vm.unloadFloor(floor.id);
+												if (ok) setConfirmUnloadId(null);
+											}}
+										>
+											{busy ? "Descarregando…" : "Descarregar"}
+										</button>
 									</div>
 								</div>
+							)}
 
-								{(floor.statusText || floor.progress) && (
-									<div
-										style={{
-											fontSize: 11.5,
-											color: "var(--text-secondary)",
-											display: "flex",
-											justifyContent: "space-between",
-											gap: 8,
-										}}
-									>
-										<span>{floor.statusText}</span>
-										{floor.progress && (
-											<span style={{ fontFamily: "var(--font-mono)", color: "#93c5fd" }}>
-												{floor.progress}
-											</span>
-										)}
-									</div>
-								)}
-
-								{confirmDeleteId === floor.id && !ground && (
-									<div
-										style={{
-											display: "flex",
-											alignItems: "center",
-											justifyContent: "space-between",
-											flexWrap: "wrap",
-											gap: 8,
-											padding: "8px 10px",
-											borderRadius: 8,
-											background: "rgba(248, 113, 113, 0.1)",
-											border: "1px solid rgba(248, 113, 113, 0.35)",
-										}}
-									>
-										<div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-											<label
-												style={{
-													display: "inline-flex",
-													alignItems: "center",
-													gap: 6,
-													fontSize: 11.5,
-													color: "#fecaca",
-												}}
-											>
+							{isConfirmingDelete && (
+								<div
+									className="orq-confirm-bar"
+									role="region"
+									aria-label={`Confirmar exclusão de ${floor.name}`}
+								>
+									<div className="orq-checkbox-list">
+										<strong>
+											Excluir floor “{floor.name}” ({plural(nodeCount, "card", "cards")})?
+										</strong>
+										<div className="orq-checkbox-row-wrap">
+											<label className="orq-checkbox-label">
 												<input
 													type="checkbox"
 													checked={keepBranch}
@@ -652,15 +763,7 @@ export function FloorsPanel({
 												/>
 												Manter branch Git
 											</label>
-											<label
-												style={{
-													display: "inline-flex",
-													alignItems: "center",
-													gap: 6,
-													fontSize: 11.5,
-													color: "#fecaca",
-												}}
-											>
+											<label className="orq-checkbox-label">
 												<input
 													type="checkbox"
 													checked={keepFolder}
@@ -669,39 +772,39 @@ export function FloorsPanel({
 												Manter pasta no disco
 											</label>
 										</div>
-										<div style={{ display: "flex", gap: 6 }}>
-											<button
-												type="button"
-												className="btn"
-												style={{ height: 26, fontSize: 11.5 }}
-												onClick={() => setConfirmDeleteId(null)}
-											>
-												Cancelar
-											</button>
-											<button
-												type="button"
-												className="btn danger"
-												style={{ height: 26, fontSize: 11.5 }}
-												disabled={busy}
-												onClick={async () => {
-													const ok = await vm.deleteFloor({
-														floorId: floor.id,
-														keepBranch,
-														keepFolder,
-													});
-													if (ok) setConfirmDeleteId(null);
-												}}
-											>
-												{busy ? "Removendo..." : "Confirmar"}
-											</button>
-										</div>
 									</div>
-								)}
-							</div>
-						);
-					})}
-				</div>
+									<div className="orq-confirm-actions">
+										<button
+											type="button"
+											className="btn btn-sm"
+											autoFocus
+											onClick={() => setConfirmDeleteId(null)}
+										>
+											Cancelar
+										</button>
+										<button
+											type="button"
+											className="btn btn-sm danger"
+											aria-disabled={busy}
+											onClick={async () => {
+												if (busy) return;
+												const ok = await vm.deleteFloor({
+													floorId: floor.id,
+													keepBranch,
+													keepFolder,
+												});
+												if (ok) setConfirmDeleteId(null);
+											}}
+										>
+											{busy ? "Removendo…" : "Confirmar exclusão"}
+										</button>
+									</div>
+								</div>
+							)}
+						</article>
+					);
+				})}
 			</div>
-		</div>
+		</ModalDialog>
 	);
 }

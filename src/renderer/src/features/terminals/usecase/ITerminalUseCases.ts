@@ -1,6 +1,7 @@
 import type {
 	NoteNode,
 	PtyDataEvent,
+	PtyProcessInfo,
 	PtyStartRequest,
 	PtyStartResponse,
 	PtyStatusEvent,
@@ -13,6 +14,7 @@ export interface ITerminalUseCases {
 	resize(nodeId: string, cols: number, rows: number): void;
 	kill(nodeId: string): Promise<void>;
 	restart(req: PtyStartRequest): Promise<PtyStartResponse>;
+	listProcesses(nodeId: string): Promise<PtyProcessInfo[]>;
 	subscribeData(cb: (ev: PtyDataEvent) => void): () => void;
 	subscribeStatus(cb: (ev: PtyStatusEvent) => void): () => void;
 	pickDirectory(defaultPath?: string): Promise<string | null>;

@@ -1,5 +1,6 @@
 import type {
 	PtyDataEvent,
+	PtyProcessInfo,
 	PtyStartRequest,
 	PtyStartResponse,
 	PtyStatusEvent,
@@ -21,6 +22,10 @@ export class ElectronTerminalDataSource implements ITerminalDataSource {
 
 	kill(nodeId: string): Promise<void> {
 		return window.orquestra.ptyKill(nodeId);
+	}
+
+	listProcesses(nodeId: string): Promise<PtyProcessInfo[]> {
+		return window.orquestra.ptyListProcesses(nodeId);
 	}
 
 	onData(cb: (ev: PtyDataEvent) => void): () => void {

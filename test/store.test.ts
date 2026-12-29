@@ -156,3 +156,90 @@ test("sanitizeState preserva space.remote válido e descarta configuração remo
 	});
 	assert.equal(clean.spaces[1]?.remote, undefined);
 });
+
+test("WorkspaceStore grava com permissão 0600 e não marca erros de I/O como corrupt", async () => {
+	await withTempDir(async (dir) => {
+		const file = path.join(dir, "state.json");
+		const store = new WorkspaceStore(file, "/home/teste");
+		await store.save(createDefaultState("/home/teste"));
+
+		const st = await fs.stat(file);
+		assert.equal(st.mode & 0o777, 0o600);
+
+		// Erro de I/O (EISDIR) deve ser relançado, sem criar backup .corrupt
+		const dirAsState = path.join(dir, "dir-state");
+		await fs.mkdir(dirAsState);
+		const badStore = new WorkspaceStore(dirAsState, "/home/teste");
+		await assert.rejects(() => badStore.load(), /EISDIR/i);
+		const entries = await fs.readdir(dir);
+		assert.equal(entries.some((f) => f.includes(".corrupt.")), false);
+	});
+});
+
+test("sanitizeState preserva about:blank, proxyOnly, opacity de desenhos e remove roles/partituras órfãs", () => {
+	const base = createDefaultState("/home/teste");
+	const wsId = base.workspaces[0]!.id;
+	const dirty = {
+		...base,
+		workspaces: [
+			{
+				...base.workspaces[0],
+				nodes: [
+					base.workspaces[0]!.nodes[0],
+					{
+						id: "p-blank",
+						kind: "portal",
+						name: "Vazio",
+						url: "about:blank",
+						proxyOnly: "api.local,*.corp.dev",
+						x: 0,
+						y: 0,
+						width: 640,
+						height: 480,
+						zIndex: 2,
+						accent: "#38bdf8",
+					},
+				],
+				drawings: [
+					{
+						id: "d1",
+						color: "#ef4444",
+						size: 4,
+						opacity: 0.45,
+						points: [
+							{ x: 0, y: 0 },
+							{ x: 10, y: 10 },
+						],
+					},
+				],
+			},
+		],
+		roles: [
+			{ id: "r-ok", name: "Ativo", prompt: "ok", scope: "workspace", workspaceId: wsId },
+			{ id: "r-orphan", name: "Orfao", prompt: "x", scope: "workspace", workspaceId: "ws-inexistente" },
+			{ id: "r-global", name: "Global", prompt: "g", scope: "global" },
+		],
+		partituras: [
+			{ id: "p-ok", name: "P OK", scope: "workspace", workspaceId: wsId, nodes: [], edges: [], createdAt: "2026-01-01" },
+			{ id: "p-orphan", name: "P Orfao", scope: "workspace", workspaceId: "ws-inexistente", nodes: [], edges: [], createdAt: "2026-01-01" },
+			{ id: "p-global", name: "P Global", scope: "global", nodes: [], edges: [], createdAt: "2026-01-01" },
+		],
+	};
+
+	const clean = sanitizeState(dirty, "/home/teste");
+	const portal = clean.workspaces[0]!.nodes.find((n) => n.id === "p-blank");
+	assert.equal(portal?.kind, "portal");
+	if (portal?.kind === "portal") {
+		assert.equal(portal.url, "about:blank");
+		assert.equal(portal.proxyOnly, "api.local,*.corp.dev");
+	}
+	assert.equal(clean.workspaces[0]!.drawings?.[0]?.opacity, 0.45);
+	assert.deepEqual(
+		clean.roles.map((r) => r.id),
+		["r-ok", "r-global"],
+	);
+	assert.deepEqual(
+		clean.partituras.map((p) => p.id),
+		["p-ok", "p-global"],
+	);
+});

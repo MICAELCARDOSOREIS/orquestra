@@ -1,5 +1,6 @@
-import { FolderOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { AlertTriangle, FolderOpen, FolderPlus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ModalDialog } from "./ModalDialog.tsx";
 
 interface NewWorkspaceDialogProps {
 	open: boolean;
@@ -16,103 +17,147 @@ export function NewWorkspaceDialog({
 }: NewWorkspaceDialogProps) {
 	const [name, setName] = useState("");
 	const [rootDir, setRootDir] = useState(defaultDir);
-	const [error, setError] = useState("");
+	const [nameError, setNameError] = useState("");
+	const [dirError, setDirError] = useState("");
+	const nameRef = useRef<HTMLInputElement>(null);
+	const dirRef = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
 		if (!open) return;
 		setName("");
 		setRootDir(defaultDir);
-		setError("");
+		setNameError("");
+		setDirError("");
 	}, [open, defaultDir]);
-
-	if (!open) return null;
 
 	const handlePick = async () => {
 		const picked = await window.orquestra.pickDirectory(rootDir || defaultDir);
 		if (!picked) return;
 		setRootDir(picked);
+		setDirError("");
 		if (!name.trim()) {
 			const base = picked.split("/").filter(Boolean).pop();
-			if (base) setName(base);
+			if (base) {
+				setName(base);
+				setNameError("");
+			}
 		}
 	};
 
 	const handleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
-		if (!name.trim()) {
-			setError("Informe um nome para o workspace.");
+		const cleanName = name.trim();
+		const cleanDir = rootDir.trim();
+		let hasErr = false;
+
+		if (!cleanName) {
+			setNameError("Informe um nome para o workspace.");
+			hasErr = true;
+		} else {
+			setNameError("");
+		}
+
+		if (!cleanDir) {
+			setDirError("Escolha a pasta raiz do workspace.");
+			hasErr = true;
+		} else {
+			setDirError("");
+		}
+
+		if (hasErr) {
+			if (!cleanName) nameRef.current?.focus();
+			else dirRef.current?.focus();
 			return;
 		}
-		if (!rootDir.trim()) {
-			setError("Escolha a pasta raiz do workspace.");
-			return;
-		}
-		onCreate(name.trim(), rootDir.trim());
+
+		onCreate(cleanName, cleanDir);
 		onClose();
 	};
 
 	return (
-		<div
-			className="modal-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-label="Novo workspace"
-			onClick={onClose}
-			onKeyDown={(e) => {
-				if (e.key === "Escape") onClose();
-			}}
+		<ModalDialog
+			open={open}
+			size="sm"
+			title="Novo workspace"
+			subtitle="Associe um diretório raiz ao novo canvas de trabalho"
+			ariaLabel="Novo workspace"
+			closeLabel="Fechar novo workspace"
+			icon={<FolderPlus size={17} />}
+			onRequestClose={onClose}
+			onClose={onClose}
+			autoFocusSelector="#ws-name-input"
 		>
-			<div className="modal-card" onClick={(e) => e.stopPropagation()}>
-				<h3>Novo workspace</h3>
-				<form onSubmit={handleSubmit}>
-					<div className="field">
-						<label htmlFor="ws-name-input">Nome</label>
+			<form className="orq-form-card" noValidate onSubmit={handleSubmit}>
+				<div className="orq-field">
+					<label className="orq-field-label" htmlFor="ws-name-input">
+						Nome
+					</label>
+					<input
+						ref={nameRef}
+						id="ws-name-input"
+						name="workspaceName"
+						type="text"
+						className="orq-input"
+						placeholder="ex.: orquestra, backend-api"
+						value={name}
+						data-autofocus
+						aria-invalid={nameError ? "true" : undefined}
+						aria-describedby={nameError ? "ws-name-error" : undefined}
+						onChange={(e) => {
+							setName(e.target.value);
+							if (nameError) setNameError("");
+						}}
+					/>
+					{nameError && (
+						<span id="ws-name-error" className="orq-field-error">
+							<AlertTriangle size={12} aria-hidden="true" />
+							{nameError}
+						</span>
+					)}
+				</div>
+
+				<div className="orq-field">
+					<label className="orq-field-label" htmlFor="ws-dir-input">
+						Diretório raiz
+					</label>
+					<div className="field-row">
 						<input
-							id="ws-name-input"
+							ref={dirRef}
+							id="ws-dir-input"
+							name="workspaceDir"
 							type="text"
-							className="text-input"
-							placeholder="ex.: orquestra, backend-api..."
-							value={name}
-							autoFocus
+							className="orq-input orq-input-mono"
+							spellCheck={false}
+							value={rootDir}
+							aria-invalid={dirError ? "true" : undefined}
+							aria-describedby={dirError ? "ws-dir-error" : undefined}
 							onChange={(e) => {
-								setName(e.target.value);
-								setError("");
+								setRootDir(e.target.value);
+								if (dirError) setDirError("");
 							}}
 						/>
-					</div>
-
-					<div className="field">
-						<label htmlFor="ws-dir-input">Diretório raiz</label>
-						<div className="field-row">
-							<input
-								id="ws-dir-input"
-								type="text"
-								className="text-input"
-								value={rootDir}
-								onChange={(e) => {
-									setRootDir(e.target.value);
-									setError("");
-								}}
-							/>
-							<button type="button" className="btn" onClick={() => void handlePick()}>
-								<FolderOpen size={14} />
-								Pasta
-							</button>
-						</div>
-					</div>
-
-					{error && <div className="field-error" role="alert">{error}</div>}
-
-					<div className="modal-actions">
-						<button type="button" className="btn" onClick={onClose}>
-							Cancelar
-						</button>
-						<button type="submit" className="btn accent">
-							Criar workspace
+						<button type="button" className="btn" onClick={() => void handlePick()}>
+							<FolderOpen size={14} aria-hidden="true" />
+							Pasta
 						</button>
 					</div>
-				</form>
-			</div>
-		</div>
+					{dirError && (
+						<span id="ws-dir-error" className="orq-field-error">
+							<AlertTriangle size={12} aria-hidden="true" />
+							{dirError}
+						</span>
+					)}
+				</div>
+
+				<div className="orq-form-actions">
+					<button type="button" className="btn" onClick={onClose}>
+						Cancelar
+					</button>
+					<button type="submit" className="btn accent">
+						Criar workspace
+					</button>
+				</div>
+			</form>
+		</ModalDialog>
 	);
 }

@@ -1,9 +1,11 @@
 /**
- * Suporte seguro a Spaces remotos via SSH, Docker ou Podman.
+ * Suporte seguro a Spaces remotos e isolados via SSH, Docker, Podman, tmux local
+ * ou sandbox Docker efêmero.
  *
- * - Valida estritamente host/container, porta, diretório e identityFile contra injeção de flags.
+ * - Valida estritamente host/container/prefixo/imagem, porta, diretório e identityFile contra injeção de flags.
  * - Sempre constrói arrays de argumentos para `execFile` / `node-pty` (sem shell no host).
  * - Usa POSIX single-quoting ao montar comandos executados dentro do destino remoto.
+ * - Sandbox Docker usa `--rm`, `--pull=never`, `--cap-drop=ALL` e nenhuma montagem do host.
  */
 
 import { execFile as execFileCb } from "node:child_process";
@@ -14,11 +16,19 @@ const execFile = promisify(execFileCb);
 
 const SSH_HOST_RE = /^[a-zA-Z0-9._-]+(?:@[a-zA-Z0-9._:-]+)?$/;
 const CONTAINER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const TMUX_PREFIX_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,48}$/;
+const DOCKER_IMAGE_RE =
+	/^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*(?::\d{1,5})?\/)?[a-zA-Z0-9][a-zA-Z0-9._/-]*(?::[a-zA-Z0-9._-]+)?(?:@sha256:[a-fA-F0-9]{64})?$/;
 const UNSAFE_PATH_CHARS_RE = /[\x00-\x1f\x7f]/;
 
 export interface RemoteSpawnSpec {
 	readonly file: string;
 	readonly args: string[];
+}
+
+export interface RemoteSpawnOptions {
+	readonly sessionSuffix?: string;
+	readonly cwd?: string;
 }
 
 export type RemoteExecutor = (
@@ -41,14 +51,36 @@ async function defaultRemoteExecutor(
 }
 
 export function isValidRemoteKind(kind: unknown): kind is RemoteSpaceKind {
-	return kind === "ssh" || kind === "docker" || kind === "podman";
+	return (
+		kind === "ssh" ||
+		kind === "docker" ||
+		kind === "podman" ||
+		kind === "tmux" ||
+		kind === "sandbox"
+	);
 }
 
 export function isValidRemoteHost(kind: RemoteSpaceKind, host: string): boolean {
 	const trimmed = host.trim();
 	if (!trimmed || trimmed.startsWith("-")) return false;
 	if (kind === "ssh") return SSH_HOST_RE.test(trimmed) && !trimmed.includes("..");
+	if (kind === "tmux") return TMUX_PREFIX_RE.test(trimmed);
+	if (kind === "sandbox") {
+		return (
+			trimmed.length <= 256 &&
+			!trimmed.includes("..") &&
+			!trimmed.includes("//") &&
+			DOCKER_IMAGE_RE.test(trimmed)
+		);
+	}
 	return CONTAINER_RE.test(trimmed);
+}
+
+export function sanitizeTmuxSessionName(prefix: string, suffix?: string): string {
+	const cleanPrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48) || "orquestra";
+	if (!suffix) return cleanPrefix;
+	const cleanSuffix = suffix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32);
+	return cleanSuffix ? `${cleanPrefix}-${cleanSuffix}` : cleanPrefix;
 }
 
 export function isValidRemotePort(port: unknown): port is number {
@@ -102,6 +134,7 @@ export function sanitizeRemoteSpaceConfig(raw: unknown): RemoteSpaceConfig | und
 export function buildRemoteSpawnSpec(
 	remote: RemoteSpaceConfig,
 	command?: string,
+	options?: RemoteSpawnOptions,
 ): RemoteSpawnSpec {
 	const clean = sanitizeRemoteSpaceConfig(remote);
 	if (!clean) {
@@ -130,6 +163,42 @@ export function buildRemoteSpawnSpec(
 		return { file: "ssh", args };
 	}
 
+	if (clean.kind === "tmux") {
+		const sessionName = sanitizeTmuxSessionName(clean.host, options?.sessionSuffix);
+		const args = ["new-session", "-A", "-s", sessionName];
+		const startDir =
+			clean.remoteDir ||
+			(options?.cwd && isValidRemoteDir(options.cwd) ? options.cwd.trim() : undefined);
+		if (startDir) {
+			args.push("-c", startDir);
+		}
+		if (trimmedCmd) {
+			args.push("sh", "-lc", trimmedCmd);
+		}
+		return { file: "tmux", args };
+	}
+
+	if (clean.kind === "sandbox") {
+		// Sandbox Docker efêmero: sem pulls automáticos, sem montagens do host, sem privilégios extras
+		// e com limites de memória, CPU e PIDs para proteger hosts com 11 GiB RAM.
+		const args = [
+			"run",
+			"--rm",
+			"-it",
+			"--pull=never",
+			"--security-opt=no-new-privileges:true",
+			"--cap-drop=ALL",
+			"--memory=2g",
+			"--cpus=2",
+			"--pids-limit=256",
+		];
+		if (clean.remoteDir) {
+			args.push("-w", clean.remoteDir);
+		}
+		args.push(clean.host, "sh", "-lc", trimmedCmd || 'exec "${SHELL:-/bin/sh}" -l');
+		return { file: "docker", args };
+	}
+
 	const args = ["exec", "-it"];
 	if (clean.remoteDir) {
 		args.push("-w", clean.remoteDir);
@@ -139,13 +208,41 @@ export function buildRemoteSpawnSpec(
 	return { file: clean.kind, args };
 }
 
+export function buildTmuxKillArgs(
+	remote: RemoteSpaceConfig,
+	sessionSuffix?: string,
+): string[] | null {
+	const clean = sanitizeRemoteSpaceConfig(remote);
+	if (!clean || clean.kind !== "tmux") return null;
+	const sessionName = sanitizeTmuxSessionName(clean.host, sessionSuffix);
+	return ["kill-session", "-t", sessionName];
+}
+
+export async function killTmuxSession(
+	remote: RemoteSpaceConfig,
+	sessionSuffix?: string,
+	executor: RemoteExecutor = defaultRemoteExecutor,
+): Promise<boolean> {
+	const args = buildTmuxKillArgs(remote, sessionSuffix);
+	if (!args) return false;
+	try {
+		await executor("tmux", args, 5_000);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export async function testRemoteConnection(
 	remote: RemoteSpaceConfig,
 	executor: RemoteExecutor = defaultRemoteExecutor,
 ): Promise<{ ok: boolean; message?: string; error?: string }> {
 	const clean = sanitizeRemoteSpaceConfig(remote);
 	if (!clean) {
-		return { ok: false, error: "Configuração remota inválida (verifique tipo, host/container e porta)." };
+		return {
+			ok: false,
+			error: "Configuração remota inválida (verifique tipo, host/container/imagem e porta).",
+		};
 	}
 
 	try {
@@ -168,6 +265,35 @@ export async function testRemoteConnection(
 				return { ok: true, message: `Conexão SSH OK com ${clean.host}.` };
 			}
 			return { ok: false, error: res.stderr.trim() || "Resposta inesperada do host SSH." };
+		}
+
+		if (clean.kind === "tmux") {
+			const res = await executor("tmux", ["-V"], 5_000);
+			const version = res.stdout.trim();
+			if (version.toLowerCase().includes("tmux")) {
+				return { ok: true, message: `tmux local disponível (${version}). Prefixo: ${clean.host}.` };
+			}
+			return { ok: false, error: res.stderr.trim() || "Não foi possível confirmar o tmux local." };
+		}
+
+		if (clean.kind === "sandbox") {
+			const res = await executor(
+				"docker",
+				["image", "inspect", "--format", "{{.Id}}", clean.host],
+				8_000,
+			);
+			if (res.stdout.trim()) {
+				return {
+					ok: true,
+					message: `Imagem Docker local '${clean.host}' disponível para sandbox efêmero.`,
+				};
+			}
+			return {
+				ok: false,
+				error:
+					res.stderr.trim() ||
+					`Imagem local '${clean.host}' não encontrada (pull automático desativado).`,
+			};
 		}
 
 		const args = [

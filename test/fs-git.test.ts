@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { gitDiff, listDir, readFileSnippet } from "../src/main/fs-git.ts";
+import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "../src/main/fs-git.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "orquestra-fsgit-test-"));
@@ -65,6 +65,39 @@ test("fs-git bloqueia symlink escape para fora de allowedRoots", async () => {
 			await assert.rejects(() => readFileSnippet(linkFile, 64, [root]), /Acesso negado/i);
 			await assert.rejects(() => listDir(linkDir, [root]), /Acesso negado/i);
 			await assert.rejects(() => gitDiff(linkDir, [root]), /Acesso negado/i);
+		} finally {
+			await fs.rm(outside, { recursive: true, force: true });
+		}
+	});
+});
+
+test("assertInsideAllowedRoots é fail-closed sem raízes e bloqueia symlinks quebrados", async () => {
+	await withTempDir(async (root) => {
+		const insideFile = path.join(root, "ok.txt");
+		await fs.writeFile(insideFile, "ok", "utf8");
+
+		// Fail-closed quando allowedRoots é vazio ou omitido
+		await assert.rejects(() => assertInsideAllowedRoots(insideFile, []), /nenhuma raiz/i);
+		await assert.rejects(() => assertInsideAllowedRoots(insideFile, undefined), /nenhuma raiz/i);
+		await assert.rejects(() => readFileSnippet(insideFile, 64, []), /nenhuma raiz/i);
+		await assert.rejects(() => listDir(root, []), /nenhuma raiz/i);
+
+		// Symlink quebrado apontando para fora das raízes (criação de novo arquivo fora do sandbox)
+		const outside = await fs.mkdtemp(path.join(os.tmpdir(), "orquestra-broken-out-"));
+		try {
+			const brokenFileLink = path.join(root, "dangling.md");
+			await fs.symlink(path.join(outside, "novo-fora.md"), brokenFileLink);
+			await assert.rejects(
+				() => assertInsideAllowedRoots(brokenFileLink, [root]),
+				/link simbólico quebrado|Acesso negado/i,
+			);
+
+			const brokenDirLink = path.join(root, "dangling-dir");
+			await fs.symlink(path.join(outside, "dir-inexistente"), brokenDirLink);
+			await assert.rejects(
+				() => assertInsideAllowedRoots(path.join(brokenDirLink, "nota.md"), [root]),
+				/link simbólico quebrado|Acesso negado/i,
+			);
 		} finally {
 			await fs.rm(outside, { recursive: true, force: true });
 		}

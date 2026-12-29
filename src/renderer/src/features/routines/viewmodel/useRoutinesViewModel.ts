@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { AppState, Routine } from "../../../../../shared/types.ts";
+import { clearRunHistory } from "../model/runHistory.ts";
 import { InfrastructureError } from "../../../shared/errors/domain-errors.ts";
 import type {
 	CreateRoutineInput,
@@ -63,6 +64,7 @@ export interface RoutinesViewModel {
 	readonly toggleRoutine: (routineId: string) => void;
 	readonly deleteRoutine: (routineId: string) => void;
 	readonly runNow: (routineId: string) => Promise<boolean>;
+	readonly clearHistory: (routineId: string) => void;
 	readonly clearFeedback: () => void;
 }
 
@@ -179,6 +181,11 @@ export function useRoutinesViewModel(
 		toggleRoutine,
 		deleteRoutine,
 		runNow,
+		clearHistory: (routineId) => {
+			onStateChange(clearRunHistory(state, workspaceId, routineId));
+			setError(null);
+			setNotice("Histórico limpo.");
+		},
 		clearFeedback,
 	};
 }

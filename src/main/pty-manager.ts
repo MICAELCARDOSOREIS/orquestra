@@ -8,17 +8,20 @@
  * - injeção de `~/.local/bin` no PATH para garantir CLIs via fnm/usuário no Linux.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
 	ActivePtyInfo,
 	PtyDataEvent,
+	PtyProcessInfo,
 	PtyStartRequest,
 	PtyStartResponse,
 	PtyStatusEvent,
+	RemoteSpaceConfig,
 } from "../shared/types.ts";
-import { buildRemoteSpawnSpec } from "./remote-spaces.ts";
+import { buildRemoteSpawnSpec, killTmuxSession, type RemoteExecutor } from "./remote-spaces.ts";
 
 export interface PtyProcess {
 	readonly pid: number;
@@ -43,12 +46,208 @@ interface ManagedSession {
 	nodeId: string;
 	workspaceId: string;
 	pty: PtyProcess;
-	replay: string;
+	token: string;
+	remote?: RemoteSpaceConfig;
+	replayChunks: string[];
+	replayLength: number;
 	totalChars: number;
 	lastOutputAt: number;
+	detectedSessionId?: string;
+	sessionScanTail: string;
+	dataDisposable?: { dispose(): void } | void;
+	exitDisposable?: { dispose(): void } | void;
+}
+
+interface ExitedReplaySnapshot {
+	replay: string;
+	totalChars: number;
+	exitedAt: number;
 }
 
 const MAX_REPLAY_CHARS = 120_000;
+const MAX_EXITED_REPLAYS = 32;
+const MAX_PROCESS_TREE_SIZE = 128;
+const MAX_PROCESS_CMD_CHARS = 200;
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
+const CLAUDE_RESUME_RE = /\bclaude\b[^\r\n]{0,80}--resume\s+([a-zA-Z0-9._:-]{4,128})/i;
+const CODEX_RESUME_RE = /\bcodex\b[^\r\n]{0,80}\bresume\s+([a-zA-Z0-9._:-]{4,128})/i;
+
+export function stripAnsi(text: string): string {
+	return text.replace(ANSI_ESCAPE_RE, "");
+}
+
+export function extractSessionIdFromOutput(text: string): string | null {
+	const plain = stripAnsi(text);
+	const claudeMatch = CLAUDE_RESUME_RE.exec(plain);
+	if (claudeMatch?.[1]) return claudeMatch[1];
+	const codexMatch = CODEX_RESUME_RE.exec(plain);
+	if (codexMatch?.[1]) return codexMatch[1];
+	return null;
+}
+
+function appendReplayChunk(session: ManagedSession, data: string): void {
+	if (!data) return;
+	if (data.length >= MAX_REPLAY_CHARS) {
+		session.replayChunks = [data.slice(-MAX_REPLAY_CHARS)];
+		session.replayLength = MAX_REPLAY_CHARS;
+		return;
+	}
+	session.replayChunks.push(data);
+	session.replayLength += data.length;
+	while (session.replayLength > MAX_REPLAY_CHARS && session.replayChunks.length > 0) {
+		const first = session.replayChunks[0]!;
+		const excess = session.replayLength - MAX_REPLAY_CHARS;
+		if (first.length <= excess) {
+			session.replayChunks.shift();
+			session.replayLength -= first.length;
+		} else {
+			session.replayChunks[0] = first.slice(excess);
+			session.replayLength = MAX_REPLAY_CHARS;
+		}
+	}
+}
+
+function getReplayText(session: ManagedSession): string {
+	if (session.replayChunks.length === 0) return "";
+	if (session.replayChunks.length === 1) return session.replayChunks[0]!;
+	const joined = session.replayChunks.join("");
+	session.replayChunks = [joined];
+	session.replayLength = joined.length;
+	return joined;
+}
+
+function sliceSinceOffset(replay: string, totalChars: number, offset: number): string {
+	const delta = totalChars - offset;
+	if (delta <= 0) return "";
+	if (delta >= replay.length) return replay;
+	return replay.slice(replay.length - delta);
+}
+
+function isOnlyPromptEcho(delta: string, echoPrompt?: string): boolean {
+	if (!echoPrompt) return false;
+	const cleanPrompt = echoPrompt.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+	if (!cleanPrompt) return false;
+	const cleanDelta = stripAnsi(delta).replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+	if (!cleanDelta) return true;
+	return cleanDelta === cleanPrompt || cleanPrompt.startsWith(cleanDelta);
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) return Promise.resolve();
+	return new Promise((resolve) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+interface ProcStatEntry {
+	pid: number;
+	ppid: number;
+	name: string;
+	state: string;
+}
+
+function parseProcStat(raw: string): ProcStatEntry | null {
+	const openIdx = raw.indexOf("(");
+	const closeIdx = raw.lastIndexOf(")");
+	if (openIdx <= 0 || closeIdx <= openIdx) return null;
+	const pid = Number.parseInt(raw.slice(0, openIdx).trim(), 10);
+	if (!Number.isInteger(pid) || pid <= 0) return null;
+	const name = raw.slice(openIdx + 1, closeIdx);
+	const rest = raw.slice(closeIdx + 1).trim().split(/\s+/);
+	const state = rest[0] ?? "?";
+	const ppid = Number.parseInt(rest[1] ?? "", 10);
+	if (!Number.isInteger(ppid) || ppid < 0) return null;
+	return { pid, ppid, name, state };
+}
+
+function readProcCommand(procDir: string, pid: number, fallbackName: string): string {
+	try {
+		const raw = fs.readFileSync(path.join(procDir, String(pid), "cmdline"), "utf8");
+		const cmd = raw.replace(/\0+/g, " ").trim();
+		if (!cmd) return fallbackName;
+		return cmd.length > MAX_PROCESS_CMD_CHARS
+			? `${cmd.slice(0, MAX_PROCESS_CMD_CHARS - 1)}…`
+			: cmd;
+	} catch {
+		return fallbackName;
+	}
+}
+
+/**
+ * Lê somente em modo leitura a árvore de processos a partir de `/proc` (sem shell).
+ */
+export function listProcessTreeFromProc(
+	rootPid: number,
+	procDir = "/proc",
+): PtyProcessInfo[] {
+	if (!Number.isInteger(rootPid) || rootPid <= 0) return [];
+	let entries: string[];
+	try {
+		entries = fs.readdirSync(procDir);
+	} catch {
+		return [];
+	}
+
+	const byPid = new Map<number, ProcStatEntry>();
+	const childrenByPpid = new Map<number, number[]>();
+
+	for (const entry of entries) {
+		if (!/^\d+$/.test(entry)) continue;
+		try {
+			const statRaw = fs.readFileSync(path.join(procDir, entry, "stat"), "utf8");
+			const parsed = parseProcStat(statRaw);
+			if (!parsed) continue;
+			byPid.set(parsed.pid, parsed);
+			const list = childrenByPpid.get(parsed.ppid);
+			if (list) {
+				list.push(parsed.pid);
+			} else {
+				childrenByPpid.set(parsed.ppid, [parsed.pid]);
+			}
+		} catch {
+			// processo pode ter saído entre readdir e readFile
+		}
+	}
+
+	if (!byPid.has(rootPid)) return [];
+
+	const result: PtyProcessInfo[] = [];
+	const queue: number[] = [rootPid];
+	const visited = new Set<number>();
+
+	while (queue.length > 0 && result.length < MAX_PROCESS_TREE_SIZE) {
+		const pid = queue.shift()!;
+		if (visited.has(pid)) continue;
+		visited.add(pid);
+		const info = byPid.get(pid);
+		if (!info) continue;
+		result.push({
+			pid: info.pid,
+			ppid: info.ppid,
+			name: info.name,
+			command: readProcCommand(procDir, info.pid, info.name),
+			state: info.state,
+			isRoot: info.pid === rootPid,
+		});
+		const children = childrenByPpid.get(pid);
+		if (children) {
+			children.sort((a, b) => a - b);
+			for (const childPid of children) {
+				if (!visited.has(childPid)) queue.push(childPid);
+			}
+		}
+	}
+
+	return result;
+}
 const BLOCKED_EXTRA_ENV = new Set([
 	"LD_PRELOAD",
 	"LD_LIBRARY_PATH",
@@ -101,22 +300,76 @@ export function clampGrid(cols: number, rows: number): { cols: number; rows: num
 export interface PtyManagerCallbacks {
 	onData: (ev: PtyDataEvent) => void;
 	onStatus: (ev: PtyStatusEvent) => void;
+	onSessionId?: (ev: { nodeId: string; workspaceId: string; sessionId: string }) => void;
 }
 
 export class PtyManager {
 	readonly #spawn: PtySpawner;
 	readonly #callbacks: PtyManagerCallbacks;
 	readonly #env: NodeJS.ProcessEnv;
+	readonly #listProcessTree: (rootPid: number) => PtyProcessInfo[];
+	readonly #remoteExecutor?: RemoteExecutor;
 	readonly #sessions = new Map<string, ManagedSession>();
+	readonly #lastExited = new Map<string, ExitedReplaySnapshot>();
 
 	constructor(
 		spawn: PtySpawner,
 		callbacks: PtyManagerCallbacks,
 		env: NodeJS.ProcessEnv = process.env,
+		listProcessTree: (rootPid: number) => PtyProcessInfo[] = listProcessTreeFromProc,
+		remoteExecutor?: RemoteExecutor,
 	) {
 		this.#spawn = spawn;
 		this.#callbacks = callbacks;
 		this.#env = env;
+		this.#listProcessTree = listProcessTree;
+		this.#remoteExecutor = remoteExecutor;
+	}
+
+	#recordExitedReplay(session: ManagedSession): void {
+		this.#lastExited.delete(session.nodeId);
+		this.#lastExited.set(session.nodeId, {
+			replay: getReplayText(session),
+			totalChars: session.totalChars,
+			exitedAt: Date.now(),
+		});
+		while (this.#lastExited.size > MAX_EXITED_REPLAYS) {
+			const oldestKey = this.#lastExited.keys().next().value;
+			if (oldestKey === undefined) break;
+			this.#lastExited.delete(oldestKey);
+		}
+	}
+
+	#disposeAndKill(session: ManagedSession): void {
+		try {
+			session.dataDisposable?.dispose();
+		} catch {
+			// ignora erro ao descartar listener
+		}
+		try {
+			session.exitDisposable?.dispose();
+		} catch {
+			// ignora erro ao descartar listener
+		}
+		try {
+			session.pty.kill();
+		} catch {
+			// já encerrado
+		}
+		if (session.remote?.kind === "tmux") {
+			void killTmuxSession(session.remote, session.nodeId, this.#remoteExecutor);
+		}
+	}
+
+	getToken(nodeId: string): string | undefined {
+		return this.#sessions.get(nodeId)?.token;
+	}
+
+	validateToken(nodeId: string, token?: string): boolean {
+		const expected = this.#sessions.get(nodeId)?.token;
+		if (!expected) return true;
+		if (typeof token !== "string" || token.length !== expected.length) return false;
+		return crypto.timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(token, "utf8"));
 	}
 
 	start(req: PtyStartRequest): PtyStartResponse {
@@ -132,9 +385,11 @@ export class PtyManager {
 				ok: true,
 				pid: existing.pty.pid,
 				reused: true,
-				replay: existing.replay,
+				replay: getReplayText(existing),
 			};
 		}
+
+		this.#lastExited.delete(req.nodeId);
 
 		const cwd = req.cwd && fs.existsSync(req.cwd) ? req.cwd : os.homedir();
 		const command = req.command?.trim() ?? "";
@@ -142,7 +397,10 @@ export class PtyManager {
 		let args: string[];
 		if (req.remote) {
 			try {
-				const spec = buildRemoteSpawnSpec(req.remote, command || undefined);
+				const spec = buildRemoteSpawnSpec(req.remote, command || undefined, {
+					sessionSuffix: req.nodeId,
+					cwd,
+				});
 				file = spec.file;
 				args = spec.args;
 			} catch (err) {
@@ -162,9 +420,12 @@ export class PtyManager {
 		const size = clampGrid(req.cols, req.rows);
 
 		try {
+			const safeExtra = sanitizeExtraEnv(req.extraEnv);
+			const token = safeExtra.ORQUESTRA_TOKEN?.trim() || crypto.randomBytes(24).toString("hex");
 			const mergedEnv = {
 				...buildTerminalEnv(this.#env),
-				...sanitizeExtraEnv(req.extraEnv),
+				...safeExtra,
+				ORQUESTRA_TOKEN: token,
 			};
 			const pty = this.#spawn(file, args, {
 				name: "xterm-256color",
@@ -178,25 +439,56 @@ export class PtyManager {
 				nodeId: req.nodeId,
 				workspaceId: req.workspaceId,
 				pty,
-				replay: "",
+				token,
+				remote: req.remote,
+				replayChunks: [],
+				replayLength: 0,
 				totalChars: 0,
 				lastOutputAt: Date.now(),
+				sessionScanTail: "",
 			};
 			this.#sessions.set(req.nodeId, session);
 
-			pty.onData((data) => {
+			session.dataDisposable = pty.onData((data) => {
+				// Garante que uma sessão antiga encerrada nunca vaze dados para uma nova sessão no mesmo nodeId.
+				if (this.#sessions.get(req.nodeId) !== session) {
+					return;
+				}
 				session.lastOutputAt = Date.now();
 				session.totalChars += data.length;
-				session.replay = (session.replay + data).slice(-MAX_REPLAY_CHARS);
+				appendReplayChunk(session, data);
+
+				session.sessionScanTail = (session.sessionScanTail + data).slice(-512);
+				const detected = extractSessionIdFromOutput(session.sessionScanTail);
+				if (detected && detected !== session.detectedSessionId) {
+					session.detectedSessionId = detected;
+					this.#callbacks.onSessionId?.({
+						nodeId: req.nodeId,
+						workspaceId: req.workspaceId,
+						sessionId: detected,
+					});
+				}
+
 				this.#callbacks.onData({ nodeId: req.nodeId, data });
 			});
 
-			pty.onExit(({ exitCode }) => {
+			session.exitDisposable = pty.onExit(({ exitCode }) => {
 				// Evita que uma sessão antiga encerrada após restart emita status falso para a nova sessão.
 				if (this.#sessions.get(req.nodeId) !== session) {
 					return;
 				}
+				this.#recordExitedReplay(session);
 				this.#sessions.delete(req.nodeId);
+				try {
+					session.dataDisposable?.dispose();
+				} catch {
+					// ignora
+				}
+				try {
+					session.exitDisposable?.dispose();
+				} catch {
+					// ignora
+				}
 				this.#callbacks.onStatus({
 					nodeId: req.nodeId,
 					workspaceId: req.workspaceId,
@@ -245,12 +537,9 @@ export class PtyManager {
 	kill(nodeId: string): boolean {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return false;
+		this.#recordExitedReplay(session);
 		this.#sessions.delete(nodeId);
-		try {
-			session.pty.kill();
-		} catch {
-			// já encerrado
-		}
+		this.#disposeAndKill(session);
 		return true;
 	}
 
@@ -271,44 +560,86 @@ export class PtyManager {
 	}
 
 	/**
-	 * Aguarda nova saída no PTY e estabilização de silêncio (`idleMs`), retornando
-	 * apenas o trecho emitido após `offset` (contador monotônico, seguro após 120 KB).
+	 * Aguarda nova saída real no PTY (ignorando eco imediato do prompt) e estabilização
+	 * de silêncio (`idleMs`) sem processos filhos ativos. Preserva saída caso o processo saia
+	 * no `onExit` e suporta cancelamento antecipado via `AbortSignal` (ask-back).
 	 */
 	async waitForResponse(
 		nodeId: string,
 		offset: number,
-		{ timeoutMs = 60_000, idleMs = 1_200, pollMs = 120 }: { timeoutMs?: number; idleMs?: number; pollMs?: number } = {},
-	): Promise<{ output: string; timedOut: boolean }> {
+		{
+			timeoutMs = 60_000,
+			idleMs = 1_200,
+			pollMs = 120,
+			echoPrompt,
+			signal,
+			checkChildren = true,
+		}: {
+			timeoutMs?: number;
+			idleMs?: number;
+			pollMs?: number;
+			echoPrompt?: string;
+			signal?: AbortSignal;
+			checkChildren?: boolean;
+		} = {},
+	): Promise<{ output: string; timedOut: boolean; exited?: boolean }> {
 		const deadline = Date.now() + Math.max(500, timeoutMs);
-		let sawNewOutput = false;
+		let sawRealOutput = false;
 		let lastTotal = offset;
 		let quietSince = Date.now();
 
-		const sliceSince = (session: ManagedSession): string => {
-			const delta = session.totalChars - offset;
-			if (delta <= 0) return "";
-			if (delta >= session.replay.length) return session.replay;
-			return session.replay.slice(session.replay.length - delta);
+		const currentSlice = (): { output: string; running: boolean } => {
+			const session = this.#sessions.get(nodeId);
+			if (session) {
+				return {
+					output: sliceSinceOffset(getReplayText(session), session.totalChars, offset),
+					running: true,
+				};
+			}
+			const exited = this.#lastExited.get(nodeId);
+			if (exited) {
+				return {
+					output: sliceSinceOffset(exited.replay, exited.totalChars, offset),
+					running: false,
+				};
+			}
+			return { output: "", running: false };
 		};
 
 		while (Date.now() < deadline) {
+			if (signal?.aborted) {
+				return { output: currentSlice().output, timedOut: false };
+			}
 			const session = this.#sessions.get(nodeId);
 			if (!session) {
-				return { output: "", timedOut: false };
+				const exited = this.#lastExited.get(nodeId);
+				return {
+					output: exited ? sliceSinceOffset(exited.replay, exited.totalChars, offset) : "",
+					timedOut: false,
+					exited: true,
+				};
 			}
 			if (session.totalChars !== lastTotal) {
-				sawNewOutput = true;
 				lastTotal = session.totalChars;
+				const delta = sliceSinceOffset(getReplayText(session), session.totalChars, offset);
+				if (delta.length > 0 && !isOnlyPromptEcho(delta, echoPrompt)) {
+					sawRealOutput = true;
+				}
 				quietSince = Date.now();
-			} else if (sawNewOutput && Date.now() - quietSince >= idleMs) {
-				return { output: sliceSince(session), timedOut: false };
+			} else if (sawRealOutput && Date.now() - quietSince >= idleMs) {
+				const hasActiveChild = checkChildren && this.listProcesses(nodeId).length > 1;
+				if (!hasActiveChild) {
+					return {
+						output: sliceSinceOffset(getReplayText(session), session.totalChars, offset),
+						timedOut: false,
+					};
+				}
 			}
-			await new Promise((r) => setTimeout(r, pollMs));
+			await sleepWithSignal(pollMs, signal);
 		}
 
-		const session = this.#sessions.get(nodeId);
 		return {
-			output: session ? sliceSince(session) : "",
+			output: currentSlice().output,
 			timedOut: true,
 		};
 	}
@@ -317,12 +648,9 @@ export class PtyManager {
 		let count = 0;
 		for (const [nodeId, session] of [...this.#sessions.entries()]) {
 			if (session.workspaceId !== workspaceId) continue;
+			this.#recordExitedReplay(session);
 			this.#sessions.delete(nodeId);
-			try {
-				session.pty.kill();
-			} catch {
-				// já encerrado
-			}
+			this.#disposeAndKill(session);
 			count++;
 		}
 		return count;
@@ -336,8 +664,16 @@ export class PtyManager {
 		return result;
 	}
 
+	listProcesses(nodeId: string): PtyProcessInfo[] {
+		const session = this.#sessions.get(nodeId);
+		if (!session) return [];
+		return this.#listProcessTree(session.pty.pid);
+	}
+
 	getReplay(nodeId: string): string {
-		return this.#sessions.get(nodeId)?.replay ?? "";
+		const active = this.#sessions.get(nodeId);
+		if (active) return getReplayText(active);
+		return this.#lastExited.get(nodeId)?.replay ?? "";
 	}
 
 	isBusy(nodeId: string, quietWindowMs = 1500): boolean {
@@ -348,12 +684,9 @@ export class PtyManager {
 
 	killAll(): void {
 		for (const [nodeId, session] of [...this.#sessions.entries()]) {
+			this.#recordExitedReplay(session);
 			this.#sessions.delete(nodeId);
-			try {
-				session.pty.kill();
-			} catch {
-				// já encerrado
-			}
+			this.#disposeAndKill(session);
 		}
 	}
 }

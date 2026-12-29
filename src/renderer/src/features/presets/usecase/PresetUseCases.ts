@@ -92,6 +92,48 @@ export class PresetUseCases implements IPresetUseCases {
 		};
 	}
 
+	movePreset(state: AppState, presetId: TerminalPresetId, direction: "up" | "down"): AppState {
+		const index = state.presets.findIndex((p) => p.id === presetId);
+		if (index === -1) {
+			throw new DomainError("Preset não encontrado.", "PRESET_NOT_FOUND");
+		}
+		const targetIndex = direction === "up" ? index - 1 : index + 1;
+		if (targetIndex < 0 || targetIndex >= state.presets.length) {
+			return state;
+		}
+		const nextPresets = [...state.presets];
+		const [moved] = nextPresets.splice(index, 1);
+		if (!moved) return state;
+		nextPresets.splice(targetIndex, 0, moved);
+		return {
+			...state,
+			presets: nextPresets,
+		};
+	}
+
+	reorderPresets(state: AppState, orderedIds: readonly TerminalPresetId[]): AppState {
+		const byId = new Map(state.presets.map((p) => [p.id, p]));
+		const seen = new Set<TerminalPresetId>();
+		const nextPresets: TerminalPreset[] = [];
+		for (const id of orderedIds) {
+			const preset = byId.get(id);
+			if (!preset || seen.has(id)) continue;
+			seen.add(id);
+			nextPresets.push(preset);
+		}
+		for (const preset of state.presets) {
+			if (!seen.has(preset.id)) nextPresets.push(preset);
+		}
+		const unchanged =
+			nextPresets.length === state.presets.length &&
+			nextPresets.every((p, idx) => p.id === state.presets[idx]?.id);
+		if (unchanged) return state;
+		return {
+			...state,
+			presets: nextPresets,
+		};
+	}
+
 	resetDefaultPresets(state: AppState): AppState {
 		return {
 			...state,

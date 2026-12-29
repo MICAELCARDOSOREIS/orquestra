@@ -2,7 +2,7 @@
 /**
  * CLI oficial do Orquestra (Node 24, zero dependências externas).
  * Comunica-se com o processo principal via Unix Domain Socket (NDJSON)
- * usando as variáveis de ambiente ORQUESTRA_SOCKET e ORQUESTRA_NODE_ID.
+ * usando ORQUESTRA_SOCKET, ORQUESTRA_NODE_ID e ORQUESTRA_TOKEN.
  */
 
 import net from "node:net";
@@ -13,13 +13,15 @@ const HELP_TEXT = `Orquestra CLI — Controle do canvas espacial, agentes, bands
 Variáveis de ambiente:
   ORQUESTRA_SOCKET    Caminho do Unix Domain Socket do Orquestra (obrigatório)
   ORQUESTRA_NODE_ID   Identificador do card/terminal chamador (opcional)
+  ORQUESTRA_TOKEN     Token efêmero do PTY chamador (injetado automaticamente)
 
 Opções globais:
   --socket <caminho>  Sobrescreve ORQUESTRA_SOCKET
   --node <id>         Sobrescreve ORQUESTRA_NODE_ID
+  --token <segredo>   Sobrescreve ORQUESTRA_TOKEN
   --workspace <ref>   Workspace alvo (id ou nome)
   --json              Exibe a resposta bruta em JSON
-  -h, --help          Exibe esta ajuda em português
+  -h, --help          Exibe esta ajuda (ou use \`orquestra <comando> --help\`)
 
 Comandos disponíveis:
   list [--floor <id>]
@@ -27,24 +29,25 @@ Comandos disponíveis:
 
   ask <alvo> <prompt> [--raw] [--no-wait] [--timeout <ms>] [--batch '<json>']
       Envia um prompt síncrono (ou paralelo com --batch) para terminais alvo.
-      Suporta endereçamento cross-workspace: "Nome @ Workspace".
+      Suporta endereçamento cross-workspace ("Nome @ Workspace") e cross-space ("Nome @ Space > Workspace").
 
   check <alvo> [--lines <n>]
       Lê as últimas linhas do buffer de saída de um terminal alvo.
 
-  say [mensagem] [--thread <cor>] [--progress] [--attach <arquivo>] [--file <caminho>]
-                 [--question <texto>] [--option <label>] [--detail <texto>] [--recommended]
-      Envia uma mensagem estruturada no histórico de chat do terminal.
+  say [mensagem] [--thread <cor>] [--progress] [--attach <arquivo>] [--file [caminho]]
+                 [--question <texto> --option <label> [--detail <texto>] [--recommended] --option <label>]
+      Envia mensagem estruturada no chat (também aceita texto via stdin pipe).
 
-  recall [list | attachment <idOuNome>] [--target <alvo>] [--thread <cor>] [--turns <n>]
-         [--last <day|week|month|N>] [--from <ISO>] [--to <ISO>] [--all] [--json]
-      Consulta mensagens anteriores, filtra por período/anexo ou lista threads do chat.
+  recall [cor | list | attachment <idOuNome>] [--target <alvo>] [--thread <cor>] [--turns <n>]
+         [--last <day|week|month|N>] [--from <DATA>] [--to <DATA>] [--all] [--json]
+      Consulta mensagens anteriores (padrão: 10 turnos) ou lista as 7 threads do chat.
 
   notify <mensagem> [--title <titulo>]
-      Envia uma notificação ao usuário.
+      Envia uma notificação ao usuário (limite de 500 caracteres).
 
-  recruit <nome> [--preset <id>] [--command <cmd>] [--role <id>] [--account <conta>]
-                 [--band <nome>] [--floor <id>] [--replace <antigo>] [--accent <hex>]
+  recruit [nome] [--preset <id>] [--command <cmd>] [--role <id>] [--account <conta>]
+                 [--dir <caminho>] [--band <nome>] [--space <id|nome>] [--workspace <ref>]
+                 [--floor <id>] [--replace <antigo>] [--icon <icone>] [--color <cor>] [--accent <hex>]
                  [--maestro] [--no-connect]
       Cria (ou substitui in-place com --replace) um card de terminal no canvas.
 
@@ -55,20 +58,20 @@ Comandos disponíveis:
       Conecta (ou desconecta com --disconnect) dois cards no canvas.
 
   band list
-  band create <nome> <membros...> [--without-me] [--floor <id>] [--icon <icone>] [--color <hex>]
+  band create <nome> [membros...] [--without-me] [--floor <id>] [--icon <icone>] [--color <cor>]
   band add <band> <membro>
   band remove <band> <membro>
   band dissolve <band>
       Gerencia grupos colaborativos (bands) entre cards.
 
   arrange [alvo] [--map] [--connector] [--agent|--note|--portal|--files|--text]
-                 [--name <novo>] [--x <n>] [--y <n>] [--width <n>] [--height <n>]
-                 [--size <LxA|default>] [--right-of <ref>] [--left-of <ref>]
-                 [--above <ref>] [--below <ref>] [--icon <icone>] [--color <hex>]
+                 [--name <novo>] [--x <n>] [--y <n>] [--at <x,y>] [--width <n>] [--height <n>]
+                 [--size <LxA|Lx|xA|default>] [--right-of <ref>] [--left-of <ref>]
+                 [--above <ref>] [--below <ref>] [--icon <icone>] [--color <cor>]
                  [--accent <hex>] [--stack <nome>] [--floor <id>]
       Exibe mapa ASCII (--map) ou reposiciona/redimensiona/estiliza um card.
 
-  note create <nome> [conteudo] [--locked] [--stack <nome>] [--accent <hex>] [--no-connect]
+  note create [conteudo] [--name <nome>] [--stack [fichario]] [--color <cor>] [--accent <hex>] [--locked] [--no-connect]
   note read <alvo> [linhaInicial] [qtdLinhas]
   note write <alvo> <conteudo>
   note edit <alvo> <textoAntigo> <textoNovo> [--all]
@@ -79,30 +82,35 @@ Comandos disponíveis:
       Gerencia notas Markdown e fichários no canvas.
 
   portal devices
-  portal create [url] [--simulator <id>] [--name <nome>] [--accent <hex>] [--partition <p>]
-                [--proxy <url>] [--proxy-bypass <regras>] [--proxy-allow-direct]
-                [--proxy-password-env <VAR>] [--ua <ua>] [--no-connect]
+  portal create [url] [nome] [--simulator <id>] [--name <nome>] [--size <LxA>] [--stack [fichario]]
+                [--color <cor>] [--accent <hex>] [--partition <p>] [--proxy <url>] [--proxy-bypass <a,b>]
+                [--proxy-only <a,b>] [--proxy-allow-direct] [--proxy-password-stdin | --proxy-password-env <VAR>]
+                [--ua <ua>] [--no-connect]
   portal navigate <alvo> <url>
-  portal duplicate <alvo> [--name <nome>]
-  portal unload <alvo> | load <alvo>
+  portal duplicate <alvo> [nome] [--name <nome>] [--stack [fichario]]
+  portal unload (<alvo> | --stack <fichario>) | load (<alvo> | --stack <fichario>)
   portal stack <alvo> <fichario> | unstack <alvo>
-  portal edit <alvo> [--url <url>] [--proxy <url>] [--proxy-bypass <regras>] [--proxy-allow-direct]
-              [--proxy-password-env <VAR>] [--ua <ua>] [--simulator <id>] [--name <nome>]
-  portal close <alvo> [--stack]
+  portal edit <alvo> [--url <url>] [--proxy <url> | --no-proxy] [--proxy-bypass <a,b>] [--proxy-only <a,b>]
+              [--proxy-allow-direct | --no-proxy-allow-direct]
+              [--proxy-password-stdin | --proxy-password-env <VAR> | --no-proxy-password]
+              [--ua <ua>] [--simulator <id>] [--name <nome>]
+  portal close (<alvo> | --stack <fichario>)
   portal <snapshot|a11y|tap|swipe|button|home|lock|launch|terminate|rotate|shutdown|
-          click|fill|type|key|hover|scroll|scrollintoview|select|selectall|drag|upload|
+          click|fill|type|key|focus|clear|hover|scroll|scrollintoview|select|selectall|drag|upload|
           check|uncheck|text|html|evaluate|wait|screenshot|back|forward|reload|info|resize|ua|logs-start|logs> <alvo> [args...]
       Gerencia portais web, emuladores Android (adb) e automação integrada via browser.
 
-  space list
-  space create <nome> [--color <hex>] [--icon <icone>]
-  space edit <alvo> [--name <novo>] [--color <hex>] [--icon <icone>]
-  space move <alvo> <indice>
+  space list | test <alvo>
+  space create <nome> [--color <cor>] [--icon <icone>]
+               [--ssh <host> [--port <n>] [--key <arq>] | --docker <cont> | --podman <cont> | --tmux <pref> | --sandbox <img:tag>] [--dir <caminho>]
+  space edit <alvo> [--name <novo>] [--color <cor|none>] [--icon <icone>]
+             [--ssh <host> | --docker <cont> | --podman <cont> | --tmux <pref> | --sandbox <img:tag> | --local] [--dir <caminho>]
+  space move <alvo> (<indice> | --to <indice> | --left | --right)
   space delete <alvo>
-      Gerencia spaces de organização na barra lateral.
+      Gerencia spaces locais e remotos na barra lateral.
 
   workspace list
-  workspace create <nome> <diretorio> [--space <id>] [--color <hex>] [--from <template>] [--activate]
+  workspace create <nome> --dir <caminho> [--from <origem>] [--group <g>] [--folder <f>] [--space <id>] [--color <cor>] [--activate]
   workspace rename <alvo> <novoNome>
   workspace move <alvo> [--group <g>] [--folder <f>] [--root] [--space <sp>] [--pin] [--unpin]
   workspace delete <alvo>
@@ -110,52 +118,84 @@ Comandos disponíveis:
       Gerencia workspaces e descarga de PTYs inativos.
 
   floor list [--all]
-  floor create [nome] [--branch <branch>] [--existing-branch] [--pr <N|URL>] [--partitura <nome>]
-               [--no-git] [--copy-mode] [--dir <caminho>] [--activate]
+  floor create [nome] [--branch <branch>] [--existing-branch] [--pr|--pull-request <N|URL>] [--partitura <nome>]
+               [--copy-ground] [--from <floor|caminho>] [--no-git] [--copy|--copy-mode] [--dir <caminho>] [--activate]
   floor checks [alvo]
-  floor status [alvo] [--state <idle|working|blocked|review|done>] [--text <texto>] [--progress <p>] [--clear] [--activate]
+  floor status [texto] [--floor <alvo>] [--state <idle|working|blocked|review|done>] [--text <texto>] [--progress <p>] [--clear] [--activate]
   floor load <alvo> [--activate] | unload <alvo> [--keep-unloaded]
   floor set-dir <alvo> <caminho>
   floor land <alvo> [--into <branch>] [--delete-branch] [--keep-floor]
-  floor delete <alvo> [--keep-branch] [--keep-folder]
+  floor delete <alvo> [--keep-branch] [--keep-folder] [--force]
       Gerencia floors (git worktree, PR via gh, cópia isolada ou pastas locais).
 
-  routine list
-  routine show <alvo>
-  routine create <nome> <comando> (--every <duracao|seg> | --daily <HH:MM> | --weekly <dias> <HH:MM> | --once <iso>)
-                 [--id <id>] [--target <nodeId>] [--pre-run <cmd>] [--until <iso>]
-                 [--reminder] [--notify] [--no-skip-if-busy] [--max-runs <n>] [--disabled]
-  routine edit <alvo> [--name <n>] [--command <c>] [--every <d>] [--daily <HH:MM>] [--until <iso>] [--pre-run <cmd>]
+  routine list | show <alvo>
+  routine create <nome> (--command <cmd> | <cmd>) (--every <duracao> | --daily <HH:MM> | --weekly <dias@HH:MM> | --once <iso>)
+                 [--terminal <alvo>] [--target <nodeId>] [--count <n>] [--max-runs <n>] [--until <iso>]
+                 [--pre-run <cmd>] [--reminder] [--no-notify] [--no-skip-if-busy] [--disabled]
+  routine edit <alvo> [--name <n>] [--command <c>] [<agenda>] [--terminal <alvo>] [--count <n>] [--until <iso>] [--pre-run <cmd>] [--no-notify]
   routine enable <alvo> | disable <alvo> | run <alvo> | delete <alvo>
-      Gerencia rotinas agendadas (ex.: --every 45s, 30m, 1h30m).
+      Gerencia rotinas agendadas (ex.: --every 30m, --weekly mon,fri@09:00; mínimo 10s).
 
-  partitura list [--scope <global|workspace>]
-  partitura create <nome> [--description <texto>] [--scope <global|workspace>] [--floor <id>]
-                   [--without-me] [--no-commands] [--no-note-text] [--icon <icone>] [--color <hex>]
-  partitura update <alvo> [--name <n>] [--description <texto>] [--snapshot] [--without-me] [--icon <icone>] [--color <hex>]
+  partitura list [--scope <global|workspace|current>]
+  partitura create <nome> [--description <texto>] [--scope <global|workspace|current>] [--floor <id>]
+                   [--without-me] [--commands <on|off>] [--note-text <on|off>] [--chat-history <on|off>] [--icon <icone>] [--color <cor>]
+  partitura update <alvo> [--name <n>] [--description <texto>] [--scope <global|workspace|current>] [--snapshot] [--without-me] [--icon <icone>] [--color <cor>]
   partitura insert <alvo> [--floor <id>] [--offset-x <n>] [--offset-y <n>]
   partitura delete <alvo>
       Gerencia partituras (templates reutilizáveis de cards e conexões).
 
   preset list | show <alvo> | delete <alvo>
-  preset create <id> [--label <rotulo>] [--command <cmd>] [--accent <hex>] [--description <texto>] [--maestro] [--chat] [--account <c>]
-  preset set <alvo> [--label <rotulo>] [--command <cmd>] [--accent <hex>] [--description <texto>] [--maestro] [--chat] [--account <c>]
+  preset create <nome> [--label <rotulo>] [--command <cmd>] [--color <cor>] [--accent <hex>] [--description <texto>]
+                [--maestro <on|off>] [--chat <on|off>] [--quick-start <on|off>] [--account <c>]
+  preset set <alvo> [--name <novo>] [--label <rotulo>] [--command <cmd>] [--color <cor>] [--accent <hex>] [--description <texto>]
+             [--maestro <on|off>] [--chat <on|off>] [--quick-start <on|off>] [--account <c>]
       Gerencia presets de terminais/agentes.
 
-  role list | show <alvo> | delete <alvo>
-  role create <nome> <prompt> [--scope <global|workspace>] [--id <id>]
+  role list | show <alvo>
+  role create <nome> <prompt> [--scope <current|workspace|global>] [--id <id>]
   role write <alvo> <prompt>
-  role edit <alvo> <textoAntigo> <textoNovo>
-  role assign <alvo> <nodeId|me>
+  role edit <alvo> <textoAntigo> <textoNovo> [--scope <current|workspace|global>]
+  role assign <terminal|me> (<papel> | --none)
+  role delete <alvo> [--force]
       Gerencia papéis (roles) e sincronização de AGENTS.md.
 
   debug
       Exibe diagnóstico de conexão do socket IPC e variáveis de ambiente.
+
+  help [comando]
+      Exibe esta ajuda geral ou os detalhes de um comando específico.
 `;
+
+const COMMAND_HELP = {
+	list: `Uso: orquestra list [--floor <id>] [--workspace <ref>] [--json]\nLista você, cards conectados (incluindo membros de band), árvore de notas e conexões.`,
+	ask: `Uso:\n  orquestra ask <alvo> <prompt> [--raw] [--no-wait] [--timeout <ms>]\n  orquestra ask --batch '{"A": "prompt", "B": "prompt"}' [--timeout <ms>]\nEnvia prompt a terminais conectados (suporta "Nome @ Workspace" e "Nome @ Space > Workspace").\nO timeout do socket acompanha automaticamente --timeout + margem.`,
+	check: `Uso: orquestra check <alvo> [--lines <n>] [--json]\nLê a saída atual do terminal alvo sem enviar entrada.`,
+	say: `Uso:\n  orquestra say [mensagem] [--thread <cor>] [--progress] [--file [caminho]] [--attach <arquivo>...]\n  orquestra say --question <texto> --option <A> [--detail <nota>] [--recommended] --option <B>\n  cat resposta.md | orquestra say\nEnvia mensagem no chat do terminal. --file limitado a 256 KB; --question exige ao menos 2 --option.`,
+	recall: `Uso:\n  orquestra recall [blue|purple|pink|red|orange|yellow|green] [--turns <1-500> | --last <day|week|month|N> | --from <DATA> [--to <DATA>] | --all] [--json]\n  orquestra recall list\n  orquestra recall attachment <idOuNome>\nPadrão: últimos 10 turnos da thread ativa, omitindo atualizações --progress.`,
+	notify: `Uso: orquestra notify <mensagem> [--title <titulo>]\nEnvia notificação do sistema (máximo de 500 caracteres).`,
+	recruit: `Uso:\n  orquestra recruit [nome] [--preset <p>] [--role <r>] [--dir <caminho>] [--floor <f>] [--workspace <w>] [--space <s>] [--band <b>] [--command <c>] [--account <a>] [--icon <i>] [--color <cor>]\n  orquestra recruit [novoNome] --replace <antigo> [--preset <p>] [--account <a>]\nCria ou substitui um agente in-place preservando conexões e reiniciando o PTY.`,
+	dismiss: `Uso: orquestra dismiss <alvo>\nEncerra o PTY e remove o card e suas conexões.`,
+	connect: `Uso: orquestra connect [de] <para> [--band <nome>] [--disconnect]\nConecta ou desconecta dois cards no canvas (Maestro only).`,
+	band: `Uso:\n  orquestra band list\n  orquestra band create <nome> [membros...] [--without-me] [--floor <f>] [--icon <i>] [--color <cor>]\n  orquestra band add <band> <membro>\n  orquestra band remove <band> <membro>\n  orquestra band dissolve <band>\nSem membros explícitos, band create reúne todos os agentes conectados no floor fora de outras bands.`,
+	arrange: `Uso:\n  orquestra arrange <alvo|me> [--name <n>] [--icon <i>] [--color <cor>] [--at <x,y>] [--size <WxH|Wx|xH|default>] [--right-of|--left-of|--above|--below <alvo|me>] [--connector]\n  orquestra arrange --map [--floor <id>]\nReposiciona, redimensiona ou renomeia cards no canvas.`,
+	note: `Uso:\n  orquestra note create [conteudo] [--name <nome>] [--stack [fichario]] [--color <cor>] [--locked] [--no-connect]\n  orquestra note import <arquivo.md|.txt> [--copy] [--name <nome>]\n  orquestra note read <alvo> [inicio] [qtd] | write <alvo> <conteudo> | edit <alvo> <antigo> <novo> [--all]\n  orquestra note stack <alvo> <fichario> | unstack <alvo> | delete <alvo> [--stack]`,
+	portal: `Uso:\n  orquestra portal devices\n  orquestra portal create [url] [nome] [--simulator <id>] [--name <nome>] [--size <WxH>] [--stack [fichario]] [--proxy <url>] [--proxy-bypass <a,b>] [--proxy-only <a,b>] [--proxy-allow-direct] [--proxy-password-stdin | --proxy-password-env <VAR>]\n  orquestra portal duplicate <alvo> [nome] [--stack [fichario]]\n  orquestra portal edit <alvo> [--url <url>] [--proxy <url> | --no-proxy] [--proxy-bypass <a,b>] [--proxy-only <a,b>] [--proxy-allow-direct | --no-proxy-allow-direct] [--proxy-password-stdin | --proxy-password-env <VAR> | --no-proxy-password]\n  orquestra portal unload|load|close (<alvo> | --stack <fichario>)\n  orquestra portal <snapshot|a11y|click|fill|type|key|focus|clear|hover|scroll|scrollintoview|select|selectall|drag|upload|check|uncheck|text|html|evaluate|wait|screenshot|back|forward|reload|info|resize|ua|logs-start|logs|tap|swipe|button|home|lock|launch|terminate|rotate|shutdown> <alvo> [args...]`,
+	space: `Uso:\n  orquestra space list | test <alvo>\n  orquestra space create <nome> [--icon <i>] [--color <cor>] [--ssh <host> | --docker <c> | --podman <c> | --tmux <pref> | --sandbox <img>] [--dir <caminho>]\n  orquestra space edit <alvo> [--name <n>] [--icon <i>] [--color <cor|none>] [--ssh|--docker|--podman|--tmux|--sandbox|--local]\n  orquestra space move <alvo> (--to <n> | --left | --right)\n  orquestra space delete <alvo>\nO space padrão permanece sempre na primeira posição e não pode ser removido.`,
+	workspace: `Uso:\n  orquestra workspace list\n  orquestra workspace create <nome> --dir <caminho> [--from <workspace|partitura>] [--group <g>] [--folder <f>] [--space <s>] [--color <cor>] [--activate]\n  orquestra workspace rename <atual> <novo>\n  orquestra workspace move <nome> [--group <g>] [--folder <f>] [--root] [--space <s>] [--pin|--unpin]\n  orquestra workspace unload [nome] | delete <nome>`,
+	floor: `Uso:\n  orquestra floor list [--all]\n  orquestra floor create [nome] [--from <floor|caminho>] [--dir <caminho>] [--branch <b>] [--existing-branch] [--copy] [--no-git] [--copy-ground] [--pull-request <N|URL>] [--partitura <p>]\n  orquestra floor status [texto] [--floor <nome>] [--state <working|blocked|review|done|idle>] [--progress <2/5>] [--clear]\n  orquestra floor load <nome> | unload <nome> [--keep-unloaded] | set-dir <nome> <caminho> | checks [nome]\n  orquestra floor land <nome> [--into <branch>] [--delete-branch] [--keep-floor]\n  orquestra floor delete <nome> [--keep-branch] [--keep-folder] [--force]`,
+	routine: `Uso:\n  orquestra routine list | show <nome>\n  orquestra routine create <nome> --command <cmd> (--every <30m> | --daily <09:00> | --weekly <mon,fri@09:00> | --once <iso>) [--terminal <nome>] [--count <n>] [--until <data>] [--pre-run <cmd>] [--reminder] [--no-notify] [--disabled]\n  orquestra routine edit <nome> [flags]\n  orquestra routine enable|disable|run|delete <nome>`,
+	partitura: `Uso:\n  orquestra partitura list [--scope <current|workspace|global>]\n  orquestra partitura create <nome> [--without-me] [--commands <on|off>] [--note-text <on|off>] [--chat-history <on|off>] [--description <d>] [--icon <i>] [--color <cor>] [--scope <current|workspace|global>]\n  orquestra partitura update <nome> [--name <n>] [--description <d>] [--scope <current|workspace|global>] [--snapshot] [--without-me]\n  orquestra partitura insert <nome> [--floor <f>] [--offset-x <n>] [--offset-y <n>]\n  orquestra partitura delete <nome>`,
+	preset: `Uso:\n  orquestra preset list | show <nome> | delete <nome>\n  orquestra preset create <nome> [--command <c>] [--account <a>] [--maestro <on|off>] [--chat <on|off>] [--quick-start <on|off>] [--color <cor>]\n  orquestra preset set <nome> [--name <novo>] [--command <c>] [--account <a>] [--maestro <on|off>] [--chat <on|off>] [--quick-start <on|off>]`,
+	role: `Uso:\n  orquestra role list | show <nome>\n  orquestra role create <nome> <prompt> [--scope <current|workspace|global>]\n  orquestra role write <nome> <prompt>\n  orquestra role edit <nome> <antigo> <novo> [--scope <current|workspace|global>]\n  orquestra role assign <terminal|me> (<papel> | --none)\n  orquestra role delete <nome> [--force]`,
+	debug: `Uso: orquestra debug [--json]\nExibe o transporte, ID do terminal e diagnóstico de conexão com o Orquestra.`,
+};
+
+const THREAD_NAMES = new Set(["blue", "purple", "pink", "red", "orange", "yellow", "green"]);
 
 const VALUE_FLAGS = new Set([
 	"--socket",
 	"--node",
+	"--token",
 	"--workspace",
 	"--floor",
 	"--lines",
@@ -171,6 +211,7 @@ const VALUE_FLAGS = new Set([
 	"--id",
 	"--x",
 	"--y",
+	"--at",
 	"--width",
 	"--height",
 	"--size",
@@ -196,20 +237,20 @@ const VALUE_FLAGS = new Set([
 	"--once",
 	"--until",
 	"--target",
+	"--terminal",
 	"--pre-run",
 	"--max-runs",
+	"--count",
 	"--description",
 	"--scope",
 	"--offset-x",
 	"--offset-y",
 	"--thread",
 	"--attach",
-	"--file",
 	"--question",
 	"--detail",
 	"--turns",
 	"--last",
-	"--from",
 	"--to",
 	"--timeout",
 	"--batch",
@@ -217,15 +258,20 @@ const VALUE_FLAGS = new Set([
 	"--url",
 	"--proxy",
 	"--proxy-bypass",
+	"--proxy-only",
 	"--proxy-user",
+	"--proxy-username",
 	"--proxy-password-env",
 	"--ssh",
 	"--docker",
 	"--podman",
+	"--tmux",
+	"--sandbox",
 	"--port",
 	"--key",
 	"--simulator",
 	"--pr",
+	"--pull-request",
 	"--partitura",
 	"--ua",
 	"--partition",
@@ -233,7 +279,12 @@ const VALUE_FLAGS = new Set([
 	"--value",
 	"--ms",
 	"--script",
+	"--commands",
+	"--note-text",
+	"--chat-history",
 ]);
+
+const OPTIONAL_TOGGLE_FLAGS = new Set(["--maestro", "--chat", "--quick-start"]);
 
 function parseArgv(argv) {
 	const positionals = [];
@@ -247,8 +298,17 @@ function parseArgv(argv) {
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
 		if (arg === "--weekly") {
-			weeklyDays = argv[++i];
-			weeklyTime = argv[++i];
+			const next = argv[++i] ?? "";
+			const atIdx = next.indexOf("@");
+			if (atIdx !== -1) {
+				weeklyDays = next.slice(0, atIdx);
+				weeklyTime = next.slice(atIdx + 1);
+			} else {
+				weeklyDays = next;
+				if (argv[i + 1] && !argv[i + 1].startsWith("--")) {
+					weeklyTime = argv[++i];
+				}
+			}
 			continue;
 		}
 		if (arg === "--option") {
@@ -268,8 +328,33 @@ function parseArgv(argv) {
 			attachments.push(argv[++i] ?? "");
 			continue;
 		}
+		if (arg === "--file") {
+			if (argv[i + 1] && !argv[i + 1].startsWith("--")) {
+				flags.file = argv[++i];
+			} else {
+				flags.file = true;
+			}
+			continue;
+		}
 		if (arg === "--stack" && (!argv[i + 1] || argv[i + 1].startsWith("--"))) {
 			flags.stack = true;
+			continue;
+		}
+		if (arg === "--progress") {
+			if (positionals[0] === "say" || !argv[i + 1] || argv[i + 1].startsWith("--")) {
+				flags.progress = true;
+			} else {
+				flags.progress = argv[++i];
+			}
+			continue;
+		}
+		if (OPTIONAL_TOGGLE_FLAGS.has(arg)) {
+			const next = argv[i + 1];
+			if (next && /^(on|off|true|false)$/i.test(next)) {
+				flags[arg.slice(2)] = argv[++i];
+			} else {
+				flags[arg.slice(2)] = true;
+			}
 			continue;
 		}
 		if (VALUE_FLAGS.has(arg)) {
@@ -401,6 +486,11 @@ function buildRequest(positionals, flags) {
 
 		case "recall": {
 			const recallSub = sub === "list" || sub === "attachment" ? sub : undefined;
+			const positionalThread =
+				!recallSub && typeof sub === "string" && THREAD_NAMES.has(sub.toLowerCase())
+					? sub.toLowerCase()
+					: undefined;
+			const thread = typeof flags.thread === "string" ? flags.thread : positionalThread;
 			const lastVal =
 				typeof flags.last === "string"
 					? ["day", "week", "month"].includes(flags.last.toLowerCase())
@@ -414,7 +504,7 @@ function buildRequest(positionals, flags) {
 					...baseParams,
 					...(recallSub === "attachment" && rest[0] ? { attachment: rest[0] } : {}),
 					...(typeof flags.target === "string" ? { target: flags.target } : {}),
-					...(typeof flags.thread === "string" ? { thread: flags.thread } : {}),
+					...(thread ? { thread } : {}),
 					...(toNum(flags.turns) !== undefined ? { turns: toNum(flags.turns) } : {}),
 					...(lastVal !== undefined ? { last: lastVal } : {}),
 					...(typeof flags.from === "string" ? { from: flags.from } : {}),
@@ -440,16 +530,20 @@ function buildRequest(positionals, flags) {
 				action: "recruit",
 				params: {
 					...baseParams,
-					name: sub,
+					...(sub ? { name: sub } : {}),
 					...(typeof flags.preset === "string" ? { preset: flags.preset } : {}),
 					...(typeof flags.command === "string" ? { command: flags.command } : {}),
 					...(typeof flags.role === "string" ? { roleId: flags.role } : {}),
 					...(typeof flags.account === "string" ? { account: flags.account } : {}),
+					...(typeof flags.dir === "string" ? { dir: flags.dir } : {}),
 					...(typeof flags.band === "string" ? { band: flags.band } : {}),
+					...(typeof flags.space === "string" ? { space: flags.space } : {}),
 					...(typeof flags.floor === "string" ? { floorId: flags.floor } : {}),
 					...(typeof flags.replace === "string" ? { replace: flags.replace } : {}),
+					...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
+					...(typeof flags.color === "string" ? { color: flags.color } : {}),
 					...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
-					...(flags.maestro ? { maestro: true } : {}),
+					...(flags.maestro !== undefined ? { maestro: flags.maestro } : {}),
 					...(flags["no-connect"] ? { connectToCaller: false } : {}),
 				},
 			};
@@ -523,6 +617,7 @@ function buildRequest(positionals, flags) {
 					...(typeof flags.name === "string" ? { name: flags.name } : {}),
 					...(toNum(flags.x) !== undefined ? { x: toNum(flags.x) } : {}),
 					...(toNum(flags.y) !== undefined ? { y: toNum(flags.y) } : {}),
+					...(typeof flags.at === "string" ? { at: flags.at } : {}),
 					...(toNum(flags.width) !== undefined ? { width: toNum(flags.width) } : {}),
 					...(toNum(flags.height) !== undefined ? { height: toNum(flags.height) } : {}),
 					...(typeof flags.size === "string" ? { size: flags.size } : {}),
@@ -541,15 +636,22 @@ function buildRequest(positionals, flags) {
 
 		case "note": {
 			if (sub === "create") {
+				// Padrão Maestri: `note create [content] [--name "Name"] [--stack [Fichário]] [--color C]`
+				const content = rest.join(" ");
 				return {
 					action: "note",
 					subaction: "create",
 					params: {
 						...baseParams,
-						name: rest[0],
-						content: rest.slice(1).join(" "),
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+						content,
 						locked: Boolean(flags.locked),
-						...(typeof flags.stack === "string" ? { stackName: flags.stack } : {}),
+						...(typeof flags.stack === "string"
+							? { stackName: flags.stack }
+							: flags.stack === true
+								? { stack: true }
+								: {}),
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
 						...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
 						...(flags["no-connect"] ? { connectToCaller: false } : {}),
 					},
@@ -628,22 +730,41 @@ function buildRequest(positionals, flags) {
 				return { action: "portal", subaction: "devices", params: {} };
 			}
 			if (sub === "create") {
+				const isSimulator = typeof flags.simulator === "string";
+				const url = isSimulator
+					? (typeof flags.url === "string" ? flags.url : undefined)
+					: rest[0];
+				const positionalName = isSimulator ? rest[0] : rest[1];
+				const resolvedName = typeof flags.name === "string" ? flags.name : positionalName;
 				return {
 					action: "portal",
 					subaction: "create",
 					params: {
 						...baseParams,
-						...(rest[0] ? { url: rest[0] } : {}),
-						...(typeof flags.simulator === "string" ? { simulator: flags.simulator } : {}),
-						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+						...(url ? { url } : {}),
+						...(isSimulator ? { simulator: flags.simulator } : {}),
+						...(resolvedName ? { name: resolvedName } : {}),
+						...(typeof flags.size === "string" ? { size: flags.size } : {}),
+						...(typeof flags.stack === "string"
+							? { stackName: flags.stack }
+							: flags.stack === true
+								? { stack: true }
+								: {}),
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
 						...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
 						...(typeof flags.partition === "string" ? { partition: flags.partition } : {}),
 						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
 						...(typeof flags["proxy-bypass"] === "string" ? { proxyBypass: flags["proxy-bypass"] } : {}),
-						...(flags["proxy-only"] ? { proxyOnly: true } : {}),
+						...(typeof flags["proxy-only"] === "string" ? { proxyOnly: flags["proxy-only"] } : {}),
 						...(flags["proxy-allow-direct"] ? { proxyAllowDirect: true } : {}),
-						...(typeof flags["proxy-user"] === "string" ? { proxyUser: flags["proxy-user"] } : {}),
-						...(typeof flags["proxy-password-env"] === "string" ? { proxyPasswordEnv: flags["proxy-password-env"] } : {}),
+						...(typeof flags["proxy-user"] === "string"
+							? { proxyUser: flags["proxy-user"] }
+							: typeof flags["proxy-username"] === "string"
+								? { proxyUser: flags["proxy-username"] }
+								: {}),
+						...(typeof flags["proxy-password-env"] === "string"
+							? { proxyPasswordEnv: flags["proxy-password-env"] }
+							: {}),
 						...(flags["proxy-password-stdin"] ? { proxyPasswordStdin: true } : {}),
 						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
 						...(flags["no-connect"] ? { connectToCaller: false } : {}),
@@ -658,10 +779,20 @@ function buildRequest(positionals, flags) {
 				};
 			}
 			if (sub === "duplicate") {
+				const resolvedName = typeof flags.name === "string" ? flags.name : rest[1];
 				return {
 					action: "portal",
 					subaction: "duplicate",
-					params: { ...baseParams, target: rest[0], ...(typeof flags.name === "string" ? { name: flags.name } : {}) },
+					params: {
+						...baseParams,
+						target: rest[0],
+						...(resolvedName ? { name: resolvedName } : {}),
+						...(typeof flags.stack === "string"
+							? { stackName: flags.stack }
+							: flags.stack === true
+								? { stack: true }
+								: {}),
+					},
 				};
 			}
 			if (sub === "stack") {
@@ -679,16 +810,39 @@ function buildRequest(positionals, flags) {
 						...baseParams,
 						target: rest[0],
 						...(typeof flags.url === "string" ? { url: flags.url } : {}),
+						...(flags["no-proxy"] ? { noProxy: true } : {}),
 						...(typeof flags.proxy === "string" ? { proxy: flags.proxy } : {}),
 						...(typeof flags["proxy-bypass"] === "string" ? { proxyBypass: flags["proxy-bypass"] } : {}),
-						...(flags["proxy-only"] ? { proxyOnly: true } : {}),
-						...(flags["proxy-allow-direct"] ? { proxyAllowDirect: true } : {}),
-						...(typeof flags["proxy-user"] === "string" ? { proxyUser: flags["proxy-user"] } : {}),
-						...(typeof flags["proxy-password-env"] === "string" ? { proxyPasswordEnv: flags["proxy-password-env"] } : {}),
+						...(typeof flags["proxy-only"] === "string" ? { proxyOnly: flags["proxy-only"] } : {}),
+						...(flags["no-proxy-allow-direct"]
+							? { noProxyAllowDirect: true }
+							: flags["proxy-allow-direct"]
+								? { proxyAllowDirect: true }
+								: {}),
+						...(typeof flags["proxy-user"] === "string"
+							? { proxyUser: flags["proxy-user"] }
+							: typeof flags["proxy-username"] === "string"
+								? { proxyUser: flags["proxy-username"] }
+								: {}),
+						...(flags["no-proxy-password"] ? { noProxyPassword: true } : {}),
+						...(typeof flags["proxy-password-env"] === "string"
+							? { proxyPasswordEnv: flags["proxy-password-env"] }
+							: {}),
 						...(flags["proxy-password-stdin"] ? { proxyPasswordStdin: true } : {}),
 						...(typeof flags.simulator === "string" ? { simulator: flags.simulator } : {}),
 						...(typeof flags.ua === "string" ? { userAgent: flags.ua } : {}),
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+					},
+				};
+			}
+			if (sub === "check" && rest.length <= 1 && typeof flags.selector !== "string") {
+				return {
+					action: "portal",
+					subaction: "screenshot",
+					params: {
+						...baseParams,
+						target: rest[0],
+						saveCapture: true,
 					},
 				};
 			}
@@ -697,7 +851,7 @@ function buildRequest(positionals, flags) {
 				subaction: sub,
 				params: {
 					...baseParams,
-					target: rest[0],
+					...(rest[0] ? { target: rest[0] } : {}),
 					...(rest.length > 1 ? { args: rest.slice(1) } : {}),
 					...(flags.stack
 						? {
@@ -739,6 +893,20 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.dir === "string" ? { remoteDir: flags.dir } : {}),
 					};
 				}
+				if (typeof flags.tmux === "string") {
+					return {
+						kind: "tmux",
+						host: flags.tmux,
+						...(typeof flags.dir === "string" ? { remoteDir: flags.dir } : {}),
+					};
+				}
+				if (typeof flags.sandbox === "string") {
+					return {
+						kind: "sandbox",
+						host: flags.sandbox,
+						...(typeof flags.dir === "string" ? { remoteDir: flags.dir } : {}),
+					};
+				}
 				if (flags.local) return null;
 				return undefined;
 			};
@@ -771,10 +939,16 @@ function buildRequest(positionals, flags) {
 				};
 			}
 			if (sub === "move") {
+				const toIndex = toNum(flags.to) ?? toNum(rest[1]);
 				return {
 					action: "space",
 					subaction: "move",
-					params: { target: rest[0], index: toNum(rest[1]) },
+					params: {
+						target: rest[0],
+						...(toIndex !== undefined ? { index: toIndex } : {}),
+						...(flags.left ? { direction: "left" } : {}),
+						...(flags.right ? { direction: "right" } : {}),
+					},
 				};
 			}
 			return { action: "space", subaction: sub, params: { ...(rest[0] ? { target: rest[0] } : {}) } };
@@ -787,10 +961,12 @@ function buildRequest(positionals, flags) {
 					subaction: "create",
 					params: {
 						name: rest[0],
-						rootDir: rest[1],
+						rootDir: typeof flags.dir === "string" ? flags.dir : rest[1],
 						...(typeof flags.space === "string" ? { spaceId: flags.space } : {}),
 						...(typeof flags.color === "string" ? { folderColor: flags.color } : {}),
 						...(typeof flags.from === "string" ? { from: flags.from } : {}),
+						...(typeof flags.group === "string" ? { group: flags.group } : {}),
+						...(typeof flags.folder === "string" ? { folder: flags.folder } : {}),
 						activate: Boolean(flags.activate),
 					},
 				};
@@ -825,6 +1001,12 @@ function buildRequest(positionals, flags) {
 				return { action: "floor", subaction: "list", params: { ...baseParams, ...(flags.all ? { all: true } : {}) } };
 			}
 			if (sub === "create") {
+				const prRef =
+					typeof flags.pr === "string"
+						? flags.pr
+						: typeof flags["pull-request"] === "string"
+							? flags["pull-request"]
+							: undefined;
 				return {
 					action: "floor",
 					subaction: "create",
@@ -832,11 +1014,13 @@ function buildRequest(positionals, flags) {
 						...baseParams,
 						...(rest[0] ? { name: rest[0] } : {}),
 						...(typeof flags.branch === "string" ? { branch: flags.branch } : {}),
-						...(typeof flags.pr === "string" ? { pr: flags.pr } : {}),
+						...(prRef ? { pr: prRef } : {}),
 						...(typeof flags.partitura === "string" ? { partitura: flags.partitura } : {}),
 						existingBranch: Boolean(flags["existing-branch"]),
 						noGit: Boolean(flags["no-git"]),
-						copyMode: Boolean(flags["copy-mode"]),
+						copyMode: Boolean(flags["copy-mode"] || flags.copy),
+						...(flags["copy-ground"] ? { copyGround: true } : {}),
+						...(typeof flags.from === "string" ? { from: flags.from } : {}),
 						...(typeof flags.dir === "string" ? { dirPath: flags.dir } : {}),
 						activate: Boolean(flags.activate),
 					},
@@ -868,14 +1052,23 @@ function buildRequest(positionals, flags) {
 				};
 			}
 			if (sub === "status") {
+				// Padrão Maestri: `floor status "Text" [--floor "Name"] [--state ...] [--progress ...]`
+				const explicitText = typeof flags.text === "string" ? flags.text : undefined;
+				const statusText = explicitText ?? (rest.length > 0 ? rest.join(" ") : undefined);
+				const targetFloor =
+					typeof flags.floor === "string"
+						? flags.floor
+						: explicitText !== undefined && rest[0]
+							? rest[0]
+							: undefined;
 				return {
 					action: "floor",
 					subaction: "status",
 					params: {
 						...baseParams,
-						...(rest[0] ? { target: rest[0] } : {}),
+						...(targetFloor ? { floor: targetFloor } : {}),
 						...(typeof flags.state === "string" ? { statusState: flags.state } : {}),
-						...(typeof flags.text === "string" ? { statusText: flags.text } : {}),
+						...(statusText !== undefined ? { statusText } : {}),
 						...(typeof flags.progress === "string" ? { progress: flags.progress } : {}),
 						...(flags.clear ? { clear: true } : {}),
 						...(flags.activate ? { activate: true } : {}),
@@ -904,6 +1097,7 @@ function buildRequest(positionals, flags) {
 						target: rest[0],
 						keepBranch: Boolean(flags["keep-branch"]),
 						keepFolder: Boolean(flags["keep-folder"]),
+						force: Boolean(flags.force),
 					},
 				};
 			}
@@ -916,28 +1110,42 @@ function buildRequest(positionals, flags) {
 
 		case "routine": {
 			if (sub === "create") {
+				const maxRuns = toNum(flags.count) ?? toNum(flags["max-runs"]);
+				const targetTerminal =
+					typeof flags.terminal === "string"
+						? flags.terminal
+						: typeof flags.target === "string"
+							? flags.target
+							: undefined;
 				return {
 					action: "routine",
 					subaction: "create",
 					params: {
 						...baseParams,
 						name: rest[0],
-						command: rest[1],
+						command: typeof flags.command === "string" ? flags.command : rest[1],
 						schedule: buildSchedule(flags),
 						...(typeof flags.id === "string" ? { id: flags.id } : {}),
-						...(typeof flags.target === "string" ? { targetNodeId: flags.target } : {}),
+						...(targetTerminal ? { terminal: targetTerminal } : {}),
 						...(typeof flags["pre-run"] === "string" ? { preRun: flags["pre-run"] } : {}),
 						...(typeof flags.until === "string" ? { until: flags.until } : {}),
 						reminder: Boolean(flags.reminder),
-						notify: Boolean(flags.notify),
+						...(flags["no-notify"] ? { noNotify: true } : flags.notify ? { notify: true } : {}),
 						skipIfBusy: !flags["no-skip-if-busy"],
 						enabled: !flags.disabled,
-						...(toNum(flags["max-runs"]) !== undefined ? { maxRuns: toNum(flags["max-runs"]) } : {}),
+						...(maxRuns !== undefined ? { count: maxRuns } : {}),
 					},
 				};
 			}
 			if (sub === "edit") {
 				const sched = buildSchedule(flags);
+				const maxRuns = toNum(flags.count) ?? toNum(flags["max-runs"]);
+				const targetTerminal =
+					typeof flags.terminal === "string"
+						? flags.terminal
+						: typeof flags.target === "string"
+							? flags.target
+							: undefined;
 				return {
 					action: "routine",
 					subaction: "edit",
@@ -947,8 +1155,13 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
 						...(typeof flags.command === "string" ? { command: flags.command } : {}),
 						...(sched ? { schedule: sched } : {}),
+						...(targetTerminal ? { terminal: targetTerminal } : {}),
+						...(maxRuns !== undefined ? { count: maxRuns } : {}),
 						...(typeof flags.until === "string" ? { until: flags.until } : {}),
 						...(typeof flags["pre-run"] === "string" ? { preRun: flags["pre-run"] } : {}),
+						...(flags["no-notify"] ? { noNotify: true } : flags.notify ? { notify: true } : {}),
+						...(flags.reminder ? { reminder: true } : {}),
+						...(flags["no-skip-if-busy"] ? { skipIfBusy: false } : {}),
 					},
 				};
 			}
@@ -973,8 +1186,17 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
 						...(typeof flags.color === "string" ? { color: flags.color } : {}),
 						...(flags["without-me"] ? { withoutMe: true } : {}),
-						...(flags["no-commands"] ? { commands: false } : {}),
-						...(flags["no-note-text"] ? { noteText: false } : {}),
+						...(typeof flags.commands === "string"
+							? { commands: flags.commands }
+							: flags["no-commands"]
+								? { commands: false }
+								: {}),
+						...(typeof flags["note-text"] === "string"
+							? { noteText: flags["note-text"] }
+							: flags["no-note-text"]
+								? { noteText: false }
+								: {}),
+						...(typeof flags["chat-history"] === "string" ? { chatHistory: flags["chat-history"] } : {}),
 					},
 				};
 			}
@@ -987,6 +1209,7 @@ function buildRequest(positionals, flags) {
 						target: rest[0],
 						...(typeof flags.name === "string" ? { name: flags.name } : {}),
 						...(typeof flags.description === "string" ? { description: flags.description } : {}),
+						...(typeof flags.scope === "string" ? { scope: flags.scope } : {}),
 						...(typeof flags.icon === "string" ? { icon: flags.icon } : {}),
 						...(typeof flags.color === "string" ? { color: flags.color } : {}),
 						...(flags.snapshot ? { snapshot: true } : {}),
@@ -1025,12 +1248,15 @@ function buildRequest(positionals, flags) {
 					subaction: sub,
 					params: {
 						...(sub === "create" ? { id: rest[0] } : { target: rest[0] }),
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
 						...(typeof flags.label === "string" ? { label: flags.label } : {}),
 						...(typeof flags.command === "string" ? { command: flags.command } : {}),
+						...(typeof flags.color === "string" ? { color: flags.color } : {}),
 						...(typeof flags.accent === "string" ? { accent: flags.accent } : {}),
 						...(typeof flags.description === "string" ? { description: flags.description } : {}),
-						...(flags.maestro ? { maestro: true } : {}),
-						...(flags.chat ? { chat: true } : {}),
+						...(flags.maestro !== undefined ? { maestro: flags.maestro } : {}),
+						...(flags.chat !== undefined ? { chat: flags.chat } : {}),
+						...(flags["quick-start"] !== undefined ? { quickStart: flags["quick-start"] } : {}),
 						...(typeof flags.account === "string" ? { account: flags.account } : {}),
 					},
 				};
@@ -1056,10 +1282,39 @@ function buildRequest(positionals, flags) {
 				return { action: "role", subaction: "write", params: { target: rest[0], prompt: rest.slice(1).join(" ") } };
 			}
 			if (sub === "edit") {
-				return { action: "role", subaction: "edit", params: { target: rest[0], oldText: rest[1], newText: rest[2] } };
+				return {
+					action: "role",
+					subaction: "edit",
+					params: {
+						...baseParams,
+						target: rest[0],
+						...(rest[1] !== undefined ? { oldText: rest[1] } : {}),
+						...(rest[2] !== undefined ? { newText: rest[2] } : {}),
+						...(typeof flags.scope === "string" ? { scope: flags.scope } : {}),
+					},
+				};
 			}
 			if (sub === "assign") {
-				return { action: "role", subaction: "assign", params: { ...baseParams, target: rest[0], node: rest[1] ?? "me" } };
+				// Padrão Maestri: `role assign <targetNode|me> <role | --none>`
+				return {
+					action: "role",
+					subaction: "assign",
+					params: {
+						...baseParams,
+						targetNode: rest[0] ?? "me",
+						...(flags.none ? { none: true } : { role: rest[1] }),
+					},
+				};
+			}
+			if (sub === "delete") {
+				return {
+					action: "role",
+					subaction: "delete",
+					params: {
+						target: rest[0],
+						force: Boolean(flags.force),
+					},
+				};
 			}
 			return { action: "role", subaction: sub, params: { ...(rest[0] ? { target: rest[0] } : {}) } };
 		}
@@ -1069,7 +1324,27 @@ function buildRequest(positionals, flags) {
 	}
 }
 
+async function readStdinUtf8() {
+	const chunks = [];
+	for await (const chunk of process.stdin) {
+		chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
+
+function resolveSocketTimeoutMs(req) {
+	const requested = toNum(req?.params?.timeoutMs);
+	if (requested !== undefined && requested > 0) {
+		return Math.max(65_000, Math.round(requested) + 15_000);
+	}
+	if (req?.action === "ask" && !req?.params?.noWait) {
+		return 75_000;
+	}
+	return 65_000;
+}
+
 function sendRequest(socketPath, payload) {
+	const timeoutMs = resolveSocketTimeoutMs(payload);
 	return new Promise((resolve, reject) => {
 		const socket = net.createConnection(socketPath);
 		let buffer = "";
@@ -1078,7 +1353,7 @@ function sendRequest(socketPath, payload) {
 		const timer = setTimeout(() => {
 			socket.destroy();
 			reject(new Error("Tempo esgotado aguardando resposta do Orquestra."));
-		}, 65_000);
+		}, timeoutMs);
 		timer.unref();
 
 		socket.on("connect", () => {
@@ -1110,7 +1385,15 @@ function sendRequest(socketPath, payload) {
 async function main() {
 	const { positionals, flags } = parseArgv(process.argv.slice(2));
 	if (flags.help || positionals.length === 0 || positionals[0] === "help") {
-		process.stdout.write(HELP_TEXT);
+		const topic =
+			positionals[0] === "help"
+				? positionals[1]?.toLowerCase()
+				: positionals[0]?.toLowerCase();
+		if (topic && Object.hasOwn(COMMAND_HELP, topic)) {
+			process.stdout.write(`${COMMAND_HELP[topic]}\n`);
+		} else {
+			process.stdout.write(HELP_TEXT);
+		}
 		process.exit(0);
 	}
 
@@ -1125,6 +1408,8 @@ async function main() {
 
 	const callerNodeId =
 		(typeof flags.node === "string" ? flags.node : undefined) ?? process.env.ORQUESTRA_NODE_ID;
+	const callerToken =
+		(typeof flags.token === "string" ? flags.token : undefined) ?? process.env.ORQUESTRA_TOKEN;
 
 	let req;
 	try {
@@ -1135,15 +1420,42 @@ async function main() {
 		process.exit(1);
 	}
 	if (callerNodeId) req.callerNodeId = callerNodeId;
+	if (callerToken) req.token = callerToken;
+
+	// Resolve --proxy-password-env no processo da CLI (nunca ler process.env no Electron).
+	if (typeof req.params?.proxyPasswordEnv === "string") {
+		const varName = req.params.proxyPasswordEnv;
+		delete req.params.proxyPasswordEnv;
+		if (!/^[A-Z_][A-Z0-9_]*$/i.test(varName)) {
+			process.stderr.write(`Erro: nome de variável '--proxy-password-env' inválido: '${varName}'.\n`);
+			process.exit(1);
+		}
+		const secret = process.env[varName];
+		if (!secret) {
+			process.stderr.write(`Erro: variável de ambiente '${varName}' não está definida.\n`);
+			process.exit(1);
+		}
+		req.params.proxyPassword = secret;
+	}
 
 	if (req.params?.proxyPasswordStdin) {
 		delete req.params.proxyPasswordStdin;
-		const chunks = [];
-		for await (const chunk of process.stdin) {
-			chunks.push(chunk);
-		}
-		const secret = Buffer.concat(chunks).toString("utf8").replace(/\r?\n$/, "");
+		const secret = (await readStdinUtf8()).replace(/\r?\n$/, "");
 		if (secret) req.params.proxyPassword = secret;
+	}
+
+	// Suporte a pipe em `cat resposta.md | orquestra say`
+	if (
+		req.action === "say" &&
+		!req.params?.message &&
+		!req.params?.file &&
+		!req.params?.question &&
+		!process.stdin.isTTY
+	) {
+		const piped = (await readStdinUtf8()).trimEnd();
+		if (piped) {
+			req.params.message = piped;
+		}
 	}
 
 	try {

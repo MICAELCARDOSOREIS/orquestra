@@ -76,9 +76,16 @@ for (const file of files) {
 		}
 	}
 
+	if (layer === "tests") {
+		continue;
+	}
+
 	if (layer === "viewmodel") {
 		if (file.endsWith(".tsx")) {
 			violations.push(`[viewmodel] ${rel}: ViewModel não pode usar JSX (.tsx)`);
+		}
+		if (content.includes("window.orquestra")) {
+			violations.push(`[viewmodel] ${rel}: acesso direto a window.orquestra proibido (use UseCase via DI)`);
 		}
 		for (const imp of imports) {
 			if (/(?:^|\/)(infra|view)(?:\/|$)/.test(imp)) {

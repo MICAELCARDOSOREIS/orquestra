@@ -25,15 +25,36 @@ export async function assertInsideAllowedRoots(
 	allowedRoots?: readonly string[],
 ): Promise<string> {
 	const resolved = path.resolve(targetPath);
+	// Fail-closed: nunca permite acesso se nenhuma raiz válida foi informada.
 	if (!allowedRoots || allowedRoots.length === 0) {
-		return resolved;
+		throw new Error(`Acesso negado: nenhuma raiz permitida configurada (${targetPath}).`);
 	}
 
-	const realTarget = await fs.realpath(resolved).catch(async () => {
-		// Para escrita em arquivo que ainda não existe, valida o diretório pai real
-		const parentReal = await fs.realpath(path.dirname(resolved));
-		return path.join(parentReal, path.basename(resolved));
-	});
+	const lstat = await fs.lstat(resolved).catch(() => null);
+	let realTarget: string;
+	if (lstat?.isSymbolicLink()) {
+		try {
+			realTarget = await fs.realpath(resolved);
+		} catch {
+			throw new Error(`Acesso negado: link simbólico quebrado ou inválido (${targetPath}).`);
+		}
+	} else if (lstat) {
+		realTarget = await fs.realpath(resolved);
+	} else {
+		// Para escrita em arquivo que ainda não existe, valida o diretório pai real.
+		const parentDir = path.dirname(resolved);
+		const parentLstat = await fs.lstat(parentDir).catch(() => null);
+		if (parentLstat?.isSymbolicLink()) {
+			try {
+				await fs.realpath(parentDir);
+			} catch {
+				throw new Error(`Acesso negado: diretório pai é link simbólico quebrado (${targetPath}).`);
+			}
+		}
+		const parentReal = await fs.realpath(parentDir);
+		realTarget = path.join(parentReal, path.basename(resolved));
+	}
+
 	const resolvedRoots = await Promise.all(
 		allowedRoots.map(async (root) => {
 			const trimmed = root.trim();
@@ -68,7 +89,10 @@ export async function listDir(
 	if (!trimmed) {
 		throw new Error("Caminho de diretório vazio.");
 	}
-	const resolved = await assertInsideAllowedRoots(trimmed, allowedRoots);
+	const resolved =
+		allowedRoots !== undefined
+			? await assertInsideAllowedRoots(trimmed, allowedRoots)
+			: path.resolve(trimmed);
 	const dirents = await fs.readdir(resolved, { withFileTypes: true });
 
 	const entries = await Promise.all(
@@ -121,7 +145,10 @@ export async function readFileSnippet(
 		throw new Error("Caminho de arquivo vazio.");
 	}
 	const limit = Math.max(1, Math.floor(Number.isFinite(maxBytes) ? maxBytes : DEFAULT_MAX_BYTES));
-	const resolved = await assertInsideAllowedRoots(trimmed, allowedRoots);
+	const resolved =
+		allowedRoots !== undefined
+			? await assertInsideAllowedRoots(trimmed, allowedRoots)
+			: path.resolve(trimmed);
 
 	const handle = await fs.open(resolved, "r");
 	try {
@@ -167,7 +194,10 @@ export async function gitDiff(
 	if (!trimmed) {
 		return { branch: "", status: "", diff: "" };
 	}
-	const resolved = await assertInsideAllowedRoots(trimmed, allowedRoots);
+	const resolved =
+		allowedRoots !== undefined
+			? await assertInsideAllowedRoots(trimmed, allowedRoots)
+			: path.resolve(trimmed);
 
 	const inside = await runGitSafe(resolved, ["rev-parse", "--is-inside-work-tree"]);
 	if (!inside.ok || inside.stdout.trim() !== "true") {

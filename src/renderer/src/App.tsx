@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
 	DEFAULT_NODE_HEIGHT,
 	DEFAULT_NODE_WIDTH,
@@ -8,6 +8,7 @@ import {
 	DEFAULT_PORTAL_WIDTH,
 	findFreePosition,
 	fitNodesInViewport,
+	getPortalChromeHeight,
 } from "../../shared/canvas-math.ts";
 import type {
 	CanvasNode,
@@ -16,21 +17,56 @@ import type {
 	FileTreeNode,
 	NoteNode,
 	PortalNode,
+	RemoteSpaceConfig,
+	RemoteSpaceKind,
 	TerminalNode,
 	TerminalPresetId,
 	Viewport,
 	Workspace,
 } from "../../shared/types.ts";
 import { Canvas } from "./components/Canvas.tsx";
-import { CommandPalette } from "./components/CommandPalette.tsx";
-import { NewWorkspaceDialog } from "./components/NewWorkspaceDialog.tsx";
+import { ModalDialog } from "./components/ModalDialog.tsx";
+import {
+	SHORTCUT_DEFINITIONS,
+	type ShortcutMap,
+	dispatchCanvasShortcut,
+	eventToCombo,
+	isMarkedCanvasEvent,
+	isRecordingShortcut,
+	loadShortcuts,
+	matchesDefaultCanvasShortcut,
+	subscribeShortcuts,
+} from "./components/shortcuts-store.ts";
 import { Sidebar } from "./components/Sidebar.tsx";
+import { ToastHost, type ToastItem } from "./components/ToastHost.tsx";
 import { container } from "./di/container.ts";
-import { FloorsPanel } from "./features/floors/view/FloorsPanel.tsx";
-import { PartiturasModal } from "./features/partituras/view/PartiturasModal.tsx";
-import { PresetsModal } from "./features/presets/view/PresetsModal.tsx";
-import { RoutinesModal } from "./features/routines/view/RoutinesModal.tsx";
 import { useWorkspacesViewModel } from "./features/workspaces/viewmodel/useWorkspacesViewModel.ts";
+import { plural } from "./shared/ui-format.ts";
+
+const CommandPalette = lazy(() =>
+	import("./components/CommandPalette.tsx").then((m) => ({ default: m.CommandPalette })),
+);
+
+const Environment = lazy(() =>
+	import("./components/Environment.tsx").then((m) => ({ default: m.Environment })),
+);
+const NewWorkspaceDialog = lazy(() =>
+	import("./components/NewWorkspaceDialog.tsx").then((m) => ({ default: m.NewWorkspaceDialog })),
+);
+const FloorsPanel = lazy(() =>
+	import("./features/floors/view/FloorsPanel.tsx").then((m) => ({ default: m.FloorsPanel })),
+);
+const PartiturasModal = lazy(() =>
+	import("./features/partituras/view/PartiturasModal.tsx").then((m) => ({
+		default: m.PartiturasModal,
+	})),
+);
+const PresetsModal = lazy(() =>
+	import("./features/presets/view/PresetsModal.tsx").then((m) => ({ default: m.PresetsModal })),
+);
+const RoutinesModal = lazy(() =>
+	import("./features/routines/view/RoutinesModal.tsx").then((m) => ({ default: m.RoutinesModal })),
+);
 
 function uid(prefix: string): string {
 	return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -45,18 +81,83 @@ function normalizeUrl(raw: string): string {
 }
 
 export function App() {
+	const [environment,setEnvironment]=useState<RemoteSpaceKind|null>(null);
 	const vm = useWorkspacesViewModel(container.workspaceUseCases);
 	const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 	const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 	const [drawMode, setDrawMode] = useState(false);
 	const [paletteOpen, setPaletteOpen] = useState(false);
 	const [newWsOpen, setNewWsOpen] = useState(false);
+	const [createFloor, setCreateFloor] = useState(false);
 	const [floorsOpen, setFloorsOpen] = useState(false);
 	const [routinesOpen, setRoutinesOpen] = useState(false);
 	const [partiturasOpen, setPartiturasOpen] = useState(false);
 	const [presetsOpen, setPresetsOpen] = useState(false);
 	const [confirmDeleteWs, setConfirmDeleteWs] = useState<Workspace | null>(null);
 	const [cliInfo, setCliInfo] = useState<{ socketPath: string; cliPath: string } | null>(null);
+	const [shortcuts, setShortcuts] = useState<ShortcutMap>(() => loadShortcuts());
+	const [settingsSignal, setSettingsSignal] = useState(0);
+	const [prefToggleSignal, setPrefToggleSignal] = useState<{
+		key: "contrast" | "reduced" | "grid" | "minimap";
+		seq: number;
+	} | null>(null);
+	const [toasts, setToasts] = useState<ToastItem[]>([]);
+	const toastTimersRef = useRef<Map<string, number>>(new Map());
+	const historyRef = useRef<{ ids: string[]; index: number }>({ ids: [], index: -1 });
+	const navigatingHistoryRef = useRef(false);
+
+	const dismissToast = useCallback((id: string) => {
+		const timer = toastTimersRef.current.get(id);
+		if (timer !== undefined) {
+			window.clearTimeout(timer);
+			toastTimersRef.current.delete(id);
+		}
+		setToasts((prev) => prev.filter((t) => t.id !== id));
+	}, []);
+
+	const pushToast = useCallback(
+		(toast: Omit<ToastItem, "id">) => {
+			const id = uid("toast");
+			setToasts((prev) => [...prev.slice(-2), { ...toast, id }]);
+			// WCAG 2.2.2: toasts com ação (Desfazer) ou erro permanecem até o usuário agir/fechar
+			if (!toast.action && toast.kind !== "error") {
+				const timer = window.setTimeout(() => {
+					toastTimersRef.current.delete(id);
+					setToasts((prev) => prev.filter((t) => t.id !== id));
+				}, 3800);
+				toastTimersRef.current.set(id, timer);
+			}
+		},
+		[],
+	);
+
+	useEffect(() => {
+		return () => {
+			for (const timer of toastTimersRef.current.values()) {
+				window.clearTimeout(timer);
+			}
+			toastTimersRef.current.clear();
+		};
+	}, []);
+
+	useEffect(() => {
+		return subscribeShortcuts(setShortcuts);
+	}, []);
+
+	useEffect(() => {
+		const id = vm.activeWorkspace?.id;
+		if (!id) return;
+		if (navigatingHistoryRef.current) {
+			navigatingHistoryRef.current = false;
+			return;
+		}
+		const hist = historyRef.current;
+		if (hist.ids[hist.index] === id) return;
+		const nextIds = hist.ids.slice(0, hist.index + 1);
+		nextIds.push(id);
+		if (nextIds.length > 50) nextIds.shift();
+		historyRef.current = { ids: nextIds, index: nextIds.length - 1 };
+	}, [vm.activeWorkspace?.id]);
 
 	useEffect(() => {
 		void window.orquestra.getCliInfo().then(setCliInfo).catch(() => {});
@@ -72,24 +173,149 @@ export function App() {
 		}
 	}, [vm.activeWorkspace?.id]);
 
-	// Atalhos globais do Orquestra (Ctrl+K, Ctrl+B, Alt+1..9, Esc nos modais)
+	// Atalhos globais personalizáveis, navegação de histórico/circular e ponte para atalhos do Canvas
 	useEffect(() => {
+		const switchToWorkspace = (workspaceId: string) => {
+			if (!vm.state) return;
+			const target = vm.state.workspaces.find((w) => w.id === workspaceId);
+			if (!target) return;
+			setSelectedNodeId(target.nodes[0]?.id ?? null);
+			vm.commitState((prev) => ({
+				...prev,
+				activeSpaceId: target.spaceId,
+				activeWorkspaceId: target.id,
+			}));
+		};
+
+		const navigateHistory = (delta: -1 | 1) => {
+			if (!vm.state) return;
+			const hist = historyRef.current;
+			const validIds = new Set(vm.state.workspaces.map((w) => w.id));
+			let idx = hist.index + delta;
+			while (idx >= 0 && idx < hist.ids.length) {
+				const candidate = hist.ids[idx];
+				if (candidate && validIds.has(candidate)) {
+					hist.index = idx;
+					navigatingHistoryRef.current = true;
+					switchToWorkspace(candidate);
+					return;
+				}
+				idx += delta;
+			}
+		};
+
+		const cycleWorkspace = (delta: -1 | 1) => {
+			if (!vm.state) return;
+			const inSpace = vm.state.workspaces.filter((w) => w.spaceId === vm.state?.activeSpaceId);
+			const list = inSpace.length > 1 ? inSpace : vm.state.workspaces;
+			if (list.length <= 1) return;
+			const currentIdx = list.findIndex((w) => w.id === vm.state?.activeWorkspaceId);
+			const baseIdx = currentIdx === -1 ? 0 : currentIdx;
+			const next = list[(baseIdx + delta + list.length) % list.length];
+			if (next) switchToWorkspace(next.id);
+		};
+
+		const cycleSpace = (delta: -1 | 1) => {
+			if (!vm.state || vm.state.spaces.length <= 1) return;
+			const spaces = vm.state.spaces;
+			const currentIdx = spaces.findIndex((s) => s.id === vm.state?.activeSpaceId);
+			const baseIdx = currentIdx === -1 ? 0 : currentIdx;
+			const nextSpace = spaces[(baseIdx + delta + spaces.length) % spaces.length];
+			if (!nextSpace) return;
+			const firstInSpace = vm.state.workspaces.find((w) => w.spaceId === nextSpace.id);
+			if (firstInSpace) {
+				setSelectedNodeId(firstInSpace.nodes[0]?.id ?? null);
+			}
+			vm.commitState((prev) => ({
+				...prev,
+				activeSpaceId: nextSpace.id,
+				activeWorkspaceId: firstInSpace ? firstInSpace.id : prev.activeWorkspaceId,
+			}));
+		};
+
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.ctrlKey && e.key.toLowerCase() === "k") {
-				e.preventDefault();
-				setPaletteOpen((v) => !v);
-				return;
-			}
-			if (e.ctrlKey && e.key.toLowerCase() === "b") {
-				e.preventDefault();
-				setSidebarCollapsed((v) => !v);
-				return;
-			}
+			if (isMarkedCanvasEvent(e) || isRecordingShortcut()) return;
 			if (e.key === "Escape" && confirmDeleteWs) {
 				setConfirmDeleteWs(null);
 				return;
 			}
-			if (e.altKey && !e.ctrlKey && /^[1-9]$/.test(e.key) && vm.state) {
+
+			const combo = eventToCombo(e);
+			const targetEl = e.target as HTMLElement | null;
+			const tag = targetEl?.tagName;
+			const inInput =
+				tag === "INPUT" ||
+				tag === "TEXTAREA" ||
+				tag === "SELECT" ||
+				Boolean(targetEl?.isContentEditable || targetEl?.closest("[contenteditable='true']"));
+			const hasModal = Boolean(document.querySelector("dialog[open], .modal-backdrop"));
+			if (combo) {
+				const matched = SHORTCUT_DEFINITIONS.filter((def) => shortcuts[def.id] === combo);
+
+				for (const def of matched) {
+					if (def.canvasEvent) {
+						if (def.requireNoModal && hasModal) continue;
+						if (def.allowInInput === false && inInput) continue;
+						if (combo === def.defaultCombo) {
+							return;
+						}
+						e.preventDefault();
+						e.stopPropagation();
+						e.stopImmediatePropagation();
+						dispatchCanvasShortcut(def.id);
+						return;
+					}
+					if (def.id === "palette") {
+						e.preventDefault();
+						e.stopPropagation();
+						e.stopImmediatePropagation();
+						setPaletteOpen((v) => !v);
+						return;
+					}
+					if (def.id === "sidebar") {
+						e.preventDefault();
+						e.stopPropagation();
+						e.stopImmediatePropagation();
+						setSidebarCollapsed((v) => !v);
+						return;
+					}
+					if (
+						def.id === "workspaceBack" ||
+						def.id === "workspaceForward" ||
+						def.id === "workspaceNext" ||
+						def.id === "workspacePrev" ||
+						def.id === "spaceNext" ||
+						def.id === "spacePrev"
+					) {
+						if (inInput || hasModal) continue;
+						e.preventDefault();
+						e.stopPropagation();
+						e.stopImmediatePropagation();
+						if (def.id === "workspaceBack") navigateHistory(-1);
+						else if (def.id === "workspaceForward") navigateHistory(1);
+						else if (def.id === "workspaceNext") cycleWorkspace(1);
+						else if (def.id === "workspacePrev") cycleWorkspace(-1);
+						else if (def.id === "spaceNext") cycleSpace(1);
+						else if (def.id === "spacePrev") cycleSpace(-1);
+						return;
+					}
+				}
+
+				// Suprime atalho padrão do Canvas quando ele foi reatribuído ou limpo
+				for (const def of SHORTCUT_DEFINITIONS) {
+					if (!def.canvasEvent) continue;
+					if (shortcuts[def.id] === def.defaultCombo) continue;
+					if (matchesDefaultCanvasShortcut(e, def.id)) {
+						if (def.allowInInput === false && inInput) continue;
+						e.preventDefault();
+						e.stopPropagation();
+						e.stopImmediatePropagation();
+						return;
+					}
+				}
+			}
+
+			if (!inInput && !hasModal && e.altKey && !e.ctrlKey && !e.metaKey && /^[1-9]$/.test(e.key) && vm.state) {
 				const idx = Number(e.key) - 1;
 				const inSpace = vm.state.workspaces.filter(
 					(w) => w.spaceId === vm.state?.activeSpaceId,
@@ -97,14 +323,13 @@ export function App() {
 				const target = inSpace[idx];
 				if (target) {
 					e.preventDefault();
-					setSelectedNodeId(target.nodes[0]?.id ?? null);
-					vm.commitState((prev) => ({ ...prev, activeWorkspaceId: target.id }));
+					switchToWorkspace(target.id);
 				}
 			}
 		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [confirmDeleteWs, vm]);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [confirmDeleteWs, shortcuts, vm]);
 
 	if (vm.error && !vm.state) {
 		return (
@@ -206,7 +431,22 @@ export function App() {
 		setSelectedNodeId(newNode.id);
 	};
 
-	const handleAddNote = (containerSize: { width: number; height: number }) => {
+	const selectWorkspace = (workspaceId: string) => {
+		const next = state.workspaces.find((w) => w.id === workspaceId);
+		if (!next) return;
+		const floor = next.floors.find((f) => f.id === next.activeFloorId);
+		setSelectedNodeId(
+			next.nodes.find((n) => n.floorId === next.activeFloorId || (!n.floorId && floor?.isGround))?.id ??
+				null,
+		);
+		vm.commitState((prev) => ({
+			...prev,
+			activeSpaceId: next.spaceId,
+			activeWorkspaceId: workspaceId,
+		}));
+	};
+
+	const handleAddNote = (containerSize: { width: number; height: number }, page?: NoteNode) => {
 		const pos = findFreePosition(
 			floorNodes,
 			DEFAULT_NOTE_WIDTH,
@@ -224,30 +464,34 @@ export function App() {
 			name: `Nota-${count}`,
 			content: "",
 			locked: false,
-			x: pos.x,
-			y: pos.y,
-			width: DEFAULT_NOTE_WIDTH,
-			height: DEFAULT_NOTE_HEIGHT,
+			stackName: page?.stackName,
+			x: page?.x ?? pos.x,
+			y: page?.y ?? pos.y,
+			width: page?.width ?? DEFAULT_NOTE_WIDTH,
+			height: page?.height ?? DEFAULT_NOTE_HEIGHT,
 			zIndex: maxZ + 1,
-			accent: "#facc15",
+			accent: page?.accent ?? "#facc15",
 		};
 		updateActiveWorkspace((ws) => ({
 			...ws,
 			nodes: [...ws.nodes, note],
 			edges:
-				selectedNodeId && ws.nodes.some((n) => n.id === selectedNodeId)
+				!page && selectedNodeId && ws.nodes.some((n) => n.id === selectedNodeId)
 					? [...ws.edges, { id: uid("edge"), fromId: selectedNodeId, toId: note.id }]
 					: ws.edges,
 		}));
 		setSelectedNodeId(note.id);
+		return note.id;
 	};
 
-	const handleAddPortal = (rawUrl: string, containerSize: { width: number; height: number }) => {
+	const handleAddPortal = (rawUrl: string, containerSize: { width: number; height: number }, mode?: "mobile" | "android", simulatorId?: string) => {
+		const width = mode ? 390 : DEFAULT_PORTAL_WIDTH;
+		const height = mode ? 844 + getPortalChromeHeight({hasDeviceBar: !simulatorId, hasStackTabs:false}) : DEFAULT_PORTAL_HEIGHT;
 		const url = normalizeUrl(rawUrl);
 		const pos = findFreePosition(
 			floorNodes,
-			DEFAULT_PORTAL_WIDTH,
-			DEFAULT_PORTAL_HEIGHT,
+			width,
+			height,
 			activeWorkspace.viewport,
 			containerSize.width,
 			containerSize.height,
@@ -258,13 +502,15 @@ export function App() {
 			id,
 			kind: "portal",
 			floorId: activeWorkspace.activeFloorId,
-			name: "Portal",
+			name: simulatorId ? `Android ${simulatorId}` : mode ? "Portal móvel" : "Portal",
+			simulatorId,
+			userAgent: mode === "mobile" ? "android" : undefined,
 			url,
 			partition: `persist:orquestra-portal-${id}`,
 			x: pos.x,
 			y: pos.y,
-			width: DEFAULT_PORTAL_WIDTH,
-			height: DEFAULT_PORTAL_HEIGHT,
+			width,
+			height,
 			zIndex: maxZ + 1,
 			accent: "#38bdf8",
 		};
@@ -330,6 +576,9 @@ export function App() {
 
 	const handleCloseNode = (nodeId: string) => {
 		const target = activeWorkspace.nodes.find((n) => n.id === nodeId);
+		const removedEdges = activeWorkspace.edges.filter(
+			(e) => e.fromId === nodeId || e.toId === nodeId,
+		);
 		if (target?.kind === "terminal") {
 			void vm.killNode(nodeId);
 		}
@@ -342,6 +591,33 @@ export function App() {
 				.filter((b) => b.memberIds.length >= 2),
 		}));
 		if (selectedNodeId === nodeId) setSelectedNodeId(null);
+
+		if (target && target.kind !== "terminal" && target.kind !== "portal") {
+			const removedMsg =
+				target.kind === "note"
+					? `Nota “${target.name}” removida.`
+					: target.kind === "text"
+						? `Texto “${target.name}” removido.`
+						: `Explorador “${target.name}” removido.`;
+			pushToast({
+				kind: "info",
+				message: removedMsg,
+				action: {
+					label: "Desfazer",
+					onAction: () => {
+						updateActiveWorkspace((ws) => ({
+							...ws,
+							nodes: ws.nodes.some((n) => n.id === target.id) ? ws.nodes : [...ws.nodes, target],
+							edges: [
+								...ws.edges,
+								...removedEdges.filter((re) => !ws.edges.some((e) => e.id === re.id)),
+							],
+						}));
+						setSelectedNodeId(target.id);
+					},
+				},
+			});
+		}
 	};
 
 	const handleConnectNodes = (fromId: string, toId: string) => {
@@ -370,11 +646,37 @@ export function App() {
 		updateActiveWorkspace((ws) => ({ ...ws, viewport }));
 	};
 
-	const defaultStage = { width: 1200, height: 820 };
+	const getStageSize = () => {
+		const rect = document.getElementById("canvas-main")?.getBoundingClientRect();
+		if (rect && rect.width >= 200 && rect.height >= 200) {
+			return { width: Math.round(rect.width), height: Math.round(rect.height) };
+		}
+		return { width: 1200, height: 820 };
+	};
+
+	const createEnvironment = (remote:RemoteSpaceConfig) => {
+		const id=uid("space");
+		vm.commitState(prev=>({...prev,activeSpaceId:id,spaces:[...prev.spaces,{id,name:remote.host,color:"#38bdf8",remote}]}));
+		setEnvironment(null);
+		setNewWsOpen(true);
+	};
 
 	return (
 		<div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+			<a className="skip-link" href="#canvas-main">
+				Pular para o canvas
+			</a>
+			{environment && (
+				<Suspense fallback={null}>
+					<Environment
+						initial={environment}
+						onCreate={createEnvironment}
+						onClose={() => setEnvironment(null)}
+					/>
+				</Suspense>
+			)}
 			<Sidebar
+				onCommands={() => setPaletteOpen(true)}
 				spaces={state.spaces}
 				activeSpaceId={state.activeSpaceId}
 				workspaces={state.workspaces}
@@ -390,23 +692,11 @@ export function App() {
 						};
 					});
 				}}
-				onCreateSpace={(remoteKind) => {
-					if (remoteKind === "ssh") {
-						vm.createSpace("Remoto SSH", "#38bdf8");
-					} else if (remoteKind === "docker") {
-						vm.createSpace("Container", "#a855f7");
-					} else {
-						vm.createSpace();
-					}
-				}}
+				onCreateSpace={kind=>kind?setEnvironment(kind):vm.createSpace()}
 				onEditSpace={(spaceId, patch) => vm.editSpace(spaceId, patch)}
 				onTestRemoteSpace={(remote) => vm.testRemoteSpace(remote)}
 				onDeleteSpace={(spaceId) => vm.deleteSpace(spaceId)}
-				onSelectWorkspace={(workspaceId) => {
-					const nextWs = state.workspaces.find((w) => w.id === workspaceId);
-					setSelectedNodeId(nextWs?.nodes[0]?.id ?? null);
-					vm.commitState((prev) => ({ ...prev, activeWorkspaceId: workspaceId }));
-				}}
+				onSelectWorkspace={selectWorkspace}
 				onSelectFloor={(workspaceId, floorId) => {
 					setSelectedNodeId(null);
 					vm.commitState((prev) => ({
@@ -436,16 +726,24 @@ export function App() {
 			/>
 
 			<Canvas
+				onCreateDevice={createEnvironment}
 				workspace={activeWorkspace}
 				allWorkspaces={state.workspaces}
 				presets={state.presets}
 				roles={state.roles}
 				selectedNodeId={selectedNodeId}
 				sidebarCollapsed={sidebarCollapsed}
+				onSelectWorkspace={selectWorkspace}
 				floorsOpen={floorsOpen}
 				drawMode={drawMode}
 				onSetDrawMode={setDrawMode}
 				onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+				onChooseFloor={(id) => {
+					setSelectedNodeId(null);
+					vm.commitState(prev => ({ ...prev, workspaces: prev.workspaces.map(w =>
+						w.id === activeWorkspace.id ? {...w, activeFloorId:id} : w) }));
+				}}
+				onNewFloor={() => {setCreateFloor(true);setFloorsOpen(true)}}
 				onToggleFloors={() => setFloorsOpen((v) => !v)}
 				onOpenPartituras={() => setPartiturasOpen(true)}
 				onOpenRoutines={() => setRoutinesOpen(true)}
@@ -456,16 +754,20 @@ export function App() {
 					void container.terminalUseCases.pickFiles(activeWorkspace.rootDir).then(async (files) => {
 						const first = files[0];
 						if (!first) return;
-						const snippet = await container.fileExplorerUseCases
-							.readSnippet(first)
-							.catch(() => ({ content: "", truncated: false }));
+						const snippet = /\.(md|txt|markdown)$/i.test(first)
+							? await container.fileExplorerUseCases.readSnippet(first).catch(() => null) : null;
+						if (!snippet || snippet.truncated || /[\0\uFFFD]/.test(snippet.content)) {
+							pushToast({kind:"error", message:"Vincule um arquivo Markdown ou TXT legível em UTF-8 de até 64.000 bytes."});
+							return;
+						}
+						const stage = getStageSize();
 						const pos = findFreePosition(
 							floorNodes,
 							DEFAULT_NOTE_WIDTH,
 							DEFAULT_NOTE_HEIGHT,
 							activeWorkspace.viewport,
-							defaultStage.width,
-							defaultStage.height,
+							stage.width,
+							stage.height,
 						);
 						const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
 						const note: NoteNode = {
@@ -512,6 +814,12 @@ export function App() {
 				onDissolveBand={(bandId) => vm.dissolveBand(bandId)}
 				onAddDrawing={(stroke: DrawingStroke) => vm.addDrawingStroke(stroke)}
 				onClearDrawings={() => vm.clearFloorDrawings()}
+				onRestoreDrawings={(strokes) => {
+					for (const stroke of strokes) vm.addDrawingStroke(stroke);
+				}}
+				settingsSignal={settingsSignal}
+				prefToggleSignal={prefToggleSignal}
+				onNotify={pushToast}
 				onAnswerChatQuestion={(nodeId, msgId, sel) => vm.answerChatQuestion(nodeId, msgId, sel)}
 				onSyncLinkedFile={(filePath, content) =>
 					container.fileExplorerUseCases.writeLinkedNoteFile(filePath, content)
@@ -531,120 +839,190 @@ export function App() {
 				}}
 			/>
 
-			<CommandPalette
-				open={paletteOpen}
-				workspaces={state.workspaces}
-				activeWorkspace={activeWorkspace}
-				visibleNodes={floorNodes}
-				presets={state.presets}
-				onClose={() => setPaletteOpen(false)}
-				onSelectWorkspace={(wsId) => {
-					const nextWs = state.workspaces.find((w) => w.id === wsId);
-					setSelectedNodeId(nextWs?.nodes[0]?.id ?? null);
-					vm.commitState((prev) => ({ ...prev, activeWorkspaceId: wsId }));
-				}}
-				onSelectFloor={(wsId, floorId) => {
-					setSelectedNodeId(null);
-					vm.commitState((prev) => ({
-						...prev,
-						activeWorkspaceId: wsId,
-						workspaces: prev.workspaces.map((w) =>
-							w.id === wsId ? { ...w, activeFloorId: floorId } : w,
-						),
-					}));
-				}}
-				onFocusNode={(node) => {
-					handleSelectNode(node.id);
-					handleChangeViewport({
-						x: Math.round(defaultStage.width / 2 - (node.x + node.width / 2) * activeWorkspace.viewport.zoom),
-						y: Math.round(defaultStage.height / 2 - (node.y + node.height / 2) * activeWorkspace.viewport.zoom),
-						zoom: activeWorkspace.viewport.zoom,
-					});
-				}}
-				onAddTerminal={(presetId) => handleAddTerminal(presetId, defaultStage)}
-				onAddNote={() => handleAddNote(defaultStage)}
-				onAddPortal={() => handleAddPortal("http://localhost:3000", defaultStage)}
-				onAddFileTree={() => handleAddFileTree(defaultStage)}
-				onAddText={() => handleAddText(defaultStage)}
-				onToggleDrawMode={() => setDrawMode((v) => !v)}
-				onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-				onFitCanvas={() =>
-					handleChangeViewport(
-						fitNodesInViewport(floorNodes, defaultStage.width, defaultStage.height),
-					)
-				}
-				onOpenFloors={() => setFloorsOpen(true)}
-				onOpenRoutines={() => setRoutinesOpen(true)}
-				onOpenPartituras={() => setPartiturasOpen(true)}
-				onOpenPresets={() => setPresetsOpen(true)}
-			/>
+			<Suspense fallback={null}>
+				{paletteOpen && (
+					<CommandPalette
+						open={paletteOpen}
+						workspaces={state.workspaces}
+						activeWorkspace={activeWorkspace}
+						visibleNodes={floorNodes}
+						presets={state.presets}
+						onClose={() => setPaletteOpen(false)}
+						onSelectWorkspace={(wsId) => {
+							const nextWs = state.workspaces.find((w) => w.id === wsId);
+							if (!nextWs) return;
+							setSelectedNodeId(nextWs.nodes[0]?.id ?? null);
+							vm.commitState((prev) => ({
+								...prev,
+								activeSpaceId: nextWs.spaceId,
+								activeWorkspaceId: wsId,
+							}));
+						}}
+						onSelectFloor={(wsId, floorId) => {
+							const targetWs = state.workspaces.find((w) => w.id === wsId);
+							setSelectedNodeId(null);
+							vm.commitState((prev) => ({
+								...prev,
+								...(targetWs ? { activeSpaceId: targetWs.spaceId } : {}),
+								activeWorkspaceId: wsId,
+								workspaces: prev.workspaces.map((w) =>
+									w.id === wsId ? { ...w, activeFloorId: floorId } : w,
+								),
+							}));
+						}}
+						onFocusNode={(node) => {
+							const stage = getStageSize();
+							handleSelectNode(node.id);
+							handleChangeViewport({
+								x: Math.round(stage.width / 2 - (node.x + node.width / 2) * activeWorkspace.viewport.zoom),
+								y: Math.round(stage.height / 2 - (node.y + node.height / 2) * activeWorkspace.viewport.zoom),
+								zoom: activeWorkspace.viewport.zoom,
+							});
+						}}
+						onAddTerminal={(presetId) => handleAddTerminal(presetId, getStageSize())}
+						onAddNote={() => handleAddNote(getStageSize())}
+						onAddPortal={() => handleAddPortal("http://localhost:3000", getStageSize())}
+						onAddFileTree={() => handleAddFileTree(getStageSize())}
+						onAddText={() => handleAddText(getStageSize())}
+						onToggleDrawMode={() => setDrawMode((v) => !v)}
+						onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
+						onFitCanvas={() => {
+							const stage = getStageSize();
+							handleChangeViewport(fitNodesInViewport(floorNodes, stage.width, stage.height));
+						}}
+						onOpenFloors={() => setFloorsOpen(true)}
+						onNewFloor={() => {
+							setCreateFloor(true);
+							setFloorsOpen(true);
+						}}
+						onOpenNewWorkspace={() => setNewWsOpen(true)}
+						onOpenSettings={() => setSettingsSignal((s) => s + 1)}
+						onToggleContrast={() =>
+							setPrefToggleSignal((prev) => ({ key: "contrast", seq: (prev?.seq ?? 0) + 1 }))
+						}
+						onToggleReducedMotion={() =>
+							setPrefToggleSignal((prev) => ({ key: "reduced", seq: (prev?.seq ?? 0) + 1 }))
+						}
+						onToggleGrid={() =>
+							setPrefToggleSignal((prev) => ({ key: "grid", seq: (prev?.seq ?? 0) + 1 }))
+						}
+						onToggleMinimap={() =>
+							setPrefToggleSignal((prev) => ({ key: "minimap", seq: (prev?.seq ?? 0) + 1 }))
+						}
+						onOpenRoutines={() => setRoutinesOpen(true)}
+						onOpenPartituras={() => setPartiturasOpen(true)}
+						onOpenPresets={() => setPresetsOpen(true)}
+					/>
+				)}
 
-			<FloorsPanel
-				open={floorsOpen}
-				workspace={activeWorkspace}
-				useCases={container.floorUseCases}
-				onClose={() => setFloorsOpen(false)}
-				onWorkspaceChange={(nextWs) => {
-					vm.commitState((prev) => ({
-						...prev,
-						workspaces: prev.workspaces.map((w) => (w.id === nextWs.id ? nextWs : w)),
-					}));
-				}}
-			/>
+				{floorsOpen && (
+					<FloorsPanel
+						open={floorsOpen}
+						workspace={activeWorkspace}
+						useCases={container.floorUseCases}
+						startCreating={createFloor}
+						onClose={() => {
+							setCreateFloor(false);
+							setFloorsOpen(false);
+						}}
+						onWorkspaceChange={(nextWs) => {
+							vm.commitState((prev) => ({
+								...prev,
+								workspaces: prev.workspaces.map((w) => (w.id === nextWs.id ? nextWs : w)),
+							}));
+						}}
+					/>
+				)}
 
-			<RoutinesModal
-				open={routinesOpen}
-				state={state}
-				workspaceId={activeWorkspace.id}
-				useCases={container.routineUseCases}
-				onClose={() => setRoutinesOpen(false)}
-				onStateChange={(nextState) => vm.commitState(() => nextState)}
-			/>
+				{routinesOpen && (
+					<RoutinesModal
+						open={routinesOpen}
+						state={state}
+						workspaceId={activeWorkspace.id}
+						useCases={container.routineUseCases}
+						onClose={() => setRoutinesOpen(false)}
+						onStateChange={(nextState) => vm.commitState(() => nextState)}
+					/>
+				)}
 
-			<PartiturasModal
-				open={partiturasOpen}
-				state={state}
-				workspaceId={activeWorkspace.id}
-				useCases={container.partituraUseCases}
-				onClose={() => setPartiturasOpen(false)}
-				onStateChange={(nextState) => vm.commitState(() => nextState)}
-			/>
+				{partiturasOpen && (
+					<PartiturasModal
+						open={partiturasOpen}
+						state={state}
+						workspaceId={activeWorkspace.id}
+						useCases={container.partituraUseCases}
+						onClose={() => setPartiturasOpen(false)}
+						onStateChange={(nextState) => vm.commitState(() => nextState)}
+						onApplied={({ partituraName, addedNodes, addedEdgesCount, addedBandsCount }) => {
+							if (addedNodes.length > 0) {
+								const stage = getStageSize();
+								setSelectedNodeId(addedNodes[0]!.id);
+								const fitted = fitNodesInViewport(addedNodes, stage.width, stage.height);
+								updateActiveWorkspace((ws) => ({ ...ws, viewport: fitted }));
+							}
+							const bandsSuffix =
+								addedBandsCount > 0
+									? ` e ${plural(addedBandsCount, "banda", "bandas")}`
+									: "";
+							pushToast({
+								kind: "success",
+								message: `Partitura “${partituraName}” aplicada: ${plural(addedNodes.length, "card", "cards")}, ${plural(addedEdgesCount, "conexão", "conexões")}${bandsSuffix}.`,
+							});
+						}}
+					/>
+				)}
 
-			<PresetsModal
-				open={presetsOpen}
-				state={state}
-				workspaceId={activeWorkspace.id}
-				useCases={container.presetUseCases}
-				onClose={() => setPresetsOpen(false)}
-				onStateChange={(nextState) => vm.commitState(() => nextState)}
-			/>
+				{presetsOpen && (
+					<PresetsModal
+						open={presetsOpen}
+						state={state}
+						workspaceId={activeWorkspace.id}
+						useCases={container.presetUseCases}
+						onClose={() => setPresetsOpen(false)}
+						onStateChange={(nextState) => vm.commitState(() => nextState)}
+					/>
+				)}
 
-			<NewWorkspaceDialog
-				open={newWsOpen}
-				defaultDir={vm.homeDir}
-				onClose={() => setNewWsOpen(false)}
-				onCreate={(name, rootDir) => {
-					const created = vm.createWorkspace({ name, rootDir });
-					if (created?.nodes[0]) setSelectedNodeId(created.nodes[0].id);
-				}}
-			/>
+				{newWsOpen && (
+					<NewWorkspaceDialog
+						open={newWsOpen}
+						defaultDir={vm.homeDir}
+						onClose={() => setNewWsOpen(false)}
+						onCreate={(name, rootDir) => {
+							const created = vm.createWorkspace({ name, rootDir });
+							if (created?.nodes[0]) setSelectedNodeId(created.nodes[0].id);
+						}}
+					/>
+				)}
+			</Suspense>
 
-			{confirmDeleteWs && (
-				<div
-					className="modal-backdrop"
-					role="dialog"
-					aria-modal="true"
-					aria-label="Confirmar exclusão de workspace"
-					onClick={() => setConfirmDeleteWs(null)}
-				>
-					<div className="modal-card" onClick={(e) => e.stopPropagation()}>
-						<h3>Excluir workspace “{confirmDeleteWs.name}”?</h3>
-						<p style={{ color: "var(--text-secondary)", marginTop: 0, lineHeight: 1.5 }}>
+			<ToastHost toasts={toasts} onDismiss={dismissToast} />
+
+			<ModalDialog
+				open={Boolean(confirmDeleteWs)}
+				size="sm"
+				title={confirmDeleteWs ? `Excluir workspace “${confirmDeleteWs.name}”?` : ""}
+				ariaLabel="Confirmar exclusão de workspace"
+				closeLabel="Cancelar exclusão"
+				onRequestClose={() => setConfirmDeleteWs(null)}
+				onClose={() => setConfirmDeleteWs(null)}
+				autoFocusSelector="button[data-cancel-delete]"
+			>
+				{confirmDeleteWs && (
+					<>
+						<p style={{ color: "var(--text-secondary)", margin: 0, lineHeight: 1.55 }}>
 							Os terminais abertos neste workspace serão encerrados e o layout do canvas será
-							removido. Nenhum arquivo da pasta <code>{confirmDeleteWs.rootDir}</code> será apagado.
+							removido. Nenhum arquivo da pasta{" "}
+							<code className="orq-badge orq-badge-mono">{confirmDeleteWs.rootDir}</code> será
+							apagado.
 						</p>
-						<div className="modal-actions">
-							<button type="button" className="btn" onClick={() => setConfirmDeleteWs(null)}>
+						<div className="orq-form-actions">
+							<button
+								type="button"
+								className="btn"
+								data-cancel-delete
+								onClick={() => setConfirmDeleteWs(null)}
+							>
 								Cancelar
 							</button>
 							<button
@@ -659,9 +1037,9 @@ export function App() {
 								Excluir workspace
 							</button>
 						</div>
-					</div>
-				</div>
-			)}
+					</>
+				)}
+			</ModalDialog>
 		</div>
 	);
 }

@@ -79,13 +79,14 @@ export interface RoutineRunResult {
 export interface RoutineSchedulerDeps {
 	getState: () => AppState | Promise<AppState>;
 	saveState: (state: AppState) => AppState | Promise<AppState | void> | void;
+	mutateState?: (updater: (state: AppState) => AppState | void) => AppState | Promise<AppState | void>;
 	isNodeBusy?: (nodeId: string) => boolean;
 	sendCommand?: (params: {
 		routine: Routine;
 		nodeId: string;
 		command: string;
 		workspaceId: string;
-	}) => void | Promise<void>;
+	}) => void | boolean | Promise<void | boolean>;
 	notify?: (title: string, body: string) => void | Promise<void>;
 	execPreRun?: (preRun: string, cwd: string, extraEnv?: Record<string, string>) => Promise<PreRunResult>;
 	now?: () => Date;
@@ -305,30 +306,56 @@ export class RoutineScheduler {
 		this.#timer = null;
 	}
 
+	async #applyRoutinePatch(
+		fallbackState: AppState,
+		routineId: string,
+		updater: (current: Routine) => Routine,
+	): Promise<void> {
+		if (this.#deps.mutateState) {
+			await this.#deps.mutateState((fresh) => {
+				const idx = fresh.routines.findIndex((r) => r.id === routineId);
+				if (idx !== -1) {
+					fresh.routines[idx] = updater(fresh.routines[idx]!);
+				}
+			});
+			return;
+		}
+		const idx = fallbackState.routines.findIndex((r) => r.id === routineId);
+		if (idx !== -1) {
+			fallbackState.routines[idx] = updater(fallbackState.routines[idx]!);
+			await this.#deps.saveState(fallbackState);
+		}
+	}
+
 	async tick(nowOverride?: Date): Promise<void> {
 		if (this.#running) return;
 		this.#running = true;
 		try {
 			const now = nowOverride ?? this.#deps.now?.() ?? new Date();
 			const state = await this.#deps.getState();
-			let changed = false;
+			const snapshotRoutines = [...state.routines];
 
-			for (let i = 0; i < state.routines.length; i++) {
-				const routine = state.routines[i]!;
+			for (const routine of snapshotRoutines) {
 				if (!routine.enabled) continue;
 
 				if (routine.until) {
 					const untilMs = Date.parse(routine.until);
 					if (!Number.isNaN(untilMs) && now.getTime() > untilMs) {
-						state.routines[i] = { ...routine, enabled: false, nextFireAt: undefined };
-						changed = true;
+						await this.#applyRoutinePatch(state, routine.id, (cur) => ({
+							...cur,
+							enabled: false,
+							nextFireAt: undefined,
+						}));
 						continue;
 					}
 				}
 
 				if (routine.maxRuns !== undefined && routine.runsCount >= routine.maxRuns) {
-					state.routines[i] = { ...routine, enabled: false, nextFireAt: undefined };
-					changed = true;
+					await this.#applyRoutinePatch(state, routine.id, (cur) => ({
+						...cur,
+						enabled: false,
+						nextFireAt: undefined,
+					}));
 					continue;
 				}
 
@@ -340,11 +367,16 @@ export class RoutineScheduler {
 								: new Date(routine.schedule.at)
 							: computeNextFireAt(routine.schedule, now);
 					if (initialNext) {
-						state.routines[i] = { ...routine, nextFireAt: initialNext.toISOString() };
-						changed = true;
+						await this.#applyRoutinePatch(state, routine.id, (cur) => ({
+							...cur,
+							nextFireAt: initialNext.toISOString(),
+						}));
 					} else {
-						state.routines[i] = { ...routine, enabled: false, nextFireAt: undefined };
-						changed = true;
+						await this.#applyRoutinePatch(state, routine.id, (cur) => ({
+							...cur,
+							enabled: false,
+							nextFireAt: undefined,
+						}));
 					}
 					continue;
 				}
@@ -352,12 +384,7 @@ export class RoutineScheduler {
 				const dueMs = Date.parse(routine.nextFireAt);
 				if (Number.isNaN(dueMs) || dueMs > now.getTime()) continue;
 
-				const outcome = await this.#executeRoutine(state, i, now, false);
-				if (outcome.mutated) changed = true;
-			}
-
-			if (changed) {
-				await this.#deps.saveState(state);
+				await this.#executeRoutine(state, routine, now, false);
 			}
 		} finally {
 			this.#running = false;
@@ -367,44 +394,42 @@ export class RoutineScheduler {
 	async runNow(routineId: string, nowOverride?: Date): Promise<RoutineRunResult> {
 		const now = nowOverride ?? this.#deps.now?.() ?? new Date();
 		const state = await this.#deps.getState();
-		const idx = state.routines.findIndex((r) => r.id === routineId);
-		if (idx === -1) {
+		const routine = state.routines.find((r) => r.id === routineId);
+		if (!routine) {
 			return { ok: false, reason: "not_found", error: `Rotina '${routineId}' não encontrada.` };
 		}
 
-		const outcome = await this.#executeRoutine(state, idx, now, true);
-		if (outcome.mutated) {
-			await this.#deps.saveState(state);
-		}
-		return outcome.result;
+		return this.#executeRoutine(state, routine, now, true);
 	}
 
 	async #executeRoutine(
 		state: AppState,
-		index: number,
+		routine: Routine,
 		now: Date,
 		manual: boolean,
-	): Promise<{ result: RoutineRunResult; mutated: boolean }> {
-		const routine = state.routines[index]!;
+	): Promise<RoutineRunResult> {
 		const workspace =
 			state.workspaces.find((w) => w.id === routine.workspaceId) ?? state.workspaces[0];
 		const cwd = workspace?.rootDir ?? os.homedir();
 
 		const targetNode =
-			(routine.targetNodeId ? workspace?.nodes.find((n) => n.id === routine.targetNodeId) : undefined) ??
-			workspace?.nodes.find((n) => n.kind === "terminal");
-		const targetNodeId = routine.targetNodeId ?? targetNode?.id;
+			(routine.targetNodeId
+				? workspace?.nodes.find(
+						(n) =>
+							n.kind === "terminal" &&
+							(n.id === routine.targetNodeId ||
+								n.name.toLowerCase() === routine.targetNodeId!.toLowerCase()),
+					)
+				: undefined) ?? workspace?.nodes.find((n) => n.kind === "terminal");
+		const targetNodeId = targetNode?.id ?? routine.targetNodeId;
 
 		if (!manual && routine.skipIfBusy && targetNodeId && this.#deps.isNodeBusy?.(targetNodeId)) {
 			const next = computeNextFireAt(routine.schedule, now);
-			state.routines[index] = {
-				...routine,
+			await this.#applyRoutinePatch(state, routine.id, (cur) => ({
+				...cur,
 				nextFireAt: next?.toISOString(),
-			};
-			return {
-				result: { ok: true, skipped: true, reason: "busy" },
-				mutated: true,
-			};
+			}));
+			return { ok: true, skipped: true, reason: "busy" };
 		}
 
 		let preRunOutput = "";
@@ -418,22 +443,19 @@ export class RoutineScheduler {
 			};
 			const preRes = await execFn(routine.preRun.trim(), cwd, preRunEnv);
 			if (!preRes.ok) {
-				const next = routine.enabled ? computeNextFireAt(routine.schedule, now) : null;
 				if (!manual) {
-					state.routines[index] = {
-						...routine,
+					const next = routine.enabled ? computeNextFireAt(routine.schedule, now) : null;
+					await this.#applyRoutinePatch(state, routine.id, (cur) => ({
+						...cur,
 						nextFireAt: next?.toISOString(),
-					};
+					}));
 				}
 				return {
-					result: {
-						ok: false,
-						skipped: true,
-						reason: "preRun_failed",
-						output: preRes.output,
-						error: preRes.error ?? `preRun saiu com código ${preRes.exitCode}`,
-					},
-					mutated: !manual,
+					ok: false,
+					skipped: true,
+					reason: "preRun_failed",
+					output: preRes.output,
+					error: preRes.error ?? `preRun saiu com código ${preRes.exitCode}`,
 				};
 			}
 			preRunOutput = preRes.output;
@@ -442,52 +464,58 @@ export class RoutineScheduler {
 		const renderedCommand = routine.command.replaceAll("{{output}}", preRunOutput);
 
 		if (routine.reminder) {
-			await this.#deps.notify?.(routine.name, renderedCommand);
+			if (!this.#deps.notify) {
+				return { ok: false, reason: "no_target", error: "Notificações indisponíveis." };
+			}
+			await this.#deps.notify(routine.name, renderedCommand);
 		} else {
-			if (!targetNodeId) {
+			if (!targetNodeId || !this.#deps.sendCommand) {
 				return {
-					result: {
-						ok: false,
-						reason: "no_target",
-						error: "Nenhum terminal alvo disponível para executar a rotina.",
-					},
-					mutated: false,
+					ok: false,
+					reason: "no_target",
+					error: "Nenhum terminal alvo disponível para executar a rotina.",
 				};
 			}
-			await this.#deps.sendCommand?.({
+			const sent = await this.#deps.sendCommand({
 				routine,
 				nodeId: targetNodeId,
 				command: renderedCommand,
 				workspaceId: routine.workspaceId,
 			});
+			if (sent === false) {
+				return { ok: false, reason: "no_target", error: "Não foi possível iniciar o terminal." };
+			}
 			if (routine.notify) {
 				await this.#deps.notify?.(routine.name, renderedCommand);
 			}
 		}
 
-		const nextRunsCount = routine.runsCount + 1;
-		const hitMax = routine.maxRuns !== undefined && nextRunsCount >= routine.maxRuns;
-		const untilMs = routine.until ? Date.parse(routine.until) : Number.NaN;
-		const pastUntil = !Number.isNaN(untilMs) && now.getTime() > untilMs;
-		const isOnce = routine.schedule.kind === "once";
-		const shouldRemainEnabled = routine.enabled && !isOnce && !hitMax && !pastUntil;
-		const nextFire = shouldRemainEnabled ? computeNextFireAt(routine.schedule, now) : null;
-
-		state.routines[index] = {
-			...routine,
-			runsCount: nextRunsCount,
-			lastRunAt: now.toISOString(),
-			enabled: shouldRemainEnabled,
-			nextFireAt: nextFire?.toISOString(),
-		};
+		// Aplica a atualização no estado mais recente após o I/O lento (evita lost updates).
+		await this.#applyRoutinePatch(state, routine.id, (cur) => {
+			const nextRunsCount = cur.runsCount + 1;
+			const hitMax = cur.maxRuns !== undefined && nextRunsCount >= cur.maxRuns;
+			const untilMs = cur.until ? Date.parse(cur.until) : Number.NaN;
+			const pastUntil = !Number.isNaN(untilMs) && now.getTime() > untilMs;
+			const isOnce = cur.schedule.kind === "once";
+			const shouldRemainEnabled = cur.enabled && !isOnce && !hitMax && !pastUntil;
+			const nextFire = shouldRemainEnabled ? computeNextFireAt(cur.schedule, now) : null;
+			return {
+				...cur,
+				runsCount: nextRunsCount,
+				lastRunAt: now.toISOString(),
+				runHistory: [
+					now.toISOString(),
+					...(cur.runHistory ?? (cur.lastRunAt ? [cur.lastRunAt] : [])),
+				].slice(0, 100),
+				enabled: shouldRemainEnabled,
+				nextFireAt: nextFire?.toISOString(),
+			};
+		});
 
 		return {
-			result: {
-				ok: true,
-				output: preRunOutput,
-				renderedCommand,
-			},
-			mutated: true,
+			ok: true,
+			output: preRunOutput,
+			renderedCommand,
 		};
 	}
 }

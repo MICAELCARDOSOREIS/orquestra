@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import type { AppState, Partitura } from "../../../../../shared/types.ts";
+import { plural } from "../../../shared/ui-format.ts";
 import type { PartituraScope } from "../model/partitura-model.ts";
 import type {
 	IPartituraUseCases,
@@ -29,6 +30,7 @@ export interface PartiturasViewModel {
 		partituraId: string,
 		patch: Omit<UpdatePartituraInput, "workspaceId">,
 	) => boolean;
+	readonly importLayouts: (text: string) => boolean;
 	readonly applyPartitura: (partituraId: string) => boolean;
 	readonly deletePartitura: (partituraId: string) => void;
 	readonly clearFeedback: () => void;
@@ -68,7 +70,9 @@ export function usePartiturasViewModel(
 					input,
 				);
 				onStateChange(nextState);
-				setNotice(`Partitura "${created.name}" salva com ${created.nodes.length} card(s).`);
+				setNotice(
+					`Partitura "${created.name}" salva com ${plural(created.nodes.length, "card", "cards")}.`,
+				);
 				return created;
 			} catch (err) {
 				setError(err instanceof Error ? err.message : "Não foi possível salvar a partitura.");
@@ -102,6 +106,20 @@ export function usePartiturasViewModel(
 		[onStateChange, state, useCases, workspaceId],
 	);
 
+	const importLayouts = useCallback((text: string): boolean => {
+		clearFeedback();
+		try {
+			const next = useCases.importLayouts(state, workspaceId, text);
+			onStateChange(next);
+			setScopeFilter("workspace");
+			setNotice(`Importação concluída. ${plural(next.partituras.length - state.partituras.length, "partitura", "partituras")} neste workspace.`);
+			return true;
+		} catch (err) {
+			setError(err instanceof Error ? err.message : "Não foi possível importar o arquivo.");
+			return false;
+		}
+	}, [clearFeedback, onStateChange, state, useCases, workspaceId]);
+
 	const applyPartitura = useCallback(
 		(partituraId: string): boolean => {
 			setError(null);
@@ -109,9 +127,12 @@ export function usePartiturasViewModel(
 			try {
 				const res = useCases.applyToWorkspace(state, workspaceId, partituraId);
 				onStateChange(res.state);
-				const bandsSuffix = res.addedBands.length > 0 ? ` e ${res.addedBands.length} banda(s)` : "";
+				const bandsSuffix =
+					res.addedBands.length > 0
+						? ` e ${plural(res.addedBands.length, "banda", "bandas")}`
+						: "";
 				setNotice(
-					`Partitura aplicada: ${res.addedNodes.length} card(s), ${res.addedEdges.length} conexão(ões)${bandsSuffix}.`,
+					`Partitura aplicada: ${plural(res.addedNodes.length, "card", "cards")}, ${plural(res.addedEdges.length, "conexão", "conexões")}${bandsSuffix}.`,
 				);
 				return true;
 			} catch (err) {
@@ -145,6 +166,7 @@ export function usePartiturasViewModel(
 		notice,
 		saveFromCurrentWorkspace,
 		updatePartitura,
+		importLayouts,
 		applyPartitura,
 		deletePartitura,
 		clearFeedback,

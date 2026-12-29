@@ -37,6 +37,8 @@ export interface IPresetUseCases {
 	listPresets(state: AppState): readonly TerminalPreset[];
 	savePreset(state: AppState, input: SavePresetInput): { state: AppState; preset: TerminalPreset };
 	deletePreset(state: AppState, presetId: TerminalPresetId): AppState;
+	movePreset(state: AppState, presetId: TerminalPresetId, direction: "up" | "down"): AppState;
+	reorderPresets(state: AppState, orderedIds: readonly TerminalPresetId[]): AppState;
 	resetDefaultPresets(state: AppState): AppState;
 	listRoles(state: AppState, workspaceId: string): AgentRole[];
 	createRole(state: AppState, input: CreateRoleInput): { state: AppState; role: AgentRole };

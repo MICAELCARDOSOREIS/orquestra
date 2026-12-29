@@ -8,8 +8,9 @@ import {
 	GitCompareArrows,
 	RefreshCw,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FileTreeNode } from "../../../../../shared/types.ts";
+import { handleRovingKeyDown } from "../../../shared/ui-format.ts";
 import {
 	classifyDiffLine,
 	formatFileSize,
@@ -57,11 +58,16 @@ export function FileTreeCard({
 		useCases,
 	);
 
+	const previousRename = useRef(renameSignal ?? 0);
+	const cancelRenameRef = useRef(false);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
 
 	useEffect(() => {
-		if (renameSignal && renameSignal > 0) {
+		const nextSignal = renameSignal ?? 0;
+		if (nextSignal > previousRename.current) {
+			previousRename.current = nextSignal;
+			cancelRenameRef.current = false;
 			setTitleDraft(node.name);
 			setEditingTitle(true);
 		}
@@ -124,7 +130,7 @@ export function FileTreeCard({
 
 	return (
 		<section
-			className={`canvas-card ${selected ? "selected" : ""} ${connecting ? "connect-target" : ""}`}
+			className={`canvas-card file-tree-card ${selected ? "selected" : ""} ${connecting ? "connect-target" : ""}`}
 			aria-label={`Explorador ${node.name}`}
 			style={{
 				left: node.x,
@@ -132,7 +138,6 @@ export function FileTreeCard({
 				width: node.width,
 				height: node.height,
 				zIndex: node.zIndex,
-				background: "#171717",
 			}}
 			onPointerDown={(e) => {
 				e.stopPropagation();
@@ -153,19 +158,34 @@ export function FileTreeCard({
 					{editingTitle ? (
 						<input
 							type="text"
+							aria-label={`Renomear explorador ${node.name}`}
 							className="inline-title-input"
 							value={titleDraft}
 							autoFocus
+							spellCheck={false}
+							onPointerDown={(e) => e.stopPropagation()}
+							onFocus={(e) => {
+								cancelRenameRef.current = false;
+								e.currentTarget.select();
+							}}
 							onChange={(e) => setTitleDraft(e.target.value)}
 							onBlur={() => {
-								if (titleDraft.trim()) onUpdate({ name: titleDraft.trim() });
+								if (!cancelRenameRef.current && titleDraft.trim()) {
+									onUpdate({ name: titleDraft.trim() });
+								}
+								cancelRenameRef.current = false;
 								setEditingTitle(false);
 							}}
 							onKeyDown={(e) => {
+								e.stopPropagation();
 								if (e.key === "Enter") {
+									e.preventDefault();
 									if (titleDraft.trim()) onUpdate({ name: titleDraft.trim() });
+									cancelRenameRef.current = true;
 									setEditingTitle(false);
 								} else if (e.key === "Escape") {
+									e.preventDefault();
+									cancelRenameRef.current = true;
 									setEditingTitle(false);
 								}
 							}}
@@ -179,56 +199,40 @@ export function FileTreeCard({
 
 				<div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
 					<div
+						className="file-tree-tabs"
 						role="tablist"
 						aria-label="Abas do explorador"
-						style={{
-							display: "inline-flex",
-							background: "#232323",
-							borderRadius: 999,
-							padding: 2,
-							gap: 2,
-						}}
+						onKeyDown={(e) =>
+							handleRovingKeyDown(e, '[role="tab"]', {
+								onSelect: (el) => {
+									const id = el.dataset.tabId as "files" | "diff" | undefined;
+									if (id) vm.setActiveTab(id);
+								},
+							})
+						}
 					>
 						<button
+							data-tab-id="files"
 							type="button"
 							role="tab"
+							tabIndex={vm.activeTab === "files" ? 0 : -1}
 							aria-selected={vm.activeTab === "files"}
+							className="file-tree-tab"
 							onClick={() => vm.setActiveTab("files")}
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 4,
-								height: 20,
-								padding: "0 8px",
-								border: "none",
-								borderRadius: 999,
-								fontSize: 11,
-								background: vm.activeTab === "files" ? "#3b82f6" : "transparent",
-								color: vm.activeTab === "files" ? "#ffffff" : "var(--text-secondary)",
-							}}
 						>
-							<FileCode2 size={11} />
+							<FileCode2 size={11} aria-hidden="true" />
 							Arquivos
 						</button>
 						<button
+							data-tab-id="diff"
 							type="button"
 							role="tab"
+							tabIndex={vm.activeTab === "diff" ? 0 : -1}
 							aria-selected={vm.activeTab === "diff"}
+							className="file-tree-tab"
 							onClick={() => vm.setActiveTab("diff")}
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 4,
-								height: 20,
-								padding: "0 8px",
-								border: "none",
-								borderRadius: 999,
-								fontSize: 11,
-								background: vm.activeTab === "diff" ? "#3b82f6" : "transparent",
-								color: vm.activeTab === "diff" ? "#ffffff" : "var(--text-secondary)",
-							}}
 						>
-							<GitCompareArrows size={11} />
+							<GitCompareArrows size={11} aria-hidden="true" />
 							Git Diff
 						</button>
 					</div>
@@ -246,43 +250,15 @@ export function FileTreeCard({
 			</div>
 
 			{vm.error && (
-				<div
-					role="alert"
-					style={{
-						padding: "6px 10px",
-						background: "rgba(248, 113, 113, 0.14)",
-						borderBottom: "1px solid rgba(248, 113, 113, 0.35)",
-						color: "#fca5a5",
-						fontSize: 11.5,
-					}}
-				>
+				<div role="alert" className="file-tree-error">
 					{vm.error}
 				</div>
 			)}
 
 			{vm.activeTab === "files" ? (
-				<div
-					style={{
-						flex: 1,
-						minHeight: 0,
-						display: "flex",
-						flexDirection: "column",
-					}}
-				>
+				<div className="file-tree-pane">
 					{/* Barra de caminho */}
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: 6,
-							padding: "5px 8px",
-							background: "#1c1c1c",
-							borderBottom: "1px solid var(--border-subtle)",
-							fontFamily: "var(--font-mono)",
-							fontSize: 11,
-							color: "var(--text-secondary)",
-						}}
-					>
+					<div className="file-tree-bar">
 						<button
 							type="button"
 							className="card-mini-btn"
@@ -307,33 +283,19 @@ export function FileTreeCard({
 					</div>
 
 					{/* Split: árvore à esquerda + prévia à direita */}
-					<div
-						style={{
-							flex: 1,
-							minHeight: 0,
-							display: "grid",
-							gridTemplateColumns: "minmax(150px, 40%) 1fr",
-						}}
-					>
+					<div className="file-tree-split">
 						<div
-							style={{
-								borderRight: "1px solid var(--border-subtle)",
-								overflowY: "auto",
-								padding: 6,
-								background: "#1c1c1c",
-								display: "flex",
-								flexDirection: "column",
-								gap: 2,
-							}}
+							className="file-tree-list"
+							role="listbox"
+							aria-label="Arquivos e pastas"
+							onKeyDown={(e) =>
+								handleRovingKeyDown(e, "button.file-tree-entry", { orientation: "vertical" })
+							}
 						>
 							{vm.loadingDir ? (
-								<div style={{ padding: 10, fontSize: 12, color: "var(--text-muted)" }}>
-									Carregando arquivos...
-								</div>
+								<div className="file-tree-msg">Carregando arquivos...</div>
 							) : vm.entries.length === 0 ? (
-								<div style={{ padding: 10, fontSize: 12, color: "var(--text-muted)" }}>
-									Diretório vazio.
-								</div>
+								<div className="file-tree-msg">Diretório vazio.</div>
 							) : (
 								vm.entries.map((entry) => {
 									const isSelected = vm.selectedFile === entry.path;
@@ -341,26 +303,15 @@ export function FileTreeCard({
 										<button
 											key={entry.path}
 											type="button"
+											role="option"
+											aria-selected={isSelected}
+											className={`file-tree-entry ${isSelected ? "is-selected" : ""}`}
 											onClick={() => {
 												if (entry.isDirectory) {
 													void vm.openDirectory(entry.path);
 												} else {
 													void vm.selectFile(entry.path);
 												}
-											}}
-											style={{
-												display: "flex",
-												alignItems: "center",
-												justifyContent: "space-between",
-												gap: 6,
-												width: "100%",
-												padding: "5px 7px",
-												borderRadius: 6,
-												border: "none",
-												background: isSelected ? "rgba(59, 130, 246, 0.2)" : "transparent",
-												color: isSelected ? "#bfdbfe" : "#ececec",
-												textAlign: "left",
-												fontSize: 12,
 											}}
 										>
 											<span
@@ -372,11 +323,12 @@ export function FileTreeCard({
 												}}
 											>
 												{entry.isDirectory ? (
-													<Folder size={13} style={{ color: "#60a5fa", flexShrink: 0 }} />
+													<Folder size={13} style={{ color: "#60a5fa", flexShrink: 0 }} aria-hidden="true" />
 												) : (
 													<FileText
 														size={13}
 														style={{ color: "var(--text-muted)", flexShrink: 0 }}
+														aria-hidden="true"
 													/>
 												)}
 												<span
@@ -407,59 +359,21 @@ export function FileTreeCard({
 							)}
 						</div>
 
-						<div
-							style={{
-								minWidth: 0,
-								minHeight: 0,
-								display: "flex",
-								flexDirection: "column",
-								background: "#0f0f0f",
-							}}
-						>
+						<div className="file-tree-preview">
 							{vm.loadingFile ? (
-								<div style={{ padding: 12, fontSize: 12, color: "var(--text-muted)" }}>
-									Lendo arquivo...
-								</div>
+								<div className="file-tree-msg">Lendo arquivo...</div>
 							) : vm.snippet === null ? (
-								<div
-									style={{
-										padding: 16,
-										fontSize: 12,
-										color: "var(--text-muted)",
-									}}
-								>
+								<div className="file-tree-msg">
 									Selecione um arquivo na árvore para visualizar o conteúdo.
 								</div>
 							) : (
 								<>
 									{vm.snippetTruncated && (
-										<div
-											style={{
-												padding: "4px 10px",
-												background: "#232323",
-												borderBottom: "1px solid var(--border-subtle)",
-												fontSize: 11,
-												color: "#fbbf24",
-											}}
-										>
+										<div className="file-tree-trunc">
 											Prévia truncada para preservar memória.
 										</div>
 									)}
-									<pre
-										style={{
-											margin: 0,
-											padding: 10,
-											flex: 1,
-											overflow: "auto",
-											fontFamily: "var(--font-mono)",
-											fontSize: 11.5,
-											lineHeight: 1.5,
-											color: "#e5e5e5",
-											whiteSpace: "pre",
-										}}
-									>
-										{vm.snippet}
-									</pre>
+									<pre className="file-tree-code">{vm.snippet}</pre>
 								</>
 							)}
 						</div>
@@ -467,37 +381,10 @@ export function FileTreeCard({
 				</div>
 			) : (
 				/* Aba Git Diff */
-				<div
-					style={{
-						flex: 1,
-						minHeight: 0,
-						display: "flex",
-						flexDirection: "column",
-						background: "#0f0f0f",
-					}}
-				>
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							justifyContent: "space-between",
-							gap: 8,
-							padding: "6px 10px",
-							background: "#1c1c1c",
-							borderBottom: "1px solid var(--border-subtle)",
-							fontSize: 11.5,
-						}}
-					>
-						<span
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 5,
-								fontFamily: "var(--font-mono)",
-								color: "#93c5fd",
-							}}
-						>
-							<GitBranch size={12} />
+				<div className="file-tree-pane">
+					<div className="file-tree-diff-bar">
+						<span className="file-tree-branch">
+							<GitBranch size={12} aria-hidden="true" />
 							{vm.gitDiff?.branch || "—"}
 						</span>
 						<span style={{ color: "var(--text-muted)", fontSize: 11 }}>
@@ -506,31 +393,15 @@ export function FileTreeCard({
 					</div>
 
 					{vm.loadingDiff ? (
-						<div style={{ padding: 14, fontSize: 12, color: "var(--text-muted)" }}>
-							Consultando Git Diff...
-						</div>
+						<div className="file-tree-msg">Consultando Git Diff...</div>
 					) : !vm.gitDiff || (!vm.gitDiff.status.trim() && !vm.gitDiff.diff.trim()) ? (
-						<div style={{ padding: 18, fontSize: 12.5, color: "var(--text-secondary)" }}>
+						<div className="file-tree-msg" style={{ color: "var(--text-secondary)" }}>
 							Nenhuma alteração pendente neste diretório.
 						</div>
 					) : (
 						<div style={{ flex: 1, overflow: "auto", padding: 8 }}>
 							{vm.gitDiff.status.trim() && (
-								<pre
-									style={{
-										margin: "0 0 10px",
-										padding: 8,
-										borderRadius: 6,
-										background: "#1c1c1c",
-										border: "1px solid var(--border-subtle)",
-										fontFamily: "var(--font-mono)",
-										fontSize: 11,
-										color: "#d4d4d4",
-										whiteSpace: "pre-wrap",
-									}}
-								>
-									{vm.gitDiff.status.trim()}
-								</pre>
+								<pre className="file-tree-status">{vm.gitDiff.status.trim()}</pre>
 							)}
 
 							<div
@@ -542,35 +413,19 @@ export function FileTreeCard({
 							>
 								{diffLines.map((line, idx) => {
 									const kind = classifyDiffLine(line);
-									const bg =
+									const cls =
 										kind === "add"
-											? "rgba(52, 211, 153, 0.12)"
+											? "is-add"
 											: kind === "del"
-												? "rgba(248, 113, 113, 0.14)"
+												? "is-del"
 												: kind === "hunk"
-													? "rgba(59, 130, 246, 0.14)"
-													: "transparent";
-									const color =
-										kind === "add"
-											? "#86efac"
-											: kind === "del"
-												? "#fca5a5"
-												: kind === "hunk"
-													? "#93c5fd"
+													? "is-hunk"
 													: kind === "meta"
-														? "#a3a3a3"
-														: "#e5e5e5";
+														? "is-meta"
+														: "";
 
 									return (
-										<div
-											key={idx}
-											style={{
-												background: bg,
-												color,
-												padding: "0 6px",
-												whiteSpace: "pre",
-											}}
-										>
+										<div key={idx} className={`file-tree-diff-line ${cls}`}>
 											{line || " "}
 										</div>
 									);

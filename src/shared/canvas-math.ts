@@ -8,12 +8,28 @@ export const MIN_ZOOM = 0.25;
 export const MAX_ZOOM = 2.0;
 export const DEFAULT_NODE_WIDTH = 980;
 export const DEFAULT_NODE_HEIGHT = 600;
-export const DEFAULT_NOTE_WIDTH = 320;
-export const DEFAULT_NOTE_HEIGHT = 300;
+export const DEFAULT_NOTE_WIDTH = 560;
+export const DEFAULT_NOTE_HEIGHT = 420;
 export const DEFAULT_PORTAL_WIDTH = 920;
 export const DEFAULT_PORTAL_HEIGHT = 600;
 export const MIN_NODE_WIDTH = 260;
 export const MIN_NODE_HEIGHT = 180;
+export const PORTAL_HEADER_HEIGHT = 36;
+export const PORTAL_DEVICE_BAR_HEIGHT = 28;
+export const PORTAL_STACK_TABS_HEIGHT = 26;
+export const PORTAL_MIN_WIDTH = 320;
+export const PORTAL_MIN_VIEWPORT_HEIGHT = 240;
+
+export function getPortalChromeHeight(options: {
+	hasDeviceBar: boolean;
+	hasStackTabs: boolean;
+}): number {
+	return (
+		PORTAL_HEADER_HEIGHT +
+		(options.hasDeviceBar ? PORTAL_DEVICE_BAR_HEIGHT : 0) +
+		(options.hasStackTabs ? PORTAL_STACK_TABS_HEIGHT : 0)
+	);
+}
 
 export function clampZoom(zoom: number): number {
 	if (!Number.isFinite(zoom)) return 1;
@@ -105,24 +121,25 @@ export function findFreePosition(
 	const x = Math.round(center.x - width / 2);
 	const y = Math.round(center.y - height / 2);
 
-	const overlapsOrigin = (cx: number, cy: number): boolean =>
-		nodes.some((n) => Math.abs(n.x - cx) < 36 && Math.abs(n.y - cy) < 36);
+	const gap = 32;
+	const available = (px: number, py: number) => nodes.every(n =>
+		px + width + gap <= n.x || px >= n.x + n.width + gap ||
+		py + height + gap <= n.y || py >= n.y + n.height + gap
+	);
+	if (available(x, y)) return { x, y };
 
-	if (nodes.length > 0 && overlapsOrigin(x, y)) {
-		const rightmost = nodes.reduce((acc, n) => (n.x + n.width > acc.x + acc.width ? n : acc), nodes[0]!);
-		const besideX = Math.round(rightmost.x + rightmost.width + 44);
-		const besideY = Math.round(rightmost.y);
-		if (!overlapsOrigin(besideX, besideY)) {
-			return { x: besideX, y: besideY };
-		}
-		for (let step = 1; step <= 12; step++) {
-			const tx = x + step * 48;
-			const ty = y + step * 36;
-			if (!overlapsOrigin(tx, ty)) return { x: tx, y: ty };
-		}
-	}
-
-	return { x, y };
+	// Procura primeiro perto do centro e mantém os cabeçalhos acessíveis.
+	const options = nodes.flatMap(n => [
+		{ x: Math.ceil(n.x + n.width + gap), y },
+		{ x: Math.floor(n.x - width - gap), y },
+		{ x, y: Math.ceil(n.y + n.height + gap) },
+		{ x, y: Math.floor(n.y - height - gap) },
+	]);
+	const distance = (point: { x: number; y: number }) =>
+		Math.abs(point.x - x) / (width + gap) + Math.abs(point.y - y) / (height + gap);
+	options.sort((a,b) => distance(a) - distance(b));
+	// A posição à direita do último card sempre está livre.
+	return options.find(pos => available(pos.x, pos.y))!;
 }
 
 /**
@@ -171,16 +188,25 @@ export function computeEdgePath(
 	};
 }
 
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
- * Expande referências `@NomeDaNota` no texto do composer usando notas conectadas/do workspace.
+ * Expande referências `@NomeDaNota` no texto do composer usando notas conectadas/do workspace,
+ * exigindo fronteira de palavra para evitar falsos positivos (ex.: `@Plano` em `@PlanoB` ou `a@plano.com`).
  */
 export function expandNoteMentions(text: string, notes: readonly NoteNode[]): string {
 	if (!text.includes("@") || notes.length === 0) return text;
 	const attached: NoteNode[] = [];
-	const lower = text.toLowerCase();
 	for (const note of notes) {
-		const token = `@${note.name.toLowerCase()}`;
-		if (lower.includes(token) && note.content.trim()) {
+		const name = note.name.trim();
+		if (!name || !note.content.trim()) continue;
+		const pattern = new RegExp(
+			`(?<![\\p{L}\\p{N}_-])@${escapeRegExp(name)}(?![\\p{L}\\p{N}_-])`,
+			"iu",
+		);
+		if (pattern.test(text)) {
 			attached.push(note);
 		}
 	}

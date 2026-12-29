@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
 	NoteNode,
+	PtyProcessInfo,
 	PtyStartRequest,
 	PtyStartResponse,
 } from "../../../../../shared/types.ts";
@@ -41,6 +42,11 @@ const unconfiguredTerminalUseCases: ITerminalUseCases = {
 			"TerminalUseCases não configurado. Injete via parâmetro ou registre no container DI.",
 		);
 	},
+	listProcesses: async () => {
+		throw new InfrastructureError(
+			"TerminalUseCases não configurado. Injete via parâmetro ou registre no container DI.",
+		);
+	},
 	subscribeData: () => () => {},
 	subscribeStatus: () => () => {},
 	pickDirectory: async () => {
@@ -76,6 +82,7 @@ export interface TerminalSessionViewModel {
 	readonly resize: (cols: number, rows: number) => void;
 	readonly kill: () => Promise<void>;
 	readonly restart: (req: PtyStartRequest) => Promise<PtyStartResponse | null>;
+	readonly listProcesses: () => Promise<PtyProcessInfo[]>;
 	readonly pickDirectory: (defaultPath?: string) => Promise<string | null>;
 	readonly pickFiles: (defaultPath?: string) => Promise<string[]>;
 }
@@ -175,6 +182,11 @@ export function useTerminalSessionViewModel(
 		[useCases],
 	);
 
+	const listProcesses = useCallback(
+		() => useCases.listProcesses(nodeId),
+		[nodeId, useCases],
+	);
+
 	const pickDirectory = useCallback(
 		(defaultPath?: string) => useCases.pickDirectory(defaultPath),
 		[useCases],
@@ -193,6 +205,7 @@ export function useTerminalSessionViewModel(
 		resize,
 		kill,
 		restart,
+		listProcesses,
 		pickDirectory,
 		pickFiles,
 	};

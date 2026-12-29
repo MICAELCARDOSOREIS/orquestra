@@ -1,34 +1,88 @@
-import { Eye, FileText, Layers, Lock, Pencil, StickyNote, Unlock } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
+import { fontStyle, NoteFonts } from "../features/notes/view/NoteFonts.tsx";
+import { NoteMenu } from "../features/notes/view/NoteMenu.tsx";
+import { NoteTabs } from "../features/notes/view/NoteTabs.tsx";
+import "../features/notes/view/NoteCard.css";
+import { createPortal } from "react-dom";
+import {
+	Palette,
+	Bold,
+	Italic,
+	Strikethrough,
+	Code,
+	Hash,
+	ListChecks,
+	List,
+	Braces,
+	ImagePlus,
+	SquareM,
+	FileText,
+	AArrowUp,
+	Lock,
+	Minus,
+	Plus,
+} from "lucide-react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { DEFAULT_NOTE_WIDTH, MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
 import type { NoteNode } from "../../../shared/types.ts";
 
-const NOTE_PALETTE: readonly { hex: string; bg: string; header: string; label: string }[] = [
-	{ hex: "#facc15", bg: "#1f1e19", header: "#26241d", label: "Amarelo" },
-	{ hex: "#60a5fa", bg: "#171d26", header: "#1c2430", label: "Azul" },
-	{ hex: "#34d399", bg: "#16211d", header: "#1b2924", label: "Verde" },
-	{ hex: "#f472b6", bg: "#241921", header: "#2d1f29", label: "Rosa" },
-	{ hex: "#c084fc", bg: "#1f1a26", header: "#272030", label: "Roxo" },
-	{ hex: "#f97316", bg: "#241c17", header: "#2d231c", label: "Laranja" },
+const NOTE_PALETTE = [
+	{ hex: "#facc15", bg: "#fff9c4", label: "Amarelo" },
+	{ hex: "#f472b6", bg: "#f8bbd0", label: "Rosa" },
+	{ hex: "#60a5fa", bg: "#bbdefb", label: "Azul" },
+	{ hex: "#34d399", bg: "#c8e6c9", label: "Verde" },
+	{ hex: "#f97316", bg: "#ffe0b2", label: "Laranja" },
+	{ hex: "#c084fc", bg: "#e1bee7", label: "Roxo" },
+	{ hex: "#ffffff", bg: "#ffffff", label: "Branco" },
+	{ hex: "#272729", bg: "#272729", label: "Grafite" },
+	{ hex: "#37474f", bg: "#37474f", label: "Ardósia" },
+	{ hex: "#1a237e", bg: "#1a237e", label: "Índigo" },
 ];
+function notePalette(note: NoteNode) {
+	const hex = note.accent.toLowerCase();
+	return NOTE_PALETTE.find(p=>p.hex===hex) ?? {hex, bg:hex, label:"Personalizada"};
+}
+function ink(color:string) {
+	const channels = [1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255)
+		.map(c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+	const luminance=channels[0]!*.2126+channels[1]!*.7152+channels[2]!*.0722;
+	return luminance>.47 ? "#5d4037" : luminance>.179 ? "#181818" : "#ffffff";
+}
 
 interface NoteCardProps {
+	toolbar: HTMLDivElement | null;
 	node: NoteNode;
 	zoom: number;
 	selected: boolean;
 	connecting: boolean;
 	renameSignal?: number;
+	fitSignal?: number;
 	stackPeers?: readonly NoteNode[];
 	onSelectStackPeer?: (nodeId: string) => void;
-	onUnstack?: () => void;
 	onSyncLinkedFile?: (filePath: string, content: string) => Promise<{ ok: boolean; error?: string }>;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<NoteNode>) => void;
 }
 
 function renderInlineMarkdown(line: string): ReactNode[] {
-	const tokens = line.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g);
+	const tokens = line.split(
+		/(\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*\*\*[^*]+\*\*\*|~~[^~]+~~|`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g,
+	);
 	return tokens.map((tok, i) => {
+		const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(tok);
+		if (linkMatch) {
+			return (
+				<a
+					key={i}
+					href={linkMatch[2]}
+					target="_blank"
+					rel="noreferrer noopener"
+					className="md-link"
+					onClick={(e) => e.stopPropagation()}
+				>
+					{linkMatch[1]}
+				</a>
+			);
+		}
 		if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
 			return (
 				<code key={i} className="md-inline-code">
@@ -36,31 +90,66 @@ function renderInlineMarkdown(line: string): ReactNode[] {
 				</code>
 			);
 		}
+		if (tok.startsWith("***") && tok.endsWith("***") && tok.length > 6) {
+			return (
+				<strong key={i}>
+					<em>{tok.slice(3, -3)}</em>
+				</strong>
+			);
+		}
+		if (tok.startsWith("~~") && tok.endsWith("~~") && tok.length > 4)
+			return <s key={i}>{tok.slice(2, -2)}</s>;
 		if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
 			return <strong key={i}>{tok.slice(2, -2)}</strong>;
 		}
 		if (tok.startsWith("*") && tok.endsWith("*") && tok.length > 2) {
 			return <em key={i}>{tok.slice(1, -1)}</em>;
 		}
-		return <span key={i}>{tok}</span>;
+		return (
+			<span key={i}>
+				{tok.split(/(\/(?:home|usr|opt|tmp|mnt|var)\/[^\s,;)]+)/g).map((part, j) =>
+					j % 2 ? (
+						<span key={j} className="md-path">
+							{part}
+						</span>
+					) : (
+						part
+					),
+				)}
+			</span>
+		);
 	});
 }
 
 function MarkdownPreview({
+	onEdit,
 	content,
 	locked,
 	onToggleCheckbox,
 }: {
 	content: string;
 	locked: boolean;
+	onEdit: (line:number)=>void;
 	onToggleCheckbox: (lineIndex: number) => void;
 }) {
 	if (!content.trim()) {
-		return <div className="md-empty">Nota vazia. Clique no lápis para editar.</div>;
+		return (
+			<div
+				className="note-markdown-preview"
+				onDoubleClick={() => {
+					if (!locked) onEdit(0);
+				}}
+			>
+				<div className="md-empty" data-line={0}>
+					Nota vazia. Dê clique duplo ou desative o Markdown para editar.
+				</div>
+			</div>
+		);
 	}
 	const lines = content.split(/\r?\n/);
 	const blocks: ReactNode[] = [];
 	let inCode = false;
+	let codeStartLine = 0;
 	let codeBuf: string[] = [];
 
 	for (let i = 0; i < lines.length; i++) {
@@ -68,7 +157,7 @@ function MarkdownPreview({
 		if (line.trim().startsWith("```")) {
 			if (inCode) {
 				blocks.push(
-					<pre key={`code-${i}`} className="md-code-block">
+					<pre key={`code-${i}`} data-line={codeStartLine} className="md-code-block">
 						<code>{codeBuf.join("\n")}</code>
 					</pre>,
 				);
@@ -76,6 +165,7 @@ function MarkdownPreview({
 				inCode = false;
 			} else {
 				inCode = true;
+				codeStartLine = i;
 			}
 			continue;
 		}
@@ -84,11 +174,24 @@ function MarkdownPreview({
 			continue;
 		}
 
+		const image = /^!\[([^\]]*)\]\((data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+)\)$/.exec(line);
+		if (image) {
+			blocks.push(
+				<img key={i} data-line={i} alt={image[1]} src={image[2]} style={{ maxWidth: "100%" }} />,
+			);
+			continue;
+		}
+
+		if (/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) {
+			blocks.push(<hr key={i} data-line={i} className="md-hr" />);
+			continue;
+		}
+
 		const hMatch = /^(#{1,3})\s+(.*)$/.exec(line);
 		if (hMatch) {
 			const level = hMatch[1]!.length;
 			blocks.push(
-				<div key={i} className={`md-h${level}`}>
+				<div key={i} data-line={i} className={`md-h${level}`}>
 					{renderInlineMarkdown(hMatch[2]!)}
 				</div>,
 			);
@@ -99,15 +202,20 @@ function MarkdownPreview({
 		if (cbMatch) {
 			const checked = cbMatch[1]!.toLowerCase() === "x";
 			blocks.push(
-				<label key={i} className="md-checkbox-row">
-					<input
-						type="checkbox"
-						checked={checked}
-						disabled={locked}
-						onChange={() => onToggleCheckbox(i)}
-					/>
+				<label key={i} data-line={i} className="md-checkbox-row">
+					<input type="checkbox" checked={checked} disabled={locked} onChange={() => onToggleCheckbox(i)} />
 					<span className={checked ? "md-checked" : ""}>{renderInlineMarkdown(cbMatch[2]!)}</span>
 				</label>,
+			);
+			continue;
+		}
+
+		const olMatch = /^\s*(\d+)\.\s+(.*)$/.exec(line);
+		if (olMatch) {
+			blocks.push(
+				<div key={i} data-line={i} className="md-li md-ol">
+					{olMatch[1]}. {renderInlineMarkdown(olMatch[2]!)}
+				</div>,
 			);
 			continue;
 		}
@@ -115,7 +223,7 @@ function MarkdownPreview({
 		const liMatch = /^\s*[-*]\s+(.*)$/.exec(line);
 		if (liMatch) {
 			blocks.push(
-				<div key={i} className="md-li">
+				<div key={i} data-line={i} className="md-li">
 					• {renderInlineMarkdown(liMatch[1]!)}
 				</div>,
 			);
@@ -125,7 +233,7 @@ function MarkdownPreview({
 		const qMatch = /^>\s+(.*)$/.exec(line);
 		if (qMatch) {
 			blocks.push(
-				<blockquote key={i} className="md-quote">
+				<blockquote key={i} data-line={i} className="md-quote">
 					{renderInlineMarkdown(qMatch[1]!)}
 				</blockquote>,
 			);
@@ -133,12 +241,12 @@ function MarkdownPreview({
 		}
 
 		if (!line.trim()) {
-			blocks.push(<div key={i} style={{ height: 6 }} />);
+			blocks.push(<div key={i} data-line={i} className="md-gap" />);
 			continue;
 		}
 
 		blocks.push(
-			<p key={i} className="md-p">
+			<p key={i} data-line={i} className="md-p">
 				{renderInlineMarkdown(line)}
 			</p>,
 		);
@@ -146,32 +254,71 @@ function MarkdownPreview({
 
 	if (inCode && codeBuf.length > 0) {
 		blocks.push(
-			<pre key="code-tail" className="md-code-block">
+			<pre key="code-tail" data-line={codeStartLine} className="md-code-block">
 				<code>{codeBuf.join("\n")}</code>
 			</pre>,
 		);
 	}
 
-	return <div className="note-markdown-preview">{blocks}</div>;
+	return <div className="note-markdown-preview" onDoubleClick={e=>{
+		if(locked || (e.target as HTMLElement).closest("label,input,a")) return;
+		const row = (e.target as HTMLElement).closest<HTMLElement>("[data-line]");
+		onEdit(Number(row?.dataset.line ?? 0));
+	}}>{blocks}</div>;
 }
 
 export function NoteCard({
+	toolbar,
 	node,
 	zoom,
 	selected,
 	connecting,
 	renameSignal = 0,
+	fitSignal = 0,
 	stackPeers,
 	onSelectStackPeer,
-	onUnstack,
 	onSyncLinkedFile,
 	onSelect,
 	onUpdate,
 }: NoteCardProps) {
+	const paper = useRef<HTMLElement>(null);
+	const lastFit = useRef(fitSignal);
+	const fit = () => {
+		const card = paper.current;
+		const body = card?.querySelector<HTMLElement>(".note-textarea,.note-markdown-preview,.md-empty");
+		if (!card || !body) return;
+		const width = card.style.width;
+		const height = card.style.height;
+		card.style.width = DEFAULT_NOTE_WIDTH + "px";
+		card.style.height = "1px";
+		const measured = body.scrollHeight + 24;
+		card.style.width = width;
+		card.style.height = height;
+		onUpdate({width:DEFAULT_NOTE_WIDTH, height:Math.max(MIN_NODE_HEIGHT, Math.min(measured,1600))});
+	};
+	useEffect(()=>{
+		if (lastFit.current === fitSignal) return;
+		lastFit.current=fitSignal;
+		fit();
+	},[fitSignal]);
+	const previousRename = useRef(renameSignal);
+	const cancelRenameRef = useRef(false);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
-	const [preview, setPreview] = useState(false);
-	const [paletteOpen, setPaletteOpen] = useState(false);
+	const [preview, setPreview] = useState(() => {
+		const saved = localStorage.getItem("note-preview:" + node.id);
+		return saved === null ? /^#{1,3}\s|^[-*] \[.\] |\*\*.+\*\*/m.test(node.content) : saved === "true";
+	});
+	const switchPreview = (next: boolean) => {
+		setPreview(next);
+		localStorage.setItem("note-preview:" + node.id, String(next));
+	};
+
+	useEffect(()=>{
+		if (!selected && !preview && localStorage.getItem("note-preview:"+node.id)===null &&
+			/^#{1,3}\s|^[-*] \[.\] |\*\*.+\*\*/m.test(node.content)) setPreview(true);
+	},[selected,preview,node.content,node.id]);
+
 	const [syncStatus, setSyncStatus] = useState<"idle" | "saving" | "ok" | "error">("idle");
 	const lastSyncedRef = useRef<string>(node.content);
 
@@ -194,15 +341,14 @@ export function NoteCard({
 	}, [node.content, node.linkedFilePath, onSyncLinkedFile]);
 
 	useEffect(() => {
-		if (renameSignal > 0) {
+		if (renameSignal > previousRename.current) {
+			previousRename.current = renameSignal;
 			setTitleDraft(node.name);
 			setEditingTitle(true);
 		}
 	}, [renameSignal, node.name]);
 
-	const palette =
-		NOTE_PALETTE.find((p) => p.hex.toLowerCase() === (node.accent || "").toLowerCase()) ??
-		NOTE_PALETTE[0]!;
+	const palette = notePalette(node);
 
 	const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0 || editingTitle) return;
@@ -261,7 +407,7 @@ export function NoteCard({
 				?.replace(/^#+\s*/, "")
 				.trim();
 			if (firstLine) {
-				patch.name = firstLine.slice(0, 48);
+				patch.name = firstLine.replace(/^(\*\*?|~~|\x60)(.+)\1$/, "$2").slice(0, 48);
 			}
 		}
 		onUpdate(patch);
@@ -277,172 +423,285 @@ export function NoteCard({
 		onUpdate({ content: lines.join("\n") });
 	};
 
-	return (
-		<section
-			className={`canvas-card note-card ${selected ? "selected" : ""} ${connecting ? "connect-target" : ""}`}
-			aria-label={`Nota ${node.name}`}
-			style={{
-				left: node.x,
-				top: node.y,
-				width: node.width,
-				height: node.height,
-				zIndex: node.zIndex,
-				background: palette.bg,
-				borderColor: selected ? undefined : `${palette.hex}44`,
-			}}
-			onPointerDown={(e) => {
-				e.stopPropagation();
-				onSelect();
-			}}
-		>
-			{stackPeers && stackPeers.length > 1 && (
-				<div className="fichario-tabs" onPointerDown={(e) => e.stopPropagation()}>
-					<Layers size={11} style={{ opacity: 0.7, flexShrink: 0 }} />
-					<span className="fichario-name">{node.stackName}</span>
-					<div className="fichario-tab-list">
-						{stackPeers.map((peer) => (
-							<button
-								key={peer.id}
-								type="button"
-								className={`fichario-tab ${peer.id === node.id ? "active" : ""}`}
-								onClick={() => onSelectStackPeer?.(peer.id)}
-							>
-								{peer.name}
-							</button>
-						))}
-					</div>
-					{onUnstack && (
+	const editor = useRef<HTMLTextAreaElement>(null);
+	const imageInput = useRef<HTMLInputElement>(null);
+	const [size, setSize] = useState(Number(localStorage.getItem("note-size:" + node.id)) || 14);
+	const [font,setFont] = useState(()=>localStorage.getItem("note-family:"+node.id) ??
+		(localStorage.getItem("note-mono:"+node.id)==="false" ? "Adwaita Sans" : ""));
+	const [imageError, setImageError] = useState("");
+	const latest = useRef(node);
+	latest.current = node;
+	const format = (mark: string, line = false, image = "") => {
+		if (latest.current.locked) return;
+		const text = editor.current;
+		if (!text && preview && !image) {
+			switchPreview(false);
+			requestAnimationFrame(()=>editor.current?.focus());
+			return;
+		}
+		const value = latest.current.content;
+		let start = text?.selectionStart ?? value.length;
+		let end = text?.selectionEnd ?? start;
+		const block = mark === "~~~";
+		if (line || block) {
+			if (end > start && value[end - 1] === "\n") end--;
+			start = value.slice(0, start).lastIndexOf("\n") + 1;
+			const stop = value.indexOf("\n", end);
+			end = stop < 0 ? value.length : stop;
+		}
+		const selected = value.slice(start, end);
+		const prefix = block ? "\x60\x60\x60\n" : mark;
+		const suffix = block ? "\n\x60\x60\x60" : mark;
+		const lines = selected.split("\n");
+		const remove = lines.every((l) => l.startsWith(mark));
+		const italicInsideBold = mark === "*" && value.slice(Math.max(0, start - 2), start) === "**" &&
+			value.slice(end, end + 2) === "**" && value.slice(Math.max(0, start - 3), start) !== "***";
+		const wrapped = !image && !line && !italicInsideBold && start >= prefix.length &&
+			value.slice(start - prefix.length, start) === prefix &&
+			value.slice(end, end + suffix.length) === suffix;
+		if (wrapped) {
+			handleContentChange(value.slice(0, start - prefix.length) + selected + value.slice(end + suffix.length));
+			requestAnimationFrame(() => {
+				editor.current?.focus({ preventScroll: true });
+				editor.current?.setSelectionRange(start - prefix.length, end - prefix.length);
+			});
+			return;
+		}
+		const replacement =
+			image ||
+			(line
+				? lines.map((l) => (remove ? l.slice(mark.length) : mark + l)).join("\n")
+				: prefix + selected + suffix);
+		handleContentChange(value.slice(0, start) + replacement + value.slice(end));
+		switchPreview(false);
+		requestAnimationFrame(() => {
+			editor.current?.focus({ preventScroll: true });
+			const pos = start + replacement.length;
+			if (line && selected.length) editor.current?.setSelectionRange(start, pos);
+			else if (line || image) editor.current?.setSelectionRange(pos, pos);
+			else editor.current?.setSelectionRange(start + prefix.length, pos - suffix.length);
+		});
+	};
+	const changeSize = (delta: number) => {
+		const next = Math.min(24, Math.max(12, size + delta));
+		setSize(next);
+		localStorage.setItem("note-size:" + node.id, String(next));
+	};
+	const tools =
+		toolbar &&
+		createPortal(
+			<>
+				<NoteMenu label="Cor da nota" icon={<Palette size={16} />}>
+					{(close) => (
+						<div className="note-swatches">
+							{NOTE_PALETTE.map((c) => (
+								<button key={c.hex} type="button" role="menuitemradio" title={c.label}
+									aria-label={`Cor ${c.label}`} aria-checked={palette.hex === c.hex}
+									className={`color-dot-btn ${palette.hex === c.hex ? "active" : ""}`}
+									style={{ "--swatch-color": c.bg, background: c.bg, color: ink(c.bg) } as React.CSSProperties}
+									onClick={() => { onUpdate({ accent: c.hex }); close(); }} />
+							))}
+						<input type="color" aria-label="Cor personalizada da nota" value={palette.bg}
+								onChange={e=>onUpdate({accent:e.target.value})}/>
+						</div>
+					)}
+				</NoteMenu>
+				<span className="toolbar-divider" />
+				<NoteMenu label="Tamanho da letra" icon={<AArrowUp size={17} />}>
+					{() => (
+						<div className="note-size-row">
+							<button type="button" className="icon-btn" role="menuitem" disabled={size <= 12}
+								title="Diminuir tamanho da letra" aria-label="Diminuir tamanho da letra"
+								onClick={() => changeSize(-2)}><Minus size={14} /></button>
+							<span className="note-font-size-badge" role="status" aria-live="polite">{size}</span>
+							<button type="button" className="icon-btn" role="menuitem" disabled={size >= 24}
+								title="Aumentar tamanho da letra" aria-label="Aumentar tamanho da letra"
+								onClick={() => changeSize(2)}><Plus size={14} /></button>
+						</div>
+					)}
+				</NoteMenu>
+				<NoteFonts font={font} change={name=>{
+					setFont(name);
+					localStorage.setItem("note-family:"+node.id,name);
+				}}/>
+				<span className="toolbar-divider" />
+				{(
+					[
+						["Negrito", Bold, "**", false],
+						["Itálico", Italic, "*", false],
+						["Tachado", Strikethrough, "~~", false],
+						["Código em linha", Code, "\x60", false],
+						["Título", Hash, "# ", true],
+						["Lista de tarefas", ListChecks, "- [ ] ", true],
+						["Lista", List, "- ", true],
+						["Bloco de código", Braces, "~~~", false],
+					] as const
+				).map(([label, Icon, mark, line]) => (
+					<Fragment key={label}>
+						{mark === "- [ ] " && <span className="toolbar-divider" />}
 						<button
 							type="button"
-							className="card-mini-btn"
-							title="Retirar esta nota do fichário"
-							onClick={onUnstack}
+							disabled={node.locked}
+							className="icon-btn"
+							title={label}
+							aria-label={label}
+							onMouseDown={(e) => e.preventDefault()}
+							onClick={() => format(mark, line)}
 						>
-							×
+							<Icon size={16} />
 						</button>
-					)}
-				</div>
-			)}
-
-			<div
-				className="card-header"
-				style={{ background: palette.header }}
-				onPointerDown={handleHeaderPointerDown}
-				onDoubleClick={() => {
-					setTitleDraft(node.name);
-					setEditingTitle(true);
+					</Fragment>
+				))}
+				<button
+					type="button"
+					disabled={node.locked}
+					className="icon-btn"
+					title="Inserir imagem"
+					aria-label="Inserir imagem"
+					onClick={() => imageInput.current?.click()}
+				>
+					<ImagePlus size={17} />
+				</button>
+				<input
+					hidden
+					type="file"
+					accept="image/png,image/jpeg,image/webp"
+					ref={imageInput}
+					onChange={(e) => {
+						const file = e.target.files?.[0];
+						e.target.value = "";
+						if (!file) return;
+						if (file.size > 256 * 1024 || !/^image\/(png|jpeg|webp)$/.test(file.type)) {
+							setImageError("Use PNG, JPEG ou WebP de até 256 KB.");
+							return;
+						}
+						setImageError("");
+						const reader = new FileReader();
+						reader.onload = () => format("", false, "\n![Imagem](" + reader.result + ")\n");
+						reader.onerror = () => setImageError("Falha ao ler imagem.");
+						reader.readAsDataURL(file);
+					}}
+				/>
+				<button
+					type="button"
+					className={"icon-btn " + (preview ? "active" : "")}
+					title="Alternar Markdown"
+					aria-label="Alternar Markdown"
+					aria-pressed={preview}
+					onClick={() => switchPreview(!preview)}
+				>
+					<SquareM size={17} />
+				</button>
+			</>,
+			toolbar,
+		);
+	return (
+		<>
+			{tools}
+			<section
+				ref={paper}
+				className={`canvas-card note-card paper-note ${selected ? "selected" : ""} ${connecting ? "connect-target" : ""}`}
+				aria-label={`Nota ${node.name}`}
+				style={{
+					left: node.x,
+					top: node.y,
+					width: node.width,
+					height: node.height,
+					zIndex: node.zIndex,
+					background: palette.bg,
+					fontSize: size,
+					fontFamily: fontStyle(font),
+					color:ink(palette.bg),
+					borderColor: selected ? undefined : `${palette.hex}44`,
+				}}
+				onPointerDown={(e) => {
+					e.stopPropagation();
+					onSelect();
 				}}
 			>
-				<div className="card-title-group">
-					<button
-						type="button"
-						className="card-mini-btn"
-						title="Trocar cor da nota"
-						onClick={(e) => {
-							e.stopPropagation();
-							setPaletteOpen((v) => !v);
+				{stackPeers && stackPeers.length > 1 && onSelectStackPeer && (
+					<NoteTabs active={node} peers={stackPeers} onSelect={onSelectStackPeer}
+						background={(peer) => notePalette(peer).bg} foreground={peer=>ink(notePalette(peer).bg)} />
+				)}
+
+				<div className="card-header note-grip" onPointerDown={handleHeaderPointerDown}
+					title={node.name} onDoubleClick={() => {
+						cancelRenameRef.current = false;
+						setTitleDraft(node.name);
+						setEditingTitle(true);
+					}}>
+					{editingTitle && <input type="text" aria-label={`Renomear nota ${node.name}`}
+						className="inline-title-input" value={titleDraft} autoFocus spellCheck={false}
+						onPointerDown={(e) => e.stopPropagation()}
+						onFocus={(e) => {
+							cancelRenameRef.current = false;
+							e.currentTarget.select();
 						}}
-					>
-						<StickyNote size={13} style={{ color: palette.hex, flexShrink: 0 }} />
-					</button>
-					{editingTitle ? (
-						<input
-							type="text"
-							className="inline-title-input"
-							value={titleDraft}
-							autoFocus
-							onChange={(e) => setTitleDraft(e.target.value)}
-							onBlur={() => {
-								if (titleDraft.trim()) {
-									onUpdate({ name: titleDraft.trim(), pinnedName: true });
-								}
+						onChange={e=>setTitleDraft(e.target.value)}
+						onBlur={()=>{
+							if (!cancelRenameRef.current && titleDraft.trim()) {
+								onUpdate({name:titleDraft.trim(),pinnedName:true});
+							}
+							cancelRenameRef.current = false;
+							setEditingTitle(false);
+						}}
+						onKeyDown={e=>{
+							e.stopPropagation();
+							if(e.key==="Enter") {
+								e.preventDefault();
+								e.currentTarget.blur();
+							}
+							if(e.key==="Escape") {
+								e.preventDefault();
+								cancelRenameRef.current = true;
 								setEditingTitle(false);
-							}}
-							onKeyDown={(e) => {
-								if (e.key === "Enter") {
-									if (titleDraft.trim()) {
-										onUpdate({ name: titleDraft.trim(), pinnedName: true });
-									}
-									setEditingTitle(false);
-								} else if (e.key === "Escape") {
-									setEditingTitle(false);
+							}
+						}}/>}
+					{!editingTitle && node.linkedFilePath && <span title={node.linkedFilePath} className="note-link-status">
+						<FileText size={11}/>{syncStatus==="saving"?"Salvando…":syncStatus==="error"?"Erro ao salvar":""}
+					</span>}
+					{node.locked && <Lock size={12} aria-label="Conteúdo bloqueado"/>}
+				</div>
+
+				{imageError && (
+					<div role="alert" className="orq-alert orq-alert-error" style={{ margin: "6px 8px 0" }}>
+						<span className="orq-alert-text">{imageError}</span>
+					</div>
+				)}
+				{preview ? (
+					<MarkdownPreview
+						onEdit={line=>{
+							switchPreview(false);
+							const offset=node.content.split("\n").slice(0,line).reduce((n,t)=>n+t.length+1,0);
+							requestAnimationFrame(()=>{editor.current?.focus({preventScroll:true});editor.current?.setSelectionRange(offset,offset);});
+						}}
+						content={node.content}
+						locked={node.locked}
+						onToggleCheckbox={handleToggleCheckbox}
+					/>
+				) : (
+					<textarea
+						ref={editor}
+						aria-label="Conteúdo da nota"
+						className="note-textarea"
+						spellCheck={false}
+						onKeyDown={e=>{
+							if (e.ctrlKey || e.metaKey) {
+								const mark = ({b:"**",i:"*"} as Record<string,string>)[e.key.toLowerCase()];
+								if (mark) {
+									e.preventDefault(); e.stopPropagation(); format(mark);
 								}
-							}}
-						/>
-					) : (
-						<span className="card-title" title="Clique duplo para fixar nome">
-							{node.name}
-						</span>
-					)}
-					{node.linkedFilePath && (
-						<span className="card-status-chip" title={`Vinculado a ${node.linkedFilePath}`}>
-							<FileText size={10} />{" "}
-							{syncStatus === "saving"
-								? "salvando…"
-								: syncStatus === "error"
-									? "erro sync"
-									: "arquivo"}
-						</span>
-					)}
-				</div>
+							}
+						}}
+						placeholder="Escreva uma nota…"
+						value={node.content}
+						readOnly={node.locked}
+						onChange={(e) => handleContentChange(e.target.value)}
+					/>
+				)}
 
-				<div style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
-					<button
-						type="button"
-						className={`card-mini-btn ${preview ? "active" : ""}`}
-						title={preview ? "Voltar para edição" : "Visualizar Markdown"}
-						aria-label={preview ? "Editar nota" : "Visualizar Markdown"}
-						onClick={() => setPreview((v) => !v)}
-					>
-						{preview ? <Pencil size={12} /> : <Eye size={12} />}
-					</button>
-					<button
-						type="button"
-						className="card-mini-btn"
-						title={node.locked ? "Desbloquear edição" : "Travar nota (somente leitura)"}
-						aria-label={node.locked ? "Desbloquear nota" : "Travar nota"}
-						onClick={() => onUpdate({ locked: !node.locked })}
-					>
-						{node.locked ? <Lock size={12} /> : <Unlock size={12} />}
-					</button>
-				</div>
-			</div>
-
-			{paletteOpen && (
-				<div className="note-palette-bar" onPointerDown={(e) => e.stopPropagation()}>
-					{NOTE_PALETTE.map((c) => (
-						<button
-							key={c.hex}
-							type="button"
-							className={`color-dot-btn ${palette.hex === c.hex ? "active" : ""}`}
-							style={{ background: c.hex }}
-							title={c.label}
-							onClick={() => {
-								onUpdate({ accent: c.hex });
-								setPaletteOpen(false);
-							}}
-						/>
-					))}
-				</div>
-			)}
-
-			{preview ? (
-				<MarkdownPreview
-					content={node.content}
-					locked={node.locked}
-					onToggleCheckbox={handleToggleCheckbox}
-				/>
-			) : (
-				<textarea
-					className="note-textarea"
-					placeholder="Escreva notas em Markdown... Cite com @NomeDaNota no composer de um terminal."
-					value={node.content}
-					readOnly={node.locked}
-					onChange={(e) => handleContentChange(e.target.value)}
-				/>
-			)}
-
-			<div className="resize-handle" onPointerDown={handleResizePointerDown} />
-		</section>
+				<div className="resize-handle" title="Arraste para redimensionar ou clique duas vezes para ajustar ao conteúdo" onDoubleClick={fit} onPointerDown={handleResizePointerDown} />
+			</section>
+		</>
 	);
 }

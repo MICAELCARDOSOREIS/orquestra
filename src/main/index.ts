@@ -1,9 +1,16 @@
+import { execFile } from "node:child_process";
+import { registerStorage } from "./storage.ts";
+import { registerProviders } from "./providers.ts";
+import { desktop } from "./desktop.ts";
+import { registerBackups } from "./backups.ts";
+import { spawn as launchEditor } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
+import { moveNote } from "./move-note.ts";
 import path from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Notification, session, webContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, session, shell, webContents } from "electron";
 import * as pty from "node-pty";
 import type {
 	AgentRole,
@@ -13,7 +20,7 @@ import type {
 	PtyStartRequest,
 	TerminalNode,
 } from "../shared/types.ts";
-import { androidKey, androidScreenshot } from "./android-portal.ts";
+import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
@@ -24,6 +31,9 @@ import { WorkspaceStore } from "./store.ts";
 
 let mainWindow: BrowserWindow | null = null;
 
+const NOTE_EXT_RE = /\.(md|txt|markdown)$/i;
+const SAFE_PROXY_HOST_LIST_RE = /^[a-zA-Z0-9.,*:\-_<>[\]/\s]+$/;
+
 function isAllowedWebviewUrl(rawUrl: string): boolean {
 	try {
 		const parsed = new URL(rawUrl);
@@ -31,6 +41,74 @@ function isAllowedWebviewUrl(rawUrl: string): boolean {
 	} catch {
 		return false;
 	}
+}
+
+function isLoopbackDevUrl(rawUrl: string): boolean {
+	try {
+		const parsed = new URL(rawUrl);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+		const host = parsed.hostname.toLowerCase();
+		return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+	} catch {
+		return false;
+	}
+}
+
+export function isValidProxyUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed || /[\s;,\x00-\x1f\x7f]/.test(trimmed)) return false;
+	try {
+		const parsed = new URL(trimmed);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:" && parsed.protocol !== "socks5:") {
+			return false;
+		}
+		if (!parsed.hostname || !parsed.port) return false;
+		const port = Number(parsed.port);
+		if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+		// Nunca permite senha/credenciais embutidas na URL de proxy.
+		if (parsed.username || parsed.password) return false;
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+export function buildChromiumProxyConfig(
+	node: Pick<PortalNode, "proxy" | "proxyBypass" | "proxyOnly" | "proxyAllowDirect">,
+): { proxyRules: string; proxyBypassRules: string } | null {
+	if (!node.proxy || !isValidProxyUrl(node.proxy)) return null;
+	const cleanProxy = node.proxy.trim();
+	const proxyOnly = node.proxyOnly?.trim();
+	if (proxyOnly && SAFE_PROXY_HOST_LIST_RE.test(proxyOnly)) {
+		const hosts = proxyOnly
+			.split(",")
+			.map((h) => h.trim())
+			.filter(Boolean);
+		if (hosts.length > 0) {
+			return {
+				proxyRules: cleanProxy,
+				proxyBypassRules: ["*", ...hosts.map((h) => `-${h}`)].join(","),
+			};
+		}
+	}
+	const proxyRules = node.proxyAllowDirect ? `${cleanProxy},direct://` : cleanProxy;
+	const rawBypass = node.proxyBypass?.trim();
+	const proxyBypassRules =
+		rawBypass && SAFE_PROXY_HOST_LIST_RE.test(rawBypass) ? rawBypass : "<local>";
+	return { proxyRules, proxyBypassRules };
+}
+
+function getGlobalSkillRoots(): string[] {
+	const home = os.homedir();
+	return [
+		path.join(home, ".agents", "skills"),
+		path.join(home, ".claude", "skills"),
+		path.join(home, ".gemini", "config", "skills"),
+	];
+}
+
+function getReadAllowedRoots(state: AppState): string[] {
+	return [...new Set([...getAllowedRoots(state), ...getGlobalSkillRoots()])];
 }
 
 function sendNotification(title: string, body: string): void {
@@ -111,10 +189,15 @@ function createWindow(): BrowserWindow {
 		}
 	});
 
-	win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+	win.webContents.setWindowOpenHandler(({ url }) => {
+		if (isAllowedWebviewUrl(url)) {
+			void shell.openExternal(url).catch(() => {});
+		}
+		return { action: "deny" };
+	});
 
 	const devUrl = process.env.ORQUESTRA_DEV_URL;
-	if (devUrl) {
+	if (devUrl && isLoopbackDevUrl(devUrl)) {
 		void win.loadURL(devUrl);
 	} else {
 		void win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
@@ -128,50 +211,127 @@ function createWindow(): BrowserWindow {
 }
 
 void app.whenReady().then(async () => {
-	const stateFile = path.join(app.getPath("userData"), "orquestra-state.json");
+	const isAuthorizedSender = (
+		event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
+	): boolean =>
+		Boolean(
+			mainWindow &&
+				!mainWindow.isDestroyed() &&
+				event.sender === mainWindow.webContents &&
+				event.senderFrame === event.sender.mainFrame,
+		);
+	const assertAuthorizedSender = (
+		event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent,
+	): void => {
+		if (!isAuthorizedSender(event)) {
+			throw new Error("Janela ou frame inválido.");
+		}
+	};
+
+	const system = desktop();
+	const storageDir = registerStorage(isAuthorizedSender);
+	const stateFile = path.join(storageDir, "orquestra-state.json");
 	const store = new WorkspaceStore(stateFile, os.homedir());
 	let cachedState: AppState = await store.load();
 	const appliedProxies = new Map<string, string>();
 	// Credenciais HTTP 407 mantidas SOMENTE em memória (nunca persistidas nem logadas)
 	const proxyAuthMap = new Map<string, { username: string; password: string }>();
+	const proxyAuthAttempts = new Map<string, { count: number; resetAt: number }>();
 	const partitionBySession = new WeakMap<Electron.Session, string>();
 
 	app.on("login", (event, wc, _details, authInfo, callback) => {
 		if (!authInfo.isProxy) return;
 		const partition = partitionBySession.get(wc.session);
 		const creds = partition ? proxyAuthMap.get(partition) : undefined;
-		if (!creds) return;
+		if (!creds || !partition) return;
 		event.preventDefault();
+		const attemptKey = `${partition}|${authInfo.host}:${authInfo.port}`;
+		const now = Date.now();
+		const prev = proxyAuthAttempts.get(attemptKey);
+		const nextCount = prev && prev.resetAt > now ? prev.count + 1 : 1;
+		proxyAuthAttempts.set(attemptKey, { count: nextCount, resetAt: now + 10_000 });
+		// Evita loop infinito de 407 caso a credencial de proxy esteja incorreta.
+		if (nextCount > 3) {
+			callback();
+			return;
+		}
 		callback(creds.username, creds.password);
 	});
 
 	const applyPortalProxies = async (state: AppState): Promise<void> => {
+		const activeProxyPartitions = new Set<string>();
 		for (const ws of state.workspaces) {
 			for (const node of ws.nodes) {
-				if (node.kind !== "portal" || !node.proxy) continue;
+				if (node.kind !== "portal") continue;
 				const partition = node.partition || `persist:orquestra-portal-${node.id}`;
-				const rules = node.proxyAllowDirect ? `${node.proxy},direct://` : node.proxy;
-				const bypass = node.proxyBypass || "<local>";
-				const key = `${rules}|${bypass}`;
+				try {
+					const sess = session.fromPartition(partition);
+					partitionBySession.set(sess, partition);
+				} catch {
+					continue;
+				}
+				const cfg = buildChromiumProxyConfig(node);
+				if (!cfg) continue;
+				activeProxyPartitions.add(partition);
+				const key = `${cfg.proxyRules}|${cfg.proxyBypassRules}`;
 				if (appliedProxies.get(partition) === key) continue;
 				appliedProxies.set(partition, key);
 				try {
 					const sess = session.fromPartition(partition);
-					partitionBySession.set(sess, partition);
-					await sess.setProxy({ proxyRules: rules, proxyBypassRules: bypass });
+					await sess.setProxy(cfg);
 				} catch {
 					// Proxy inválido não derruba o app
 				}
 			}
 		}
+
+		// Revoga proxy em sessões cujos portais tiveram proxy removido ou foram fechados.
+		for (const partition of [...appliedProxies.keys()]) {
+			if (activeProxyPartitions.has(partition)) continue;
+			appliedProxies.delete(partition);
+			proxyAuthMap.delete(partition);
+			for (const key of [...proxyAuthAttempts.keys()]) {
+				if (key.startsWith(`${partition}|`)) proxyAuthAttempts.delete(key);
+			}
+			try {
+				const sess = session.fromPartition(partition);
+				await sess.setProxy({ mode: "direct" });
+			} catch {
+				// ignora falha ao resetar proxy
+			}
+		}
 	};
 
-	let saveQueue: Promise<AppState> = Promise.resolve(cachedState);
+	let saveQueue: Promise<unknown> = Promise.resolve();
 	const getState = (): AppState => structuredClone(cachedState);
 	const saveAndBroadcast = (nextState: AppState, broadcast = true): Promise<AppState> => {
 		const task = saveQueue.then(async () => {
 			const nextRevision = Math.max(cachedState.revision ?? 1, nextState.revision ?? 1) + 1;
+			const previous = cachedState;
 			cachedState = await store.save({ ...nextState, revision: nextRevision });
+			system.notify(previous, cachedState);
+			void applyPortalProxies(cachedState);
+			if (broadcast && mainWindow && !mainWindow.isDestroyed()) {
+				mainWindow.webContents.send("state:changed", cachedState);
+			}
+			return cachedState;
+		});
+		saveQueue = task.catch(() => cachedState);
+		return task;
+	};
+
+	const mutateState = (
+		updater: (draft: AppState) => AppState | void,
+		broadcast = true,
+	): Promise<AppState> => {
+		const task = saveQueue.then(async () => {
+			const draft = structuredClone(cachedState);
+			const returned = updater(draft);
+			const nextState = returned ?? draft;
+			const nextRevision = (cachedState.revision ?? 1) + 1;
+			const previous = cachedState;
+			cachedState = await store.save({ ...nextState, revision: nextRevision });
+			system.notify(previous, cachedState);
 			void applyPortalProxies(cachedState);
 			if (broadcast && mainWindow && !mainWindow.isDestroyed()) {
 				mainWindow.webContents.send("state:changed", cachedState);
@@ -215,6 +375,18 @@ void app.whenReady().then(async () => {
 				if (mainWindow && !mainWindow.isDestroyed()) {
 					mainWindow.webContents.send("pty:status", ev);
 				}
+			},
+			onSessionId: ({ nodeId, workspaceId, sessionId }) => {
+				if (!SAFE_SESSION_ID_RE.test(sessionId)) return;
+				void mutateState((draft) => {
+					const ws = draft.workspaces.find((w) => w.id === workspaceId);
+					const node = ws?.nodes.find(
+						(n): n is TerminalNode => n.id === nodeId && n.kind === "terminal",
+					);
+					if (node && node.lastSessionId !== sessionId) {
+						node.lastSessionId = sessionId;
+					}
+				}, true);
 			},
 		},
 	);
@@ -267,9 +439,9 @@ void app.whenReady().then(async () => {
 		const effectiveCommand = buildResumeCommand(
 			node?.preset ?? "",
 			req.command ?? node?.command ?? "",
-			node?.lastSessionId,
+			system.restore ? node?.lastSessionId : undefined,
 		);
-		if (node?.lastSessionId && SAFE_SESSION_ID_RE.test(node.lastSessionId)) {
+		if (system.restore && node?.lastSessionId && SAFE_SESSION_ID_RE.test(node.lastSessionId)) {
 			extraEnv.ORQUESTRA_SESSION_ID = node.lastSessionId;
 		}
 
@@ -301,13 +473,14 @@ void app.whenReady().then(async () => {
 				rows: 32,
 			});
 			if (res.ok && floor?.unloaded) {
-				const next = getState();
-				const targetWs = next.workspaces.find((w) => w.id === ws.id);
-				const targetFloor = targetWs?.floors.find((f) => f.id === floor.id);
-				if (targetFloor) {
-					targetFloor.unloaded = false;
-					await saveAndBroadcast(next, true);
-				}
+				await mutateState((draft) => {
+					const targetWs = draft.workspaces.find((w) => w.id === ws.id);
+					const targetFloor = targetWs?.floors.find((f) => f.id === floor.id);
+					if (targetFloor) {
+						targetFloor.unloaded = false;
+						targetFloor.asleepReason = undefined;
+					}
+				}, true);
 			}
 			return res.ok;
 		}
@@ -323,12 +496,21 @@ void app.whenReady().then(async () => {
 		}
 	>();
 
-	ipcMain.on("portal:command-result", (_ev, res: PortalCommandResponse) => {
+	const rejectAllPendingPortalCmds = (reason: string): void => {
+		for (const [reqId, pending] of [...pendingPortalCmds.entries()]) {
+			clearTimeout(pending.timer);
+			pendingPortalCmds.delete(reqId);
+			pending.resolve({ ok: false, error: reason });
+		}
+	};
+
+	ipcMain.on("portal:command-result", (ev, res: PortalCommandResponse) => {
+		if (!isAuthorizedSender(ev) || !res || typeof res.requestId !== "string") return;
 		const pending = pendingPortalCmds.get(res.requestId);
 		if (!pending) return;
 		clearTimeout(pending.timer);
 		pendingPortalCmds.delete(res.requestId);
-		pending.resolve({ ok: res.ok, data: res.data, error: res.error });
+		pending.resolve({ ok: Boolean(res.ok), data: res.data, error: res.error });
 	});
 
 	const executePortalCommand = async (
@@ -336,24 +518,48 @@ void app.whenReady().then(async () => {
 		verb: string,
 		args: Record<string, unknown>,
 	): Promise<{ ok: boolean; data?: unknown; error?: string }> => {
+		const portalOwnerWs = cachedState.workspaces.find((w) =>
+			w.nodes.some((n) => n.id === nodeId && n.kind === "portal"),
+		);
+		const portalNode = portalOwnerWs?.nodes.find(
+			(n): n is PortalNode => n.id === nodeId && n.kind === "portal",
+		);
+		if (
+			portalOwnerWs &&
+			portalNode &&
+			(portalOwnerWs.id !== cachedState.activeWorkspaceId ||
+				(portalNode.floorId && portalNode.floorId !== portalOwnerWs.activeFloorId))
+		) {
+			return {
+				ok: false,
+				error: "Portal não está montado no workspace/floor ativo no momento.",
+			};
+		}
+
 		// Upload Web real via Chrome DevTools Protocol (DOM.setFileInputFiles)
 		if (verb === "upload") {
 			const rawArgs = Array.isArray(args.args) ? args.args : [];
 			const selector = String(args.selector ?? rawArgs[0] ?? "input[type='file']");
-			const rawFile = String(args.value ?? args.file ?? rawArgs[1] ?? "");
-			if (rawFile) {
+			const rawFiles =
+				rawArgs.length > 1
+					? rawArgs.slice(1).map(String)
+					: [String(args.value ?? args.file ?? "")].filter(Boolean);
+			if (rawFiles.length > 0 && !selector.startsWith("@e")) {
 				try {
-					const safeFile = await assertInsideAllowedRoots(rawFile, getAllowedRoots(cachedState));
-					const portalNode = cachedState.workspaces
-						.flatMap((w) => w.nodes)
-						.find((n): n is PortalNode => n.id === nodeId && n.kind === "portal");
+					const allowedRoots = getAllowedRoots(cachedState);
+					const safeFiles = await Promise.all(
+						rawFiles.map((f) => assertInsideAllowedRoots(f, allowedRoots)),
+					);
 					const targetPartition = portalNode
 						? portalNode.partition || `persist:orquestra-portal-${portalNode.id}`
 						: undefined;
 					const targetSess = targetPartition ? session.fromPartition(targetPartition) : undefined;
-					const wv = webContents
+					const candidates = webContents
 						.getAllWebContents()
-						.find((wc) => wc.getType() === "webview" && (!targetSess || wc.session === targetSess));
+						.filter((wc) => wc.getType() === "webview" && (!targetSess || wc.session === targetSess));
+					const wv =
+						(portalNode ? candidates.find((wc) => wc.getURL() === portalNode.url) : undefined) ??
+						candidates[0];
 					if (wv && !wv.isDestroyed()) {
 						wv.debugger.attach("1.3");
 						try {
@@ -368,9 +574,9 @@ void app.whenReady().then(async () => {
 								if (query.nodeId) {
 									await wv.debugger.sendCommand("DOM.setFileInputFiles", {
 										nodeId: query.nodeId,
-										files: [safeFile],
+										files: safeFiles,
 									});
-									return { ok: true, data: { selector, file: safeFile, method: "cdp" } };
+									return { ok: true, data: { selector, files: safeFiles, file: safeFiles[0], method: "cdp" } };
 								}
 							}
 						} finally {
@@ -405,47 +611,58 @@ void app.whenReady().then(async () => {
 	app.on("web-contents-created", (_event, contents) => {
 		if (contents.getType() !== "webview") return;
 		contents.session.setPermissionRequestHandler((_wc, permission, callback) => {
-			callback(permission === "clipboard-read" || permission === "notifications");
+			// Nunca auto-aprovar clipboard-read para páginas externas em webviews.
+			callback(permission === "notifications");
 		});
 		contents.setWindowOpenHandler(({ url }) => {
 			if (isAllowedWebviewUrl(url)) {
 				const parentUrl = contents.getURL();
-				const next = getState();
-				const ws =
-					next.workspaces.find((w) => w.id === next.activeWorkspaceId) ?? next.workspaces[0];
-				if (ws) {
-					const parent =
-						ws.nodes.find(
-							(n): n is PortalNode => n.kind === "portal" && n.url === parentUrl,
-						) ??
-						ws.nodes.find(
-							(n): n is PortalNode =>
-								n.kind === "portal" && (!n.floorId || n.floorId === ws.activeFloorId),
-						);
-					const stackName = parent?.stackName || parent?.name || "Portais";
-					if (parent && !parent.stackName) {
+				const ownerPartition = partitionBySession.get(contents.session);
+				void mutateState((draft) => {
+					// Localiza o portal pai exclusivamente pela session/partition correspondente.
+					let targetWs: (typeof draft.workspaces)[number] | undefined;
+					let parent: PortalNode | undefined;
+					for (const ws of draft.workspaces) {
+						const matches = ws.nodes.filter((n): n is PortalNode => {
+							if (n.kind !== "portal") return false;
+							const part = n.partition || `persist:orquestra-portal-${n.id}`;
+							if (ownerPartition) return part === ownerPartition;
+							try {
+								return session.fromPartition(part) === contents.session;
+							} catch {
+								return false;
+							}
+						});
+						if (matches.length > 0) {
+							targetWs = ws;
+							parent = matches.find((n) => n.url === parentUrl) ?? matches[0];
+							break;
+						}
+					}
+					if (!targetWs || !parent) return;
+					const stackName = parent.stackName || parent.name || "Portais";
+					if (!parent.stackName) {
 						parent.stackName = stackName;
 					}
 					const countInStack =
-						ws.nodes.filter((n) => n.kind === "portal" && n.stackName === stackName).length + 1;
+						targetWs.nodes.filter((n) => n.kind === "portal" && n.stackName === stackName).length + 1;
 					const popupNode: PortalNode = {
 						id: `portal-${crypto.randomBytes(4).toString("hex")}`,
 						kind: "portal",
-						floorId: parent?.floorId ?? ws.activeFloorId,
+						floorId: parent.floorId ?? targetWs.activeFloorId,
 						stackName,
-						name: `${parent?.name ?? "Portal"} #${countInStack}`,
+						name: `${parent.name} #${countInStack}`,
 						url,
-						partition: parent?.partition || (parent ? `persist:orquestra-portal-${parent.id}` : undefined),
-						x: parent?.x ?? 240,
-						y: parent?.y ?? 140,
-						width: parent?.width ?? 760,
-						height: parent?.height ?? 560,
-						zIndex: ws.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0) + 1,
-						accent: parent?.accent ?? "#38bdf8",
+						partition: parent.partition || `persist:orquestra-portal-${parent.id}`,
+						x: parent.x,
+						y: parent.y,
+						width: parent.width,
+						height: parent.height,
+						zIndex: targetWs.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0) + 1,
+						accent: parent.accent ?? "#38bdf8",
 					};
-					ws.nodes.push(popupNode);
-					void saveAndBroadcast(next, true);
-				}
+					targetWs.nodes.push(popupNode);
+				}, true);
 			}
 			return { action: "deny" };
 		});
@@ -454,12 +671,13 @@ void app.whenReady().then(async () => {
 	const routineScheduler = new RoutineScheduler({
 		getState,
 		saveState: (s) => saveAndBroadcast(s, true),
+		mutateState: (fn) => mutateState(fn, true),
 		isNodeBusy: (nodeId) => ptyManager.isBusy(nodeId),
 		sendCommand: async ({ nodeId, command }) => {
 			const wasRunning = ptyManager.isRunning(nodeId);
 			if (!wasRunning) {
 				const started = await ensurePtyStarted(nodeId);
-				if (!started) return;
+				if (!started) return false;
 				// Aguarda inicialização breve do shell/agente recém-acordado
 				await new Promise((r) => setTimeout(r, 600));
 			}
@@ -473,14 +691,22 @@ void app.whenReady().then(async () => {
 		socketPath,
 		getState,
 		saveState: (s) => saveAndBroadcast(s, true),
+		mutateState: (fn) => mutateState(fn, true),
 		ptyManager,
 		routineScheduler,
 		notify: sendNotification,
+		floorNotifyHandledByPreferences: () => system.notifiesFloors,
 		ensurePtyStarted,
 		executePortalCommand,
 		syncRoleFiles,
 		setProxyAuth: (partition: string, username: string, password: string) => {
 			proxyAuthMap.set(partition, { username, password });
+		},
+		clearProxyAuth: (partition: string) => {
+			proxyAuthMap.delete(partition);
+			for (const key of [...proxyAuthAttempts.keys()]) {
+				if (key.startsWith(`${partition}|`)) proxyAuthAttempts.delete(key);
+			}
 		},
 		floorOps: {
 			create: createFloorWorktree,
@@ -493,73 +719,200 @@ void app.whenReady().then(async () => {
 	});
 
 	// ===== IPC Handlers =====
-	ipcMain.handle("state:load", () => getState());
-	ipcMain.handle("state:save", async (_ev, state: AppState) => {
-		const incomingRev = state.revision ?? 0;
-		const currentRev = cachedState.revision ?? 1;
-		// Protege contra sobrescrita obsoleta do debounce do renderer após mutação da CLI/scheduler
-		if (incomingRev > 0 && incomingRev < currentRev) {
-			if (mainWindow && !mainWindow.isDestroyed()) {
-				mainWindow.webContents.send("state:changed", cachedState);
-			}
-			return { ok: true as const, revision: currentRev };
-		}
-		const saved = await saveAndBroadcast(state, false);
-		return { ok: true as const, revision: saved.revision };
+	ipcMain.handle("editor:open", async (event, workspaceId: string, floorId: string, editor: string) => {
+		if (!isAuthorizedSender(event)) return false;
+		if (typeof workspaceId !== "string" || typeof floorId !== "string" || typeof editor !== "string") return false;
+		const ws = getState().workspaces.find(w => w.id === workspaceId);
+		const floor = ws?.floors.find(f => f.id === floorId);
+		const folder = floor?.dirPath || ws?.rootDir;
+		if (!folder || !floor || !path.isAbsolute(folder)) return false;
+		if (editor !== "code" && editor !== "antigravity") return false;
+		if (!(await fsp.stat(folder).catch(() => null))?.isDirectory()) return false;
+		return new Promise<boolean>(resolve => {
+			const child = launchEditor(editor, [folder], { detached: true, stdio: "ignore", shell: false });
+			child.once("error", () => resolve(false));
+			child.once("spawn", () => { child.unref(); resolve(true); });
+		});
 	});
-	ipcMain.handle("app:home-dir", () => os.homedir());
-	ipcMain.handle("app:cli-info", () => ({ socketPath, cliPath }));
-	ipcMain.handle("app:notify", (_ev, payload: { title: string; body: string }) => {
-		sendNotification(payload.title || "Orquestra", payload.body || "");
+	ipcMain.handle("state:load", (ev) => {
+		assertAuthorizedSender(ev);
+		return getState();
+	});
+	ipcMain.handle("state:save", async (ev, state: AppState) => {
+		assertAuthorizedSender(ev);
+		if (!state || typeof state !== "object") {
+			return { ok: false as const, stale: true as const, state: getState() };
+		}
+		const task = saveQueue.then(async () => {
+			const incomingRev = state.revision;
+			const currentRev = cachedState.revision ?? 1;
+			// Protege contra sobrescrita obsoleta do debounce do renderer após mutação da CLI/scheduler
+			if (
+				typeof incomingRev !== "number" ||
+				!Number.isInteger(incomingRev) ||
+				incomingRev <= 0 ||
+				incomingRev < currentRev
+			) {
+				const latest = getState();
+				if (mainWindow && !mainWindow.isDestroyed()) {
+					mainWindow.webContents.send("state:changed", latest);
+				}
+				return { ok: false as const, stale: true as const, state: latest };
+			}
+			const nextRevision = Math.max(currentRev, incomingRev) + 1;
+			const previous = cachedState;
+			cachedState = await store.save({ ...state, revision: nextRevision });
+			system.notify(previous, cachedState);
+			void applyPortalProxies(cachedState);
+			return { ok: true as const, revision: cachedState.revision };
+		});
+		saveQueue = task.catch(() => cachedState);
+		return task;
+	});
+	ipcMain.handle("app:font-families", (ev) => {
+		assertAuthorizedSender(ev);
+		return new Promise<string[]>(resolve => {
+			execFile("fc-list", [":", "family"], {timeout: 3000, encoding: "utf8"}, (error, output) => {
+				const families = error ? [] : output.split(/[,\n]/).map(s => s.trim()).filter(Boolean);
+				resolve([...new Set(families)].sort((a,b) => a.localeCompare(b,"pt-BR")));
+			});
+		});
+	});
+	ipcMain.handle("app:home-dir", (ev) => {
+		assertAuthorizedSender(ev);
+		return os.homedir();
+	});
+	ipcMain.handle("app:cli-info", (ev) => {
+		assertAuthorizedSender(ev);
+		return { socketPath, cliPath };
+	});
+	ipcMain.handle("app:notify", (ev, payload: { title?: string; body?: string }) => {
+		assertAuthorizedSender(ev);
+		if (!payload || typeof payload !== "object") return;
+		sendNotification(
+			typeof payload.title === "string" && payload.title ? payload.title : "Orquestra",
+			typeof payload.body === "string" ? payload.body.slice(0, 500) : "",
+		);
 	});
 
-	ipcMain.handle("dialog:pick-dir", async (_ev, defaultPath?: string) => {
+	ipcMain.handle("dialog:pick-dir", async (ev, defaultPath?: string) => {
+		assertAuthorizedSender(ev);
 		const res = await dialog.showOpenDialog({
 			title: "Escolher pasta do workspace",
-			defaultPath: defaultPath || os.homedir(),
+			defaultPath: typeof defaultPath === "string" && defaultPath ? defaultPath : os.homedir(),
 			properties: ["openDirectory", "createDirectory"],
 		});
 		if (res.canceled || res.filePaths.length === 0) return null;
 		return res.filePaths[0] ?? null;
 	});
 
-	ipcMain.handle("dialog:pick-files", async (_ev, defaultPath?: string) => {
+	ipcMain.handle("dialog:pick-files", async (ev, defaultPath?: string) => {
+		assertAuthorizedSender(ev);
 		const res = await dialog.showOpenDialog({
 			title: "Anexar arquivos",
-			defaultPath: defaultPath || os.homedir(),
+			defaultPath: typeof defaultPath === "string" && defaultPath ? defaultPath : os.homedir(),
 			properties: ["openFile", "multiSelections"],
 		});
 		if (res.canceled) return [];
 		return res.filePaths;
 	});
 
-	// Sandbox estrito: restringe leitura ao conjunto de workspaces/floors registrados
-	ipcMain.handle("fs:list-dir", (_ev, dirPath: string) =>
-		listDir(dirPath, getAllowedRoots(cachedState)),
-	);
-	ipcMain.handle("fs:read-snippet", (_ev, filePath: string) =>
-		readFileSnippet(filePath, 64_000, getAllowedRoots(cachedState)),
-	);
-	ipcMain.handle("fs:write-note", async (_ev, payload: { filePath: string; content: string }) => {
+	// Sandbox estrito: leitura inclui workspaces/floors + pastas padrão somente-leitura de skills globais
+	ipcMain.handle("fs:list-dir", (ev, dirPath: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof dirPath !== "string") throw new Error("Caminho inválido.");
+		return listDir(dirPath, getReadAllowedRoots(cachedState));
+	});
+	ipcMain.handle("fs:read-snippet", (ev, filePath: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof filePath !== "string") throw new Error("Caminho inválido.");
+		return readFileSnippet(filePath, 64_000, getReadAllowedRoots(cachedState));
+	});
+	ipcMain.handle("fs:move-note", async (event, id: string) => {
 		try {
-			const safePath = await assertInsideAllowedRoots(
-				payload.filePath,
-				getAllowedRoots(cachedState),
+			assertAuthorizedSender(event);
+			if (typeof id !== "string" || !id.trim()) throw new Error("ID de nota inválido.");
+			const findNote = () => cachedState.workspaces.flatMap(ws => ws.nodes).find(n => n.id === id);
+			const note = findNote();
+			if (note?.kind !== "note" || !note.linkedFilePath) throw new Error("Aguarde o salvamento da nota vinculada.");
+			const source = note.linkedFilePath;
+			const choice = await dialog.showOpenDialog(mainWindow!, {
+				title: `Mover ${path.basename(source)} para…`, defaultPath: path.dirname(source),
+				properties: ["openDirectory"], buttonLabel: "Mover para esta pasta",
+			});
+			if (choice.canceled || !choice.filePaths[0]) return {ok:false, canceled:true};
+			await moveNote(source, choice.filePaths[0], getAllowedRoots(cachedState), note.content, async destination => {
+				await mutateState((next) => {
+					const current = next.workspaces.flatMap(ws => ws.nodes).find(n => n.id === id);
+					if (current?.kind !== "note" || current.linkedFilePath !== source || current.content !== note.content) {
+						throw new Error("A nota mudou. Tente novamente.");
+					}
+					for (const ws of next.workspaces) {
+						for (const n of ws.nodes) {
+							if (n.kind === "note" && n.linkedFilePath === source) n.linkedFilePath = destination;
+						}
+					}
+				}, true);
+			});
+			return {ok:true};
+		} catch (err) {
+			return {ok:false, error:err instanceof Error ? err.message : String(err)};
+		}
+	});
+	ipcMain.handle("fs:write-note", async (ev, payload: { filePath: string; content: string }) => {
+		try {
+			assertAuthorizedSender(ev);
+			if (!payload || typeof payload.filePath !== "string" || typeof payload.content !== "string") {
+				return { ok: false, error: "Payload de escrita de nota inválido." };
+			}
+			const allowedRoots = getAllowedRoots(cachedState);
+			const safePath = await assertInsideAllowedRoots(payload.filePath, allowedRoots);
+			const isActiveLinkedNote = cachedState.workspaces.some((ws) =>
+				ws.nodes.some(
+					(n) =>
+						n.kind === "note" &&
+						n.linkedFilePath &&
+						path.resolve(n.linkedFilePath) === safePath,
+				),
 			);
-			await fsp.writeFile(safePath, payload.content, "utf8");
+			if (!isActiveLinkedNote && !NOTE_EXT_RE.test(safePath)) {
+				return {
+					ok: false,
+					error: "Escrita permitida apenas para notas vinculadas ativas ou arquivos .md/.txt/.markdown.",
+				};
+			}
+			const existingStat = await fsp.lstat(safePath).catch(() => null);
+			if (existingStat) {
+				if (existingStat.isSymbolicLink() || !existingStat.isFile()) {
+					return { ok: false, error: "Recusado: destino é link simbólico ou não é arquivo regular." };
+				}
+			}
+			const tmpPath = `${safePath}.orq-tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+			try {
+				await fsp.writeFile(tmpPath, payload.content, {
+					encoding: "utf8",
+					mode: existingStat ? existingStat.mode & 0o777 : 0o600,
+				});
+				await fsp.rename(tmpPath, safePath);
+			} catch (err) {
+				await fsp.unlink(tmpPath).catch(() => {});
+				throw err;
+			}
 			return { ok: true };
 		} catch (err) {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
 	});
-	ipcMain.handle("git:diff", (_ev, dirPath: string) =>
-		gitDiff(dirPath, getAllowedRoots(cachedState)),
-	);
+	ipcMain.handle("git:diff", (ev, dirPath: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof dirPath !== "string") return { branch: "", status: "", diff: "" };
+		return gitDiff(dirPath, getAllowedRoots(cachedState));
+	});
 
 	ipcMain.handle(
 		"floor:create",
 		async (
-			_ev,
+			ev,
 			req: {
 				workspaceId: string;
 				name: string;
@@ -570,6 +923,10 @@ void app.whenReady().then(async () => {
 				dirPath?: string;
 			},
 		) => {
+			assertAuthorizedSender(ev);
+			if (!req || typeof req.workspaceId !== "string" || typeof req.name !== "string") {
+				return { ok: false, error: "Requisição de criação de floor inválida." };
+			}
 			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
 			if (!ws) return { ok: false, error: "Workspace não encontrado." };
 			return createFloorWorktree({
@@ -587,7 +944,7 @@ void app.whenReady().then(async () => {
 	ipcMain.handle(
 		"floor:land",
 		async (
-			_ev,
+			ev,
 			req: {
 				workspaceId: string;
 				floorId: string;
@@ -596,6 +953,10 @@ void app.whenReady().then(async () => {
 				keepFloor?: boolean;
 			},
 		) => {
+			assertAuthorizedSender(ev);
+			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") {
+				return { ok: false, error: "Requisição de land inválida." };
+			}
 			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
 			const floor = ws?.floors.find((f) => f.id === req.floorId);
 			if (!ws || !floor) return { ok: false, error: "Floor não encontrado." };
@@ -619,14 +980,19 @@ void app.whenReady().then(async () => {
 	ipcMain.handle(
 		"floor:delete",
 		async (
-			_ev,
+			ev,
 			req: {
 				workspaceId: string;
 				floorId: string;
 				keepBranch?: boolean;
 				keepFolder?: boolean;
+				force?: boolean;
 			},
 		) => {
+			assertAuthorizedSender(ev);
+			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") {
+				return { ok: false, error: "Requisição de exclusão de floor inválida." };
+			}
 			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
 			const floor = ws?.floors.find((f) => f.id === req.floorId);
 			if (!ws || !floor) return { ok: false, error: "Floor não encontrado." };
@@ -639,28 +1005,40 @@ void app.whenReady().then(async () => {
 				floor,
 				keepBranch: req.keepBranch,
 				keepFolder: req.keepFolder,
+				force: req.force,
 			});
 		},
 	);
 
 	ipcMain.handle(
 		"floor:unload",
-		async (_ev, req: { workspaceId: string; floorId: string }) => {
-			const next = getState();
-			const ws = next.workspaces.find((w) => w.id === req.workspaceId);
-			const floor = ws?.floors.find((f) => f.id === req.floorId);
-			if (!ws || !floor) return 0;
-			const floorNodeIds = ws.nodes
-				.filter((n) => (n.floorId ?? ws.floors[0]?.id) === floor.id && n.kind === "terminal")
-				.map((n) => n.id);
-			const killed = ptyManager.killMany(floorNodeIds);
-			floor.unloaded = true;
-			await saveAndBroadcast(next, true);
+		async (ev, req: { workspaceId: string; floorId: string }) => {
+			assertAuthorizedSender(ev);
+			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") return 0;
+			let killed = 0;
+			await mutateState((draft) => {
+				const ws = draft.workspaces.find((w) => w.id === req.workspaceId);
+				const floor = ws?.floors.find((f) => f.id === req.floorId);
+				if (!ws || !floor) return;
+				const floorNodeIds = ws.nodes
+					.filter((n) => (n.floorId ?? ws.floors[0]?.id) === floor.id && n.kind === "terminal")
+					.map((n) => n.id);
+				killed = ptyManager.killMany(floorNodeIds);
+				floor.unloaded = true;
+			}, true);
 			return killed;
 		},
 	);
 
-	ipcMain.handle("android:screenshot", async (_ev, deviceId: string) => {
+	ipcMain.handle("android:devices", (ev) => {
+		assertAuthorizedSender(ev);
+		return listAndroidDevices();
+	});
+	ipcMain.handle("android:screenshot", async (ev, deviceId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof deviceId !== "string" || !deviceId.trim()) {
+			return { ok: false, error: "Dispositivo Android inválido." };
+		}
 		try {
 			const b64 = await androidScreenshot(deviceId);
 			return { ok: true, dataUrl: `data:image/png;base64,${b64}` };
@@ -668,7 +1046,11 @@ void app.whenReady().then(async () => {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
 	});
-	ipcMain.handle("android:key", async (_ev, payload: { deviceId: string; key: string }) => {
+	ipcMain.handle("android:key", async (ev, payload: { deviceId: string; key: string }) => {
+		assertAuthorizedSender(ev);
+		if (!payload || typeof payload.deviceId !== "string" || typeof payload.key !== "string") {
+			return { ok: false, error: "Parâmetros de tecla Android inválidos." };
+		}
 		try {
 			await androidKey(payload.deviceId, payload.key);
 			return { ok: true };
@@ -676,40 +1058,117 @@ void app.whenReady().then(async () => {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
 	});
-	ipcMain.handle("space:test-remote", (_ev, remote) => testRemoteConnection(remote));
+	ipcMain.handle("space:test-remote", (ev, remote) => {
+		assertAuthorizedSender(ev);
+		return testRemoteConnection(remote);
+	});
 
-	ipcMain.handle("routine:run-now", async (_ev, routineId: string) => {
+	ipcMain.handle("routine:run-now", async (ev, routineId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof routineId !== "string" || !routineId.trim()) {
+			return { ok: false, error: "ID de rotina inválido." };
+		}
 		const res = await routineScheduler.runNow(routineId);
 		return { ok: res.ok, error: res.error };
 	});
 
-	ipcMain.handle("pty:start", (_ev, req: PtyStartRequest) => startPtyWithRole(req));
-	ipcMain.on("pty:write", (_ev, payload: { nodeId: string; data: string }) => {
+	ipcMain.handle("pty:start", (ev, req: PtyStartRequest) => {
+		assertAuthorizedSender(ev);
+		if (!req || typeof req.nodeId !== "string" || typeof req.workspaceId !== "string") {
+			return { ok: false, error: "Requisição de PTY inválida." };
+		}
+		return startPtyWithRole(req);
+	});
+	ipcMain.on("pty:write", (ev, payload: { nodeId?: string; data?: string }) => {
+		if (!isAuthorizedSender(ev)) return;
+		if (!payload || typeof payload.nodeId !== "string" || typeof payload.data !== "string") return;
 		ptyManager.write(payload.nodeId, payload.data);
 	});
-	ipcMain.on("pty:resize", (_ev, payload: { nodeId: string; cols: number; rows: number }) => {
+	ipcMain.on("pty:resize", (ev, payload: { nodeId?: string; cols?: number; rows?: number }) => {
+		if (!isAuthorizedSender(ev)) return;
+		if (
+			!payload ||
+			typeof payload.nodeId !== "string" ||
+			typeof payload.cols !== "number" ||
+			typeof payload.rows !== "number"
+		) {
+			return;
+		}
 		ptyManager.resize(payload.nodeId, payload.cols, payload.rows);
 	});
-	ipcMain.handle("pty:kill", (_ev, nodeId: string) => {
+	ipcMain.handle("pty:kill", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string") return;
 		ptyManager.kill(nodeId);
 	});
-	ipcMain.handle("pty:kill-many", (_ev, nodeIds: string[]) => ptyManager.killMany(nodeIds));
-	ipcMain.handle("pty:unload-workspace", (_ev, workspaceId: string) =>
-		ptyManager.unloadWorkspace(workspaceId),
-	);
-	ipcMain.handle("pty:list-active", () => ptyManager.listActive());
+	ipcMain.handle("pty:kill-many", (ev, nodeIds: string[]) => {
+		assertAuthorizedSender(ev);
+		if (!Array.isArray(nodeIds)) return 0;
+		return ptyManager.killMany(nodeIds.filter((id): id is string => typeof id === "string"));
+	});
+	ipcMain.handle("pty:unload-workspace", (ev, workspaceId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof workspaceId !== "string") return 0;
+		return ptyManager.unloadWorkspace(workspaceId);
+	});
+	ipcMain.handle("pty:list-active", (ev) => {
+		assertAuthorizedSender(ev);
+		return ptyManager.listActive();
+	});
+	ipcMain.handle("pty:list-processes", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		return typeof nodeId === "string" ? ptyManager.listProcesses(nodeId) : [];
+	});
 
+	registerProviders(getState, isAuthorizedSender);
+	await registerBackups(
+		getState,
+		async (state) => {
+			await saveAndBroadcast(state);
+		},
+		storageDir,
+		{
+			isAuthorizedSender,
+			onAfterRestore: async (restoredState) => {
+				const validTerminalIds = new Set(
+					restoredState.workspaces.flatMap((w) =>
+						w.nodes.filter((n) => n.kind === "terminal").map((n) => n.id),
+					),
+				);
+				const orphanIds = Object.keys(ptyManager.listActive()).filter(
+					(id) => !validTerminalIds.has(id),
+				);
+				if (orphanIds.length > 0) ptyManager.killMany(orphanIds);
+				await applyPortalProxies(restoredState);
+			},
+		},
+	);
 	mainWindow = createWindow();
+	mainWindow.on("closed", () => {
+		rejectAllPendingPortalCmds("Janela principal fechada.");
+	});
+	system.attach(mainWindow);
 
 	app.on("activate", () => {
 		if (BrowserWindow.getAllWindows().length === 0) {
 			mainWindow = createWindow();
+			mainWindow.on("closed", () => {
+				rejectAllPendingPortalCmds("Janela principal fechada.");
+			});
+			system.attach(mainWindow);
 		}
 	});
 
 	app.on("before-quit", () => {
+		if (!system.exiting) return;
+		rejectAllPendingPortalCmds("Orquestra encerrando.");
 		routineScheduler.stop();
 		void ipcServer.close();
+		try {
+			fs.unlinkSync(socketPath);
+		} catch {
+			// já removido
+		}
 		ptyManager.killAll();
 	});
 });

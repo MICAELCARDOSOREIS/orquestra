@@ -1,5 +1,6 @@
 import type {
 	PtyDataEvent,
+	PtyProcessInfo,
 	PtyStartRequest,
 	PtyStartResponse,
 	PtyStatusEvent,
@@ -16,6 +17,7 @@ export interface ITerminalDataSource {
 	write(nodeId: string, data: string): void;
 	resize(nodeId: string, cols: number, rows: number): void;
 	kill(nodeId: string): Promise<void>;
+	listProcesses(nodeId: string): Promise<PtyProcessInfo[]>;
 	onData(cb: (ev: PtyDataEvent) => void): () => void;
 	onStatus(cb: (ev: PtyStatusEvent) => void): () => void;
 	pickDirectory(defaultPath?: string): Promise<string | null>;

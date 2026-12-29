@@ -1,3 +1,4 @@
+import { backups } from "./backups.ts";
 import { contextBridge, ipcRenderer } from "electron";
 import type {
 	AppState,
@@ -10,6 +11,14 @@ import type {
 } from "../shared/types.ts";
 
 const api: OrquestraApi = {
+	storageInfo: () => ipcRenderer.invoke("storage:info"),
+	storagePick: () => ipcRenderer.invoke("storage:pick"),
+	providers: () => ipcRenderer.invoke("providers:list"),
+	openProviders: () => ipcRenderer.invoke("providers:open"),
+	backups,
+	preferences: value => ipcRenderer.invoke("desktop:prefs", value),
+	desktopInfo: action => ipcRenderer.invoke("desktop:info", action),
+	openEditor: (workspaceId, floorId, editor) => ipcRenderer.invoke("editor:open", workspaceId, floorId, editor),
 	loadState: () => ipcRenderer.invoke("state:load"),
 	saveState: (state: AppState) => ipcRenderer.invoke("state:save", state),
 	onStateChanged: (cb: (state: AppState) => void) => {
@@ -25,6 +34,8 @@ const api: OrquestraApi = {
 	getCliInfo: () => ipcRenderer.invoke("app:cli-info"),
 	listDir: (dirPath: string) => ipcRenderer.invoke("fs:list-dir", dirPath),
 	readFileSnippet: (filePath: string) => ipcRenderer.invoke("fs:read-snippet", filePath),
+	listFontFamilies: () => ipcRenderer.invoke("app:font-families"),
+	moveLinkedNote: (id: string) => ipcRenderer.invoke("fs:move-note", id),
 	writeLinkedNoteFile: (filePath: string, content: string) =>
 		ipcRenderer.invoke("fs:write-note", { filePath, content }),
 	gitDiff: (dirPath: string) => ipcRenderer.invoke("git:diff", dirPath),
@@ -43,6 +54,7 @@ const api: OrquestraApi = {
 	},
 	sendPortalCommandResult: (res: PortalCommandResponse) =>
 		ipcRenderer.send("portal:command-result", res),
+	androidDevices: () => ipcRenderer.invoke("android:devices"),
 	androidScreenshot: (deviceId: string) => ipcRenderer.invoke("android:screenshot", deviceId),
 	androidKey: (deviceId: string, key: string) =>
 		ipcRenderer.invoke("android:key", { deviceId, key }),
@@ -56,6 +68,7 @@ const api: OrquestraApi = {
 	ptyUnloadWorkspace: (workspaceId: string) =>
 		ipcRenderer.invoke("pty:unload-workspace", workspaceId),
 	ptyListActive: () => ipcRenderer.invoke("pty:list-active"),
+	ptyListProcesses: (nodeId: string) => ipcRenderer.invoke("pty:list-processes", nodeId),
 	onPtyData: (cb: (ev: PtyDataEvent) => void) => {
 		const listener = (_event: Electron.IpcRendererEvent, payload: PtyDataEvent) => cb(payload);
 		ipcRenderer.on("pty:data", listener);

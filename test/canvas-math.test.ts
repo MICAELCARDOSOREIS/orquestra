@@ -6,8 +6,12 @@ import {
 	expandNoteMentions,
 	findFreePosition,
 	fitNodesInViewport,
+	getPortalChromeHeight,
 	MAX_ZOOM,
 	MIN_ZOOM,
+	PORTAL_DEVICE_BAR_HEIGHT,
+	PORTAL_HEADER_HEIGHT,
+	PORTAL_STACK_TABS_HEIGHT,
 	screenToWorld,
 	worldToScreen,
 	zoomAtPoint,
@@ -97,4 +101,51 @@ test("expandNoteMentions anexa conteúdo das notas citadas com @", () => {
 	]);
 	assert.ok(expanded.includes("[Nota: Plano]"));
 	assert.ok(expanded.includes("Fazer Fatia 2"));
+
+	// Fronteira de palavra: não casa prefixo nem email
+	const notes = [
+		{
+			id: "note-1",
+			kind: "note" as const,
+			name: "Plano",
+			content: "Segredo",
+			locked: false,
+			x: 0,
+			y: 0,
+			width: 300,
+			height: 200,
+			zIndex: 1,
+			accent: "#facc15",
+		},
+	];
+	assert.equal(expandNoteMentions("Veja @PlanoB e contato@plano.com", notes), "Veja @PlanoB e contato@plano.com");
+	assert.ok(expandNoteMentions("Veja (@Plano)!", notes).includes("[Nota: Plano]"));
+});
+
+test("getPortalChromeHeight calcula chrome exato com header, device bar e stack tabs", () => {
+	assert.equal(getPortalChromeHeight({ hasDeviceBar: false, hasStackTabs: false }), PORTAL_HEADER_HEIGHT);
+	assert.equal(
+		getPortalChromeHeight({ hasDeviceBar: true, hasStackTabs: false }),
+		PORTAL_HEADER_HEIGHT + PORTAL_DEVICE_BAR_HEIGHT,
+	);
+	assert.equal(
+		getPortalChromeHeight({ hasDeviceBar: false, hasStackTabs: true }),
+		PORTAL_HEADER_HEIGHT + PORTAL_STACK_TABS_HEIGHT,
+	);
+	assert.equal(
+		getPortalChromeHeight({ hasDeviceBar: true, hasStackTabs: true }),
+		PORTAL_HEADER_HEIGHT + PORTAL_DEVICE_BAR_HEIGHT + PORTAL_STACK_TABS_HEIGHT,
+	);
+});
+
+test("um card maior não cobre o cabeçalho de um card menor ao nascer no mesmo centro", () => {
+	const nodes = [{x: 0, y: 0, width: 660, height: 480}];
+	const vp = {x: 50, y: 110, zoom: 1};
+	for (const [width, height] of [[980,600], [390,908], [320,300]] as const) {
+		const pos = findFreePosition(nodes, width, height, vp, 760, 700);
+		for (const n of nodes) {
+			assert.ok(pos.x >= n.x+n.width || pos.x+width <= n.x || pos.y >= n.y+n.height || pos.y+height <= n.y);
+		}
+		nodes.push({...pos,width,height});
+	}
 });

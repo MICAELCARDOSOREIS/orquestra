@@ -212,7 +212,61 @@ test("createFloorWorktree suporta modo noGit (fallback de pasta) e rejeita branc
 			},
 		});
 		assert.equal(groundDelete.ok, false);
-		await deleteFloorWorktree({ rootDir: dir, floor: dirtyFloor.floor });
+
+		// Bloqueia delete de worktree com alterações não commitadas sem force, e permite com force: true
+		const blockedDirtyDelete = await deleteFloorWorktree({ rootDir: dir, floor: dirtyFloor.floor });
+		assert.equal(blockedDirtyDelete.ok, false);
+		assert.match(blockedDirtyDelete.error ?? "", /não commitadas|--force/i);
+
+		const forcedDirtyDelete = await deleteFloorWorktree({ rootDir: dir, floor: dirtyFloor.floor, force: true });
+		assert.equal(forcedDirtyDelete.ok, true);
+	});
+});
+
+test("createFloorWorktree vincula dirPath existente sem checkout e suporta fromPath", async () => {
+	await withTempDir(async (dir) => {
+		await initGitRepo(dir);
+
+		// Pasta existente em dirPath: vincula diretamente sem criar novo worktree
+		const existingDir = path.join(dir, "..", `orq-existing-floor-${Date.now()}`);
+		await fs.mkdir(existingDir, { recursive: true });
+		await fs.writeFile(path.join(existingDir, "marker.txt"), "existente", "utf8");
+		try {
+			const attached = await createFloorWorktree({
+				rootDir: dir,
+				name: "Pasta Existente",
+				dirPath: existingDir,
+			});
+			assert.equal(attached.ok, true);
+			assert.ok(attached.floor);
+			assert.equal(attached.floor.dirPath, path.resolve(existingDir));
+			assert.equal(attached.floor.isWorktree, false);
+			assert.equal(await fs.readFile(path.join(existingDir, "marker.txt"), "utf8"), "existente");
+		} finally {
+			await fs.rm(existingDir, { recursive: true, force: true });
+		}
+
+		// fromPath em outro repositório git
+		const otherRepo = path.join(dir, "..", `orq-other-repo-${Date.now()}`);
+		await fs.mkdir(otherRepo, { recursive: true });
+		try {
+			await initGitRepo(otherRepo);
+			await fs.writeFile(path.join(otherRepo, "OTHER.md"), "repo-b\n", "utf8");
+			await execFile("git", ["add", "OTHER.md"], { cwd: otherRepo });
+			await execFile("git", ["commit", "-m", "feat: other"], { cwd: otherRepo });
+
+			const fromOther = await createFloorWorktree({
+				rootDir: dir,
+				fromPath: otherRepo,
+				name: "Do Outro Repo",
+			});
+			assert.equal(fromOther.ok, true);
+			assert.ok(fromOther.floor);
+			assert.equal(await fs.readFile(path.join(fromOther.floor.dirPath, "OTHER.md"), "utf8"), "repo-b\n");
+			await deleteFloorWorktree({ rootDir: otherRepo, floor: fromOther.floor, force: true });
+		} finally {
+			await fs.rm(otherRepo, { recursive: true, force: true });
+		}
 	});
 });
 

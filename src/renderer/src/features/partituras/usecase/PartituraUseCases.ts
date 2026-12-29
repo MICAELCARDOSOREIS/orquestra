@@ -1,8 +1,10 @@
+import { importLayouts } from "../model/layout-file.ts";
 import type { AppState, Partitura } from "../../../../../shared/types.ts";
 import { DomainError, ValidationError } from "../../../shared/errors/domain-errors.ts";
 import {
 	buildTemplateFromWorkspace,
 	instantiatePartitura,
+	type PartituraScope,
 	validatePartituraName,
 } from "../model/partitura-model.ts";
 import type {
@@ -20,6 +22,91 @@ function uid(prefix: string): string {
 }
 
 export class PartituraUseCases implements IPartituraUseCases {
+	importLayouts(
+		state: AppState,
+		workspaceId: string,
+		text: string,
+		scope: PartituraScope = "workspace",
+	): AppState {
+		if (!state.workspaces.some((ws) => ws.id === workspaceId)) {
+			throw new DomainError("Workspace não encontrado.", "WORKSPACE_NOT_FOUND");
+		}
+		const names = new Set(
+			state.partituras
+				.filter((p) =>
+					scope === "global"
+						? p.scope === "global"
+						: p.scope === "workspace" && p.workspaceId === workspaceId,
+				)
+				.map((p) => p.name.trim().toLowerCase()),
+		);
+		const created = importLayouts(text).map((item): Partitura => {
+			let name = item.name;
+			for (let i = 2; names.has(name.toLowerCase()); i++) {
+				const suffix = ` (${i})`;
+				name = item.name.slice(0, 80 - suffix.length).trimEnd() + suffix;
+			}
+			names.add(name.toLowerCase());
+			return {
+				...item,
+				name,
+				id: uid("partitura"),
+				scope,
+				...(scope === "workspace" ? { workspaceId } : {}),
+				createdAt: new Date().toISOString(),
+			};
+		});
+		return { ...state, partituras: [...state.partituras, ...created] };
+	}
+
+	duplicatePartitura(
+		state: AppState,
+		workspaceId: string,
+		partituraId: string,
+	): { state: AppState; created: Partitura } {
+		const source = state.partituras.find((p) => p.id === partituraId);
+		if (!source) {
+			throw new DomainError("Partitura não encontrada.", "PARTITURA_NOT_FOUND");
+		}
+		const scope: PartituraScope = source.scope;
+		const targetWorkspaceId = scope === "workspace" ? (source.workspaceId ?? workspaceId) : undefined;
+		const names = new Set(
+			state.partituras
+				.filter((p) =>
+					scope === "global"
+						? p.scope === "global"
+						: p.scope === "workspace" && p.workspaceId === targetWorkspaceId,
+				)
+				.map((p) => p.name.trim().toLowerCase()),
+		);
+
+		const makeCopyName = (index: number): string => {
+			const suffix = index === 1 ? " (cópia)" : ` (cópia ${index})`;
+			return source.name.slice(0, 80 - suffix.length).trimEnd() + suffix;
+		};
+		let nextName = makeCopyName(1);
+		for (let i = 2; names.has(nextName.toLowerCase()); i++) {
+			nextName = makeCopyName(i);
+		}
+
+		const created: Partitura = {
+			...structuredClone(source),
+			id: uid("partitura"),
+			name: nextName,
+			scope,
+			workspaceId: targetWorkspaceId,
+			createdAt: new Date().toISOString(),
+		};
+
+		return {
+			created,
+			state: {
+				...state,
+				partituras: [...state.partituras, created],
+			},
+		};
+	}
+
 	listAvailable(state: AppState, workspaceId: string): Partitura[] {
 		return state.partituras.filter(
 			(p) => p.scope === "global" || p.workspaceId === workspaceId,

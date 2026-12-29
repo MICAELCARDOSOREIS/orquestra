@@ -1,0 +1,25 @@
+/* Top Layer popover para que toasts permaneçam acima de <dialog>.showModal() */
+.orq-toast-stack[popover] {
+	position: fixed;
+	inset: auto auto 70px 50%;
+	transform: translateX(-50%);
+	margin: 0;
+	padding: 0;
+	border: none;
+	background: transparent;
+	color: inherit;
+	overflow: visible;
+	max-width: min(520px, calc(100vw - 28px));
+	pointer-events: none;
+}
+
+.orq-toast-stack[popover]:popover-open {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+}
+
+.orq-toast-stack[popover]::backdrop {
+	display: none;
+}

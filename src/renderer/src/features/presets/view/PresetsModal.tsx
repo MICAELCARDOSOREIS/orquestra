@@ -1,27 +1,45 @@
 import {
+	Activity,
+	AlertTriangle,
+	ArrowDown,
+	ArrowUp,
+	Check,
+	CheckCircle2,
+	Copy,
 	Crown,
+	GripVertical,
 	MessageSquare,
 	Pencil,
 	Plus,
+	RefreshCw,
 	RotateCcw,
 	SlidersHorizontal,
 	Sparkles,
 	Trash2,
 	User,
 	UserCog,
+	Wrench,
 	X,
 	Zap,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+	ActivePtyInfo,
 	AgentRole,
 	AppState,
 	TerminalPreset,
 	TerminalPresetId,
 } from "../../../../../shared/types.ts";
+import {
+	copyTextToClipboard,
+	discoverAgentSkills,
+	type DiscoveredSkill,
+} from "../../../components/Agents.tsx";
+import { ModalDialog } from "../../../components/ModalDialog.tsx";
+import { handleRovingKeyDown, plural } from "../../../shared/ui-format.ts";
 import { PRESET_ACCENT_PALETTE, type RoleScope } from "../model/preset-model.ts";
 import type { IPresetUseCases } from "../usecase/IPresetUseCases.ts";
-import { usePresetsViewModel } from "../viewmodel/usePresetsViewModel.ts";
+import { type PresetsModalTab, usePresetsViewModel } from "../viewmodel/usePresetsViewModel.ts";
 
 export interface PresetsModalProps {
 	open: boolean;
@@ -42,10 +60,10 @@ export function PresetsModal({
 }: PresetsModalProps) {
 	const vm = usePresetsViewModel({ state, workspaceId, onStateChange }, useCases);
 
-	// Form de preset (editingPresetId === null => novo preset com slug único gerado automaticamente)
 	const [showPresetForm, setShowPresetForm] = useState(false);
 	const [editingPresetId, setEditingPresetId] = useState<TerminalPresetId | null>(null);
 	const [presetLabel, setPresetLabel] = useState("");
+	const [presetLabelError, setPresetLabelError] = useState("");
 	const [presetCommand, setPresetCommand] = useState("");
 	const [presetAccent, setPresetAccent] = useState("#3b82f6");
 	const [presetDescription, setPresetDescription] = useState("");
@@ -54,36 +72,256 @@ export function PresetsModal({
 	const [presetChat, setPresetChat] = useState(false);
 	const [presetQuickStart, setPresetQuickStart] = useState(true);
 
-	// Form de role
 	const [showRoleForm, setShowRoleForm] = useState(false);
 	const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
 	const [roleName, setRoleName] = useState("");
+	const [roleNameError, setRoleNameError] = useState("");
 	const [rolePrompt, setRolePrompt] = useState("");
+	const [rolePromptError, setRolePromptError] = useState("");
 	const [roleScope, setRoleScope] = useState<RoleScope>("global");
 
-	useEffect(() => {
-		if (!open) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open, onClose]);
+	const [confirmDeletePresetId, setConfirmDeletePresetId] = useState<TerminalPresetId | null>(
+		null,
+	);
+	const [confirmDeleteRoleId, setConfirmDeleteRoleId] = useState<string | null>(null);
+	const [confirmResetPresets, setConfirmResetPresets] = useState(false);
+	const [confirmDiscard, setConfirmDiscard] = useState<"preset" | "role" | null>(null);
 
-	if (!open) return null;
+	const [draggingPresetId, setDraggingPresetId] = useState<TerminalPresetId | null>(null);
+	const [dragOverPresetId, setDragOverPresetId] = useState<TerminalPresetId | null>(null);
+	const [copiedRoleId, setCopiedRoleId] = useState<string | null>(null);
+	const [skills, setSkills] = useState<readonly DiscoveredSkill[]>([]);
+	const [skillsLoading, setSkillsLoading] = useState(false);
+	const [skillPreview, setSkillPreview] = useState<{
+		path: string;
+		content: string;
+		truncated: boolean;
+	} | null>(null);
+	const [activePtys, setActivePtys] = useState<Readonly<Record<string, ActivePtyInfo>>>({});
+
+	const presetLabelRef = useRef<HTMLInputElement>(null);
+	const roleNameRef = useRef<HTMLInputElement>(null);
+	const rolePromptRef = useRef<HTMLTextAreaElement>(null);
+	const initialPresetSnapshotRef = useRef<string>("");
+	const initialRoleSnapshotRef = useRef<string>("");
+
+	const isPresetFormDirty =
+		showPresetForm &&
+		JSON.stringify({
+			label: presetLabel,
+			command: presetCommand,
+			accent: presetAccent,
+			description: presetDescription,
+			account: presetAccount,
+			maestro: presetMaestro,
+			chat: presetChat,
+			quickStart: presetQuickStart,
+		}) !== initialPresetSnapshotRef.current;
+
+	const isRoleFormDirty =
+		showRoleForm &&
+		JSON.stringify({
+			name: roleName,
+			prompt: rolePrompt,
+			scope: roleScope,
+		}) !== initialRoleSnapshotRef.current;
+
+	const currentWorkspace = useMemo(
+		() => state.workspaces.find((w) => w.id === workspaceId),
+		[state.workspaces, workspaceId],
+	);
+
+	const loadSkills = useCallback(async () => {
+		setSkillsLoading(true);
+		try {
+			const list = await discoverAgentSkills(currentWorkspace?.rootDir);
+			setSkills(list);
+		} finally {
+			setSkillsLoading(false);
+		}
+	}, [currentWorkspace?.rootDir]);
+
+	const loadActivePtys = useCallback(async () => {
+		const api = typeof window !== "undefined" ? window.orquestra : undefined;
+		if (!api?.ptyListActive) return;
+		try {
+			const list = await api.ptyListActive();
+			setActivePtys(list);
+		} catch {
+			// Ignora erro caso IPC não esteja disponível
+		}
+	}, []);
+
+	useEffect(() => {
+		if (!open) {
+			setConfirmDeletePresetId(null);
+			setConfirmDeleteRoleId(null);
+			setConfirmResetPresets(false);
+			setConfirmDiscard(null);
+			setPresetLabelError("");
+			setRoleNameError("");
+			setRolePromptError("");
+			return;
+		}
+		if (vm.activeTab === "skills") {
+			void loadSkills();
+		} else if (vm.activeTab === "accounts") {
+			void loadActivePtys();
+		}
+	}, [open, vm.activeTab, loadSkills, loadActivePtys]);
+
+	useEffect(() => {
+		if (!copiedRoleId) return;
+		const timer = window.setTimeout(() => setCopiedRoleId(null), 1800);
+		return () => window.clearTimeout(timer);
+	}, [copiedRoleId]);
+
+	const accountSummaries = useMemo(() => {
+		const map = new Map<
+			string,
+			{ account: string; presets: string[]; nodes: number; activePtys: number }
+		>();
+		const ensure = (label: string) => {
+			const key = label.trim().toLowerCase();
+			const existing = map.get(key);
+			if (existing) return existing;
+			const created = { account: label.trim(), presets: [], nodes: 0, activePtys: 0 };
+			map.set(key, created);
+			return created;
+		};
+		for (const preset of vm.presets) {
+			if (!preset.account?.trim()) continue;
+			const row = ensure(preset.account);
+			if (!row.presets.includes(preset.label)) row.presets.push(preset.label);
+		}
+		for (const ws of state.workspaces) {
+			for (const node of ws.nodes) {
+				if (node.kind !== "terminal") continue;
+				const preset = vm.presets.find((p) => p.id === node.preset);
+				const label = node.account?.trim() || preset?.account?.trim();
+				if (!label) continue;
+				const row = ensure(label);
+				row.nodes += 1;
+				if (activePtys[node.id]) row.activePtys += 1;
+			}
+		}
+		return Array.from(map.values()).sort((a, b) => a.account.localeCompare(b.account, "pt-BR"));
+	}, [activePtys, state.workspaces, vm.presets]);
+
+	const handleRequestClose = () => {
+		if (confirmDiscard) {
+			setConfirmDiscard(null);
+			return;
+		}
+		if (confirmResetPresets) {
+			setConfirmResetPresets(false);
+			return;
+		}
+		if (confirmDeletePresetId) {
+			setConfirmDeletePresetId(null);
+			return;
+		}
+		if (confirmDeleteRoleId) {
+			setConfirmDeleteRoleId(null);
+			return;
+		}
+		if (showPresetForm) {
+			if (isPresetFormDirty) {
+				setConfirmDiscard("preset");
+				return;
+			}
+			setShowPresetForm(false);
+			setEditingPresetId(null);
+			setPresetLabelError("");
+			return;
+		}
+		if (showRoleForm) {
+			if (isRoleFormDirty) {
+				setConfirmDiscard("role");
+				return;
+			}
+			setShowRoleForm(false);
+			setEditingRoleId(null);
+			setRoleNameError("");
+			setRolePromptError("");
+			return;
+		}
+		onClose();
+	};
+
+	const handleDropPreset = (targetId: TerminalPresetId) => {
+		if (!draggingPresetId || draggingPresetId === targetId) {
+			setDraggingPresetId(null);
+			setDragOverPresetId(null);
+			return;
+		}
+		const ordered = vm.presets.map((p) => p.id);
+		const fromIndex = ordered.indexOf(draggingPresetId);
+		const toIndex = ordered.indexOf(targetId);
+		if (fromIndex !== -1 && toIndex !== -1) {
+			const [moved] = ordered.splice(fromIndex, 1);
+			if (moved) {
+				ordered.splice(toIndex, 0, moved);
+				vm.reorderPresets(ordered);
+			}
+		}
+		setDraggingPresetId(null);
+		setDragOverPresetId(null);
+	};
+
+	const handleCopyPrompt = async (role: AgentRole) => {
+		const ok = await copyTextToClipboard(role.prompt);
+		if (ok) setCopiedRoleId(role.id);
+	};
+
+	const handlePreviewSkill = async (skill: DiscoveredSkill) => {
+		if (skillPreview?.path === skill.path) {
+			setSkillPreview(null);
+			return;
+		}
+		const api = typeof window !== "undefined" ? window.orquestra : undefined;
+		if (!api?.readFileSnippet) return;
+		try {
+			const res = await api.readFileSnippet(skill.path);
+			setSkillPreview({ path: skill.path, content: res.content, truncated: res.truncated });
+		} catch {
+			setSkillPreview({
+				path: skill.path,
+				content: "Arquivo SKILL.md não encontrado ou sem permissão de leitura.",
+				truncated: false,
+			});
+		}
+	};
 
 	const openPresetEditor = (preset?: TerminalPreset) => {
 		vm.clearFeedback();
+		setConfirmDeletePresetId(null);
+		setConfirmResetPresets(false);
+		setPresetLabelError("");
 		if (preset) {
+			const nextAccount = preset.account ?? "";
+			const nextMaestro = Boolean(preset.maestro);
+			const nextChat = Boolean(preset.chat);
+			const nextQuickStart = preset.quickStart !== false;
 			setEditingPresetId(preset.id);
 			setPresetLabel(preset.label);
 			setPresetCommand(preset.command);
 			setPresetAccent(preset.accent);
 			setPresetDescription(preset.description);
-			setPresetAccount(preset.account ?? "");
-			setPresetMaestro(Boolean(preset.maestro));
-			setPresetChat(Boolean(preset.chat));
-			setPresetQuickStart(preset.quickStart !== false);
+			setPresetAccount(nextAccount);
+			setPresetMaestro(nextMaestro);
+			setPresetChat(nextChat);
+			setPresetQuickStart(nextQuickStart);
+			initialPresetSnapshotRef.current = JSON.stringify({
+				label: preset.label,
+				command: preset.command,
+				accent: preset.accent,
+				description: preset.description,
+				account: nextAccount,
+				maestro: nextMaestro,
+				chat: nextChat,
+				quickStart: nextQuickStart,
+			});
 		} else {
 			setEditingPresetId(null);
 			setPresetLabel("");
@@ -94,34 +332,65 @@ export function PresetsModal({
 			setPresetMaestro(false);
 			setPresetChat(false);
 			setPresetQuickStart(true);
+			initialPresetSnapshotRef.current = JSON.stringify({
+				label: "",
+				command: "",
+				accent: "#3b82f6",
+				description: "",
+				account: "",
+				maestro: false,
+				chat: false,
+				quickStart: true,
+			});
 		}
 		setShowPresetForm(true);
 	};
 
 	const openRoleEditor = (role?: AgentRole) => {
 		vm.clearFeedback();
+		setConfirmDeleteRoleId(null);
+		setRoleNameError("");
+		setRolePromptError("");
 		if (role) {
 			setEditingRoleId(role.id);
 			setRoleName(role.name);
 			setRolePrompt(role.prompt);
 			setRoleScope(role.scope);
+			initialRoleSnapshotRef.current = JSON.stringify({
+				name: role.name,
+				prompt: role.prompt,
+				scope: role.scope,
+			});
 		} else {
 			setEditingRoleId(null);
 			setRoleName("");
 			setRolePrompt("");
 			setRoleScope("global");
+			initialRoleSnapshotRef.current = JSON.stringify({
+				name: "",
+				prompt: "",
+				scope: "global",
+			});
 		}
 		setShowRoleForm(true);
 	};
 
 	const handlePresetSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
+		const cleanLabel = presetLabel.trim();
+		if (!cleanLabel) {
+			setPresetLabelError("Informe um rótulo para o preset.");
+			presetLabelRef.current?.focus();
+			return;
+		}
+		setPresetLabelError("");
+
 		const saved = vm.savePreset({
 			id: editingPresetId ?? undefined,
-			label: presetLabel,
-			command: presetCommand,
-			accent: presetAccent,
-			description: presetDescription,
+			label: cleanLabel,
+			command: presetCommand.trim(),
+			accent: presetAccent.trim(),
+			description: presetDescription.trim(),
 			account: presetAccount.trim() || undefined,
 			maestro: presetMaestro,
 			chat: presetChat,
@@ -135,10 +404,34 @@ export function PresetsModal({
 
 	const handleRoleSubmit = (e: React.FormEvent) => {
 		e.preventDefault();
+		const cleanName = roleName.trim();
+		const cleanPrompt = rolePrompt.trim();
+		let hasErr = false;
+
+		if (!cleanName) {
+			setRoleNameError("Informe um nome para a role.");
+			hasErr = true;
+		} else {
+			setRoleNameError("");
+		}
+
+		if (!cleanPrompt) {
+			setRolePromptError("Defina o prompt de instruções da role.");
+			hasErr = true;
+		} else {
+			setRolePromptError("");
+		}
+
+		if (hasErr) {
+			if (!cleanName) roleNameRef.current?.focus();
+			else rolePromptRef.current?.focus();
+			return;
+		}
+
 		if (editingRoleId) {
 			const ok = vm.updateRole(editingRoleId, {
-				name: roleName,
-				prompt: rolePrompt,
+				name: cleanName,
+				prompt: cleanPrompt,
 				scope: roleScope,
 			});
 			if (ok) {
@@ -148,245 +441,283 @@ export function PresetsModal({
 			return;
 		}
 		const created = vm.createRole({
-			name: roleName,
-			prompt: rolePrompt,
+			name: cleanName,
+			prompt: cleanPrompt,
 			scope: roleScope,
 		});
 		if (created) setShowRoleForm(false);
 	};
 
+	const switchTab = (nextTab: PresetsModalTab) => {
+		vm.clearFeedback();
+		setConfirmDeletePresetId(null);
+		setConfirmDeleteRoleId(null);
+		setConfirmResetPresets(false);
+		vm.setActiveTab(nextTab);
+	};
+
+	const tabs: Array<{ id: PresetsModalTab; label: string; icon: React.ReactNode }> = [
+		{ id: "presets", label: `Presets (${vm.presets.length})`, icon: <Sparkles size={13} aria-hidden="true" /> },
+		{ id: "roles", label: `Roles (${vm.roles.length})`, icon: <UserCog size={13} aria-hidden="true" /> },
+		{ id: "skills", label: `Skills (${skills.length})`, icon: <Wrench size={13} aria-hidden="true" /> },
+		{ id: "accounts", label: "Contas & Uso", icon: <User size={13} aria-hidden="true" /> },
+	];
+
+	const formOpen =
+		(vm.activeTab === "presets" && showPresetForm) || (vm.activeTab === "roles" && showRoleForm);
+
 	return (
-		<div
-			className="modal-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-label="Presets de agentes e roles"
-			onClick={onClose}
+		<ModalDialog
+			open={open}
+			size="lg"
+			title="Presets & Roles de Agentes"
+			subtitle="Crie presets ilimitados para seus agentes CLI e gerencie roles reutilizáveis"
+			ariaLabel="Presets de agentes e roles"
+			closeLabel="Fechar modal de presets e roles"
+			icon={<SlidersHorizontal size={17} />}
+			onRequestClose={handleRequestClose}
+			onClose={onClose}
+			autoFocusSelector={
+				vm.activeTab === "presets" && showPresetForm
+					? "#preset-label-input"
+					: vm.activeTab === "roles" && showRoleForm
+						? "#role-name-input"
+						: undefined
+			}
 		>
-			<div
-				className="modal-card"
-				style={{
-					maxWidth: 720,
-					background: "#1c1c1c",
-					maxHeight: "86vh",
-					display: "flex",
-					flexDirection: "column",
-					gap: 12,
-				}}
-				onClick={(e) => e.stopPropagation()}
-			>
+			<div className="orq-modal-toolbar">
 				<div
-					style={{
-						display: "flex",
-						alignItems: "center",
-						justifyContent: "space-between",
-						gap: 10,
-					}}
+					className="orq-tabs"
+					role="tablist"
+					aria-label="Abas de configuração"
+					onKeyDown={(e) =>
+						handleRovingKeyDown(e, '[role="tab"]', {
+							onSelect: (el) => {
+								const id = el.dataset.tabId as PresetsModalTab | undefined;
+								if (id) switchTab(id);
+							},
+						})
+					}
 				>
-					<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-						<SlidersHorizontal size={16} style={{ color: "#3b82f6" }} />
-						<div>
-							<h3 style={{ margin: 0, fontSize: 15 }}>Presets &amp; Roles de Agentes</h3>
-							<div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-								Crie presets ilimitados para seus agentes CLI e gerencie roles reutilizáveis
-							</div>
-						</div>
-					</div>
-					<button
-						type="button"
-						className="icon-btn"
-						aria-label="Fechar modal de presets e roles"
-						onClick={onClose}
-					>
-						<X size={15} />
-					</button>
+					{tabs.map((tab) => {
+						const active = vm.activeTab === tab.id;
+						return (
+							<button
+								key={tab.id}
+								id={`presets-tab-${tab.id}`}
+								data-tab-id={tab.id}
+								type="button"
+								role="tab"
+								tabIndex={active ? 0 : -1}
+								aria-selected={active}
+								aria-controls="presets-tabpanel"
+								className="orq-tab"
+								onClick={() => switchTab(tab.id)}
+							>
+								{tab.icon}
+								{tab.label}
+							</button>
+						);
+					})}
 				</div>
 
-				<div
-					style={{
-						display: "flex",
-						alignItems: "center",
-						justifyContent: "space-between",
-						gap: 8,
-					}}
-				>
-					<div role="tablist" aria-label="Abas de configuração" style={{ display: "flex", gap: 6 }}>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={vm.activeTab === "presets"}
-							onClick={() => {
-								vm.clearFeedback();
-								vm.setActiveTab("presets");
-							}}
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 6,
-								height: 30,
-								padding: "0 12px",
-								borderRadius: 999,
-								border:
-									vm.activeTab === "presets"
-										? "1px solid #3b82f6"
-										: "1px solid var(--border-subtle)",
-								background:
-									vm.activeTab === "presets" ? "rgba(59, 130, 246, 0.16)" : "#232323",
-								color: vm.activeTab === "presets" ? "#bfdbfe" : "var(--text-secondary)",
-								fontSize: 12,
-							}}
-						>
-							<Sparkles size={13} />
-							Presets ({vm.presets.length})
-						</button>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={vm.activeTab === "roles"}
-							onClick={() => {
-								vm.clearFeedback();
-								vm.setActiveTab("roles");
-							}}
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 6,
-								height: 30,
-								padding: "0 12px",
-								borderRadius: 999,
-								border:
-									vm.activeTab === "roles"
-										? "1px solid #3b82f6"
-										: "1px solid var(--border-subtle)",
-								background:
-									vm.activeTab === "roles" ? "rgba(59, 130, 246, 0.16)" : "#232323",
-								color: vm.activeTab === "roles" ? "#bfdbfe" : "var(--text-secondary)",
-								fontSize: 12,
-							}}
-						>
-							<UserCog size={13} />
-							Roles ({vm.roles.length})
-						</button>
-					</div>
-
-					<div style={{ display: "flex", gap: 6 }}>
-						{vm.activeTab === "presets" ? (
-							<>
-								<button
-									type="button"
-									className="btn"
-									onClick={vm.resetDefaultPresets}
-									title="Restaurar presets originais"
-								>
-									<RotateCcw size={13} />
-									Restaurar padrões
-								</button>
-								<button
-									type="button"
-									className="btn accent"
-									onClick={() => openPresetEditor()}
-								>
-									<Plus size={14} />
-									Novo preset
-								</button>
-							</>
-						) : (
+				<div className="orq-tab-actions">
+					{vm.activeTab === "presets" ? (
+						<>
 							<button
 								type="button"
-								className="btn accent"
-								onClick={() => openRoleEditor()}
+								className="btn btn-sm"
+								onClick={() => setConfirmResetPresets((v) => !v)}
+								title="Restaurar presets originais"
 							>
-								<Plus size={14} />
-								Nova role
+								<RotateCcw size={13} aria-hidden="true" />
+								Restaurar padrões
 							</button>
-						)}
-					</div>
-				</div>
-
-				{vm.error && (
-					<div
-						role="alert"
-						style={{
-							padding: "8px 12px",
-							borderRadius: 8,
-							background: "rgba(248, 113, 113, 0.14)",
-							border: "1px solid rgba(248, 113, 113, 0.4)",
-							color: "#fca5a5",
-							fontSize: 12.5,
-						}}
-					>
-						{vm.error}
-					</div>
-				)}
-
-				{vm.notice && (
-					<div
-						role="status"
-						style={{
-							padding: "8px 12px",
-							borderRadius: 8,
-							background: "rgba(59, 130, 246, 0.14)",
-							border: "1px solid rgba(59, 130, 246, 0.4)",
-							color: "#bfdbfe",
-							fontSize: 12.5,
-						}}
-					>
-						{vm.notice}
-					</div>
-				)}
-
-				{vm.activeTab === "presets" && showPresetForm && (
-					<form
-						onSubmit={handlePresetSubmit}
-						style={{
-							padding: 12,
-							borderRadius: 10,
-							background: "#232323",
-							border: "1px solid var(--border-subtle)",
-							overflowY: "auto",
-						}}
-					>
-						<div
-							style={{
-								display: "flex",
-								alignItems: "center",
-								justifyContent: "space-between",
-								marginBottom: 10,
+							<button
+								type="button"
+								className={formOpen && !editingPresetId ? "btn btn-sm" : "btn accent btn-sm"}
+								onClick={() => {
+									if (showPresetForm && !editingPresetId) {
+										setShowPresetForm(false);
+										setPresetLabelError("");
+									} else {
+										openPresetEditor();
+									}
+								}}
+							>
+								{formOpen && !editingPresetId ? (
+									<>
+										<X size={13} aria-hidden="true" />
+										Fechar formulário
+									</>
+								) : (
+									<>
+										<Plus size={14} aria-hidden="true" />
+										Novo preset
+									</>
+								)}
+							</button>
+						</>
+					) : vm.activeTab === "roles" ? (
+						<button
+							type="button"
+							className={formOpen && !editingRoleId ? "btn btn-sm" : "btn accent btn-sm"}
+							onClick={() => {
+								if (showRoleForm && !editingRoleId) {
+									setShowRoleForm(false);
+									setRoleNameError("");
+									setRolePromptError("");
+								} else {
+									openRoleEditor();
+								}
 							}}
 						>
-							<strong style={{ fontSize: 13, color: "#ececec" }}>
-								{editingPresetId ? "Editar preset" : "Novo preset customizado"}
-							</strong>
-							{editingPresetId ? (
-								<span className="card-status-chip" style={{ fontFamily: "var(--font-mono)" }}>
-									id: {editingPresetId}
-								</span>
+							{formOpen && !editingRoleId ? (
+								<>
+									<X size={13} aria-hidden="true" />
+									Fechar formulário
+								</>
 							) : (
-								<span style={{ fontSize: 11, color: "var(--text-muted)" }}>
-									ID slug único gerado automaticamente
-								</span>
+								<>
+									<Plus size={14} aria-hidden="true" />
+									Nova role
+								</>
+							)}
+						</button>
+					) : vm.activeTab === "skills" ? (
+						<button
+							type="button"
+							className="btn btn-sm"
+							aria-disabled={skillsLoading}
+							onClick={() => {
+								if (!skillsLoading) void loadSkills();
+							}}
+						>
+							<RefreshCw size={13} aria-hidden="true" />
+							{skillsLoading ? "Atualizando…" : "Atualizar skills"}
+						</button>
+					) : (
+						<button type="button" className="btn btn-sm" onClick={() => void loadActivePtys()}>
+							<RefreshCw size={13} aria-hidden="true" />
+							Atualizar uso
+						</button>
+					)}
+				</div>
+			</div>
+
+			{confirmResetPresets && vm.activeTab === "presets" && (
+				<div className="orq-confirm-bar is-warn" role="region" aria-label="Confirmar restauração">
+					<span>Restaurar os presets padrão do Orquestra? Presets customizados podem ser sobrescritos.</span>
+					<div className="orq-confirm-actions">
+						<button
+							type="button"
+							className="btn btn-sm"
+							autoFocus
+							onClick={() => setConfirmResetPresets(false)}
+						>
+							Cancelar
+						</button>
+						<button
+							type="button"
+							className="btn btn-sm accent"
+							onClick={() => {
+								vm.resetDefaultPresets();
+								setConfirmResetPresets(false);
+							}}
+						>
+							Restaurar padrões
+						</button>
+					</div>
+				</div>
+			)}
+
+			{vm.error && (
+				<div role="alert" className="orq-alert orq-alert-error">
+					<AlertTriangle size={15} aria-hidden="true" />
+					<span className="orq-alert-text">{vm.error}</span>
+					<button
+						type="button"
+						className="orq-alert-dismiss"
+						aria-label="Dispensar erro"
+						onClick={vm.clearFeedback}
+					>
+						<X size={14} aria-hidden="true" />
+					</button>
+				</div>
+			)}
+
+			{vm.notice && (
+				<div role="status" className="orq-alert orq-alert-info">
+					<CheckCircle2 size={15} aria-hidden="true" />
+					<span className="orq-alert-text">{vm.notice}</span>
+					<button
+						type="button"
+						className="orq-alert-dismiss"
+						aria-label="Dispensar aviso"
+						onClick={vm.clearFeedback}
+					>
+						<X size={14} aria-hidden="true" />
+					</button>
+				</div>
+			)}
+
+			<div
+				id="presets-tabpanel"
+				role="tabpanel"
+				aria-labelledby={`presets-tab-${vm.activeTab}`}
+				className="orq-item-list"
+			>
+				{vm.activeTab === "presets" && showPresetForm && (
+					<form className="orq-form-card" noValidate onSubmit={handlePresetSubmit}>
+						<div className="orq-form-header">
+							<h3 className="orq-form-title">
+								{editingPresetId ? "Editar preset" : "Novo preset customizado"}
+							</h3>
+							{editingPresetId ? (
+								<span className="orq-badge orq-badge-mono">id: {editingPresetId}</span>
+							) : (
+								<span className="orq-field-hint">ID único gerado automaticamente</span>
 							)}
 						</div>
 
-						<div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-							<div className="field">
-								<label htmlFor="preset-label-input">Rótulo</label>
+						<div className="orq-form-grid">
+							<div className="orq-field">
+								<label className="orq-field-label" htmlFor="preset-label-input">
+									Rótulo
+								</label>
 								<input
+									ref={presetLabelRef}
 									id="preset-label-input"
+									name="presetLabel"
 									type="text"
-									className="text-input"
-									placeholder="ex.: Claude Opus, Codex Fast..."
+									className="orq-input"
+									placeholder="ex.: Claude Opus, Codex Fast"
 									value={presetLabel}
-									autoFocus
-									onChange={(e) => setPresetLabel(e.target.value)}
+									data-autofocus
+									aria-invalid={presetLabelError ? "true" : undefined}
+									aria-describedby={presetLabelError ? "preset-label-error" : undefined}
+									onChange={(e) => {
+										setPresetLabel(e.target.value);
+										if (presetLabelError) setPresetLabelError("");
+									}}
 								/>
+								{presetLabelError && (
+									<span id="preset-label-error" className="orq-field-error">
+										<AlertTriangle size={12} aria-hidden="true" />
+										{presetLabelError}
+									</span>
+								)}
 							</div>
-							<div className="field">
-								<label htmlFor="preset-account-input">Conta / Perfil (opcional)</label>
+
+							<div className="orq-field">
+								<label className="orq-field-label" htmlFor="preset-account-input">
+									Conta / Perfil (opcional)
+								</label>
 								<input
 									id="preset-account-input"
+									name="presetAccount"
 									type="text"
-									className="text-input"
+									className="orq-input"
 									placeholder="ex.: trabalho, pessoal"
 									value={presetAccount}
 									onChange={(e) => setPresetAccount(e.target.value)}
@@ -394,65 +725,80 @@ export function PresetsModal({
 							</div>
 						</div>
 
-						<div className="field">
-							<label htmlFor="preset-cmd-input">Comando CLI</label>
+						<div className="orq-field">
+							<label className="orq-field-label" htmlFor="preset-cmd-input">
+								Comando CLI
+							</label>
 							<input
 								id="preset-cmd-input"
+								name="presetCommand"
 								type="text"
-								className="text-input"
-								style={{ fontFamily: "var(--font-mono)" }}
+								className="orq-input orq-input-mono"
+								spellCheck={false}
 								placeholder="ex.: claude --model opus, agy, codex (vazio = shell padrão)"
 								value={presetCommand}
 								onChange={(e) => setPresetCommand(e.target.value)}
 							/>
 						</div>
 
-						<div className="field">
-							<label htmlFor="preset-desc-input">Descrição</label>
+						<div className="orq-field">
+							<label className="orq-field-label" htmlFor="preset-desc-input">
+								Descrição (opcional)
+							</label>
 							<input
 								id="preset-desc-input"
+								name="presetDescription"
 								type="text"
-								className="text-input"
+								className="orq-input"
 								placeholder="Breve resumo de quando usar este preset"
 								value={presetDescription}
 								onChange={(e) => setPresetDescription(e.target.value)}
 							/>
 						</div>
 
-						<div className="field">
-							<label>Cor de destaque</label>
-							<div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-								{PRESET_ACCENT_PALETTE.map((hex) => (
-									<button
-										key={hex}
-										type="button"
-										aria-label={`Selecionar cor ${hex}`}
-										onClick={() => setPresetAccent(hex)}
-										style={{
-											width: 22,
-											height: 22,
-											borderRadius: "50%",
-											background: hex,
-											border:
-												presetAccent.toLowerCase() === hex
-													? "2px solid #ffffff"
-													: "2px solid transparent",
-										}}
-									/>
-								))}
+						<fieldset className="orq-fieldset">
+							<legend className="orq-legend">Cor de destaque</legend>
+							<div className="orq-swatch-row">
+								{PRESET_ACCENT_PALETTE.map((hex) => {
+									const selected = presetAccent.toLowerCase() === hex.toLowerCase();
+									const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+									let checkColor = "#ffffff";
+									if (m) {
+										const n = Number.parseInt(m[1]!, 16);
+										const r = (n >> 16) & 255;
+										const g = (n >> 8) & 255;
+										const b = n & 255;
+										if (r * 0.299 + g * 0.587 + b * 0.114 > 150) checkColor = "#111111";
+									}
+									return (
+										<button
+											key={hex}
+											type="button"
+											className="orq-swatch-btn"
+											aria-label={`Selecionar cor ${hex}`}
+											aria-pressed={selected}
+											style={{ background: hex, color: checkColor }}
+											onClick={() => setPresetAccent(hex)}
+										>
+											{selected && <Check size={14} strokeWidth={3} aria-hidden="true" />}
+										</button>
+									);
+								})}
 								<input
+									id="preset-accent-hex"
 									type="text"
 									aria-label="Cor hexadecimal do preset"
-									className="text-input"
-									style={{ width: 96, flex: "none", fontFamily: "var(--font-mono)" }}
+									className="orq-input orq-input-mono"
+									spellCheck={false}
+									style={{ width: 108, flex: "none" }}
 									value={presetAccent}
 									onChange={(e) => setPresetAccent(e.target.value)}
 								/>
 							</div>
-						</div>
+						</fieldset>
 
-						<div style={{ display: "flex", flexWrap: "wrap", gap: 14, fontSize: 12 }}>
-							<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+						<div className="orq-checkbox-row-wrap">
+							<label className="orq-checkbox-label">
 								<input
 									type="checkbox"
 									checked={presetMaestro}
@@ -460,7 +806,7 @@ export function PresetsModal({
 								/>
 								Perfil Maestro (orquestrador)
 							</label>
-							<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+							<label className="orq-checkbox-label">
 								<input
 									type="checkbox"
 									checked={presetChat}
@@ -468,7 +814,7 @@ export function PresetsModal({
 								/>
 								Iniciar em modo Chat
 							</label>
-							<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+							<label className="orq-checkbox-label">
 								<input
 									type="checkbox"
 									checked={presetQuickStart}
@@ -478,13 +824,43 @@ export function PresetsModal({
 							</label>
 						</div>
 
-						<div className="modal-actions" style={{ marginTop: 10 }}>
+						{confirmDiscard === "preset" && (
+							<div className="orq-confirm-bar is-warn" role="region" aria-label="Descartar rascunho">
+								<span>Descartar alterações não salvas deste preset?</span>
+								<div className="orq-confirm-actions">
+									<button
+										type="button"
+										className="btn btn-sm"
+										autoFocus
+										onClick={() => setConfirmDiscard(null)}
+									>
+										Continuar editando
+									</button>
+									<button
+										type="button"
+										className="btn btn-sm danger"
+										onClick={() => {
+											setConfirmDiscard(null);
+											setShowPresetForm(false);
+											setEditingPresetId(null);
+											setPresetLabelError("");
+										}}
+									>
+										Descartar
+									</button>
+								</div>
+							</div>
+						)}
+
+						<div className="orq-form-actions">
 							<button
 								type="button"
 								className="btn"
 								onClick={() => {
+									setConfirmDiscard(null);
 									setShowPresetForm(false);
 									setEditingPresetId(null);
+									setPresetLabelError("");
 								}}
 							>
 								Cancelar
@@ -497,33 +873,43 @@ export function PresetsModal({
 				)}
 
 				{vm.activeTab === "roles" && showRoleForm && (
-					<form
-						onSubmit={handleRoleSubmit}
-						style={{
-							padding: 12,
-							borderRadius: 10,
-							background: "#232323",
-							border: "1px solid var(--border-subtle)",
-						}}
-					>
-						<div style={{ display: "grid", gridTemplateColumns: "1fr 160px", gap: 10 }}>
-							<div className="field">
-								<label htmlFor="role-name-input">Nome da role</label>
+					<form className="orq-form-card" noValidate onSubmit={handleRoleSubmit}>
+						<h3 className="orq-form-title">{editingRoleId ? "Editar role" : "Nova role"}</h3>
+						<div className="orq-form-grid">
+							<div className="orq-field">
+								<label className="orq-field-label" htmlFor="role-name-input">
+									Nome da role
+								</label>
 								<input
+									ref={roleNameRef}
 									id="role-name-input"
+									name="roleName"
 									type="text"
-									className="text-input"
-									placeholder="ex.: Especialista React/UX, Revisor QA..."
+									className="orq-input"
+									placeholder="ex.: Especialista React/UX, Revisor QA"
 									value={roleName}
-									autoFocus
-									onChange={(e) => setRoleName(e.target.value)}
+									data-autofocus
+									aria-invalid={roleNameError ? "true" : undefined}
+									aria-describedby={roleNameError ? "role-name-error" : undefined}
+									onChange={(e) => {
+										setRoleName(e.target.value);
+										if (roleNameError) setRoleNameError("");
+									}}
 								/>
+								{roleNameError && (
+									<span id="role-name-error" className="orq-field-error">
+										<AlertTriangle size={12} aria-hidden="true" />
+										{roleNameError}
+									</span>
+								)}
 							</div>
-							<div className="field">
-								<label htmlFor="role-scope-select">Escopo</label>
+							<div className="orq-field">
+								<label className="orq-field-label" htmlFor="role-scope-select">
+									Escopo
+								</label>
 								<select
 									id="role-scope-select"
-									className="text-input"
+									className="orq-select"
 									value={roleScope}
 									onChange={(e) => setRoleScope(e.target.value as RoleScope)}
 								>
@@ -533,35 +919,72 @@ export function PresetsModal({
 							</div>
 						</div>
 
-						<div className="field">
-							<label htmlFor="role-prompt-input">Prompt de instruções</label>
+						<div className="orq-field">
+							<label className="orq-field-label" htmlFor="role-prompt-input">
+								Prompt de instruções
+							</label>
 							<textarea
+								ref={rolePromptRef}
 								id="role-prompt-input"
+								name="rolePrompt"
 								rows={4}
+								className="orq-textarea orq-textarea-mono"
 								value={rolePrompt}
-								onChange={(e) => setRolePrompt(e.target.value)}
-								placeholder="Defina responsabilidades, regras arquiteturais e critérios de entrega..."
-								style={{
-									width: "100%",
-									padding: 10,
-									borderRadius: 8,
-									border: "1px solid var(--border-strong)",
-									background: "#121212",
-									color: "#ececec",
-									fontFamily: "var(--font-mono)",
-									fontSize: 12,
-									resize: "vertical",
+								aria-invalid={rolePromptError ? "true" : undefined}
+								aria-describedby={rolePromptError ? "role-prompt-error" : undefined}
+								onChange={(e) => {
+									setRolePrompt(e.target.value);
+									if (rolePromptError) setRolePromptError("");
 								}}
+								placeholder="Defina responsabilidades, regras arquiteturais e critérios de entrega…"
 							/>
+							{rolePromptError && (
+								<span id="role-prompt-error" className="orq-field-error">
+									<AlertTriangle size={12} aria-hidden="true" />
+									{rolePromptError}
+								</span>
+							)}
 						</div>
 
-						<div className="modal-actions" style={{ marginTop: 10 }}>
+						{confirmDiscard === "role" && (
+							<div className="orq-confirm-bar is-warn" role="region" aria-label="Descartar rascunho">
+								<span>Descartar alterações não salvas desta role?</span>
+								<div className="orq-confirm-actions">
+									<button
+										type="button"
+										className="btn btn-sm"
+										autoFocus
+										onClick={() => setConfirmDiscard(null)}
+									>
+										Continuar editando
+									</button>
+									<button
+										type="button"
+										className="btn btn-sm danger"
+										onClick={() => {
+											setConfirmDiscard(null);
+											setShowRoleForm(false);
+											setEditingRoleId(null);
+											setRoleNameError("");
+											setRolePromptError("");
+										}}
+									>
+										Descartar
+									</button>
+								</div>
+							</div>
+						)}
+
+						<div className="orq-form-actions">
 							<button
 								type="button"
 								className="btn"
 								onClick={() => {
+									setConfirmDiscard(null);
 									setShowRoleForm(false);
 									setEditingRoleId(null);
+									setRoleNameError("");
+									setRolePromptError("");
 								}}
 							>
 								Cancelar
@@ -573,91 +996,99 @@ export function PresetsModal({
 					</form>
 				)}
 
-				<div
-					style={{
-						overflowY: "auto",
-						display: "flex",
-						flexDirection: "column",
-						gap: 8,
-					}}
-				>
-					{vm.activeTab === "presets" ? (
-						vm.presets.map((preset) => (
-							<div
-								key={preset.id}
-								style={{
-									padding: 12,
-									borderRadius: 10,
-									background: "#171717",
-									border: "1px solid var(--border-subtle)",
-									display: "flex",
-									alignItems: "center",
-									justifyContent: "space-between",
-									gap: 10,
-								}}
-							>
-								<div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
-									<span
-										style={{
-											width: 12,
-											height: 12,
-											borderRadius: "50%",
-											background: preset.accent,
-											flexShrink: 0,
-										}}
-									/>
-									<div style={{ minWidth: 0 }}>
-										<div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-											<strong style={{ fontSize: 13.5 }}>{preset.label}</strong>
-											<span className="card-status-chip" style={{ fontFamily: "var(--font-mono)" }}>
-												{preset.command || "(shell)"}
+				{vm.activeTab === "presets" ? (
+					vm.presets.map((preset, index) => (
+						<article
+							key={preset.id}
+							draggable
+							onDragStart={() => setDraggingPresetId(preset.id)}
+							onDragOver={(e) => {
+								e.preventDefault();
+								if (draggingPresetId && draggingPresetId !== preset.id) {
+									setDragOverPresetId(preset.id);
+								}
+							}}
+							onDragLeave={() => {
+								if (dragOverPresetId === preset.id) setDragOverPresetId(null);
+							}}
+							onDrop={(e) => {
+								e.preventDefault();
+								handleDropPreset(preset.id);
+							}}
+							onDragEnd={() => {
+								setDraggingPresetId(null);
+								setDragOverPresetId(null);
+							}}
+							className={`orq-item-card ${dragOverPresetId === preset.id ? "is-drag-over" : ""} ${draggingPresetId === preset.id ? "is-muted" : ""}`}
+						>
+							<div className="orq-item-row">
+								<div className="orq-item-main">
+									<div className="orq-item-title-row">
+										<GripVertical
+											size={14}
+											aria-hidden="true"
+											style={{ color: "var(--text-secondary)", cursor: "grab", flexShrink: 0 }}
+										/>
+										<span
+											className="orq-status-dot"
+											style={{ background: preset.accent }}
+											aria-hidden="true"
+										/>
+										<strong className="orq-item-title">{preset.label}</strong>
+										<span className="orq-badge orq-badge-mono">
+											{preset.command || "(shell)"}
+										</span>
+										{preset.maestro && (
+											<span className="orq-badge orq-badge-blue">
+												<Crown size={10} aria-hidden="true" />
+												Maestro
 											</span>
-											{preset.maestro && (
-												<span
-													className="card-status-chip"
-													style={{
-														background: "rgba(59, 130, 246, 0.16)",
-														color: "#93c5fd",
-													}}
-												>
-													<Crown size={10} style={{ marginRight: 3 }} />
-													Maestro
-												</span>
-											)}
-											{preset.chat && (
-												<span
-													className="card-status-chip"
-													style={{
-														background: "rgba(168, 85, 247, 0.16)",
-														color: "#d8b4fe",
-													}}
-												>
-													<MessageSquare size={10} style={{ marginRight: 3 }} />
-													Chat
-												</span>
-											)}
-											{preset.quickStart !== false && (
-												<span className="card-status-chip">
-													<Zap size={10} style={{ marginRight: 2 }} />
-													Quick
-												</span>
-											)}
-											{preset.account && (
-												<span className="card-status-chip">
-													<User size={10} style={{ marginRight: 3 }} />
-													{preset.account}
-												</span>
-											)}
-										</div>
-										{preset.description && (
-											<div style={{ fontSize: 11.5, color: "var(--text-muted)", marginTop: 2 }}>
-												{preset.description}
-											</div>
+										)}
+										{preset.chat && (
+											<span className="orq-badge orq-badge-purple">
+												<MessageSquare size={10} aria-hidden="true" />
+												Chat
+											</span>
+										)}
+										{preset.quickStart !== false && (
+											<span className="orq-badge">
+												<Zap size={10} aria-hidden="true" />
+												Quick
+											</span>
+										)}
+										{preset.account && (
+											<span className="orq-badge">
+												<User size={10} aria-hidden="true" />
+												{preset.account}
+											</span>
 										)}
 									</div>
+									{preset.description && (
+										<div className="orq-item-meta">{preset.description}</div>
+									)}
 								</div>
 
-								<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+								<div className="orq-item-actions">
+									<button
+										type="button"
+										className="icon-btn"
+										title="Mover para cima"
+										aria-label={`Mover preset ${preset.label} para cima`}
+										disabled={index === 0}
+										onClick={() => vm.movePreset(preset.id, "up")}
+									>
+										<ArrowUp size={14} aria-hidden="true" />
+									</button>
+									<button
+										type="button"
+										className="icon-btn"
+										title="Mover para baixo"
+										aria-label={`Mover preset ${preset.label} para baixo`}
+										disabled={index === vm.presets.length - 1}
+										onClick={() => vm.movePreset(preset.id, "down")}
+									>
+										<ArrowDown size={14} aria-hidden="true" />
+									</button>
 									<button
 										type="button"
 										className="icon-btn"
@@ -665,65 +1096,92 @@ export function PresetsModal({
 										aria-label={`Editar preset ${preset.label}`}
 										onClick={() => openPresetEditor(preset)}
 									>
-										<Pencil size={14} />
+										<Pencil size={14} aria-hidden="true" />
 									</button>
 									{preset.id !== "shell" && (
-										<button
-											type="button"
-											className="icon-btn danger"
-											title="Remover preset"
-											aria-label={`Remover preset ${preset.label}`}
-											onClick={() => vm.deletePreset(preset.id)}
-										>
-											<Trash2 size={14} />
-										</button>
+										<>
+											<span className="orq-action-divider" aria-hidden="true" />
+											<button
+												type="button"
+												className="icon-btn danger"
+												title="Remover preset"
+												aria-label={`Remover preset ${preset.label}`}
+												onClick={() =>
+													setConfirmDeletePresetId(
+														confirmDeletePresetId === preset.id ? null : preset.id,
+													)
+												}
+											>
+												<Trash2 size={14} aria-hidden="true" />
+											</button>
+										</>
 									)}
 								</div>
 							</div>
-						))
-					) : vm.roles.length === 0 ? (
-						<div
-							style={{
-								padding: 24,
-								textAlign: "center",
-								borderRadius: 10,
-								background: "#171717",
-								border: "1px dashed var(--border-strong)",
-								color: "var(--text-secondary)",
-							}}
-						>
+
+							{confirmDeletePresetId === preset.id && (
+								<div
+									className="orq-confirm-bar"
+									role="region"
+									aria-label={`Confirmar remoção de ${preset.label}`}
+								>
+									<span>
+										Remover o preset <strong>{preset.label}</strong>?
+									</span>
+									<div className="orq-confirm-actions">
+										<button
+											type="button"
+											className="btn btn-sm"
+											autoFocus
+											onClick={() => setConfirmDeletePresetId(null)}
+										>
+											Cancelar
+										</button>
+										<button
+											type="button"
+											className="btn btn-sm danger"
+											onClick={() => {
+												vm.deletePreset(preset.id);
+												setConfirmDeletePresetId(null);
+											}}
+										>
+											Remover
+										</button>
+									</div>
+								</div>
+							)}
+						</article>
+					))
+				) : vm.activeTab === "roles" ? (
+					vm.roles.length === 0 ? (
+						<div className="orq-empty">
 							Nenhuma role configurada ainda. Crie papéis reutilizáveis para orientar seus agentes
 							no canvas.
 						</div>
 					) : (
 						vm.roles.map((role) => (
-							<div
-								key={role.id}
-								style={{
-									padding: 12,
-									borderRadius: 10,
-									background: "#171717",
-									border: "1px solid var(--border-subtle)",
-									display: "flex",
-									flexDirection: "column",
-									gap: 6,
-								}}
-							>
-								<div
-									style={{
-										display: "flex",
-										alignItems: "center",
-										justifyContent: "space-between",
-										gap: 10,
-									}}
-								>
-									<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-										<strong style={{ fontSize: 13.5 }}>{role.name}</strong>
-										<span className="card-status-chip">
+							<article key={role.id} className="orq-item-card">
+								<div className="orq-item-row">
+									<div className="orq-item-title-row">
+										<strong className="orq-item-title">{role.name}</strong>
+										<span className="orq-badge">
 											{role.scope === "global" ? "Global" : "Workspace"}
 										</span>
 									</div>
-									<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+									<div className="orq-item-actions">
+										<button
+											type="button"
+											className="btn btn-sm"
+											aria-label={`Copiar prompt ${role.name}`}
+											onClick={() => void handleCopyPrompt(role)}
+										>
+											{copiedRoleId === role.id ? (
+												<Check size={12} aria-hidden="true" />
+											) : (
+												<Copy size={12} aria-hidden="true" />
+											)}
+											{copiedRoleId === role.id ? "Copiado" : "Copiar"}
+										</button>
 										<button
 											type="button"
 											className="icon-btn"
@@ -731,40 +1189,158 @@ export function PresetsModal({
 											aria-label={`Editar role ${role.name}`}
 											onClick={() => openRoleEditor(role)}
 										>
-											<Pencil size={14} />
+											<Pencil size={14} aria-hidden="true" />
 										</button>
+										<span className="orq-action-divider" aria-hidden="true" />
 										<button
 											type="button"
 											className="icon-btn danger"
 											title="Excluir role"
 											aria-label={`Excluir role ${role.name}`}
-											onClick={() => vm.deleteRole(role.id)}
+											onClick={() =>
+												setConfirmDeleteRoleId(
+													confirmDeleteRoleId === role.id ? null : role.id,
+												)
+											}
 										>
-											<Trash2 size={14} />
+											<Trash2 size={14} aria-hidden="true" />
 										</button>
 									</div>
 								</div>
-								<pre
-									style={{
-										margin: 0,
-										padding: 8,
-										borderRadius: 6,
-										background: "#232323",
-										color: "#d4d4d4",
-										fontFamily: "var(--font-mono)",
-										fontSize: 11.5,
-										whiteSpace: "pre-wrap",
-										maxHeight: 96,
-										overflowY: "auto",
-									}}
-								>
-									{role.prompt}
-								</pre>
-							</div>
+
+								<pre className="orq-code-block">{role.prompt}</pre>
+
+								{confirmDeleteRoleId === role.id && (
+									<div
+										className="orq-confirm-bar"
+										role="region"
+										aria-label={`Confirmar exclusão de ${role.name}`}
+									>
+										<span>
+											Excluir a role <strong>{role.name}</strong>?
+										</span>
+										<div className="orq-confirm-actions">
+											<button
+												type="button"
+												className="btn btn-sm"
+												autoFocus
+												onClick={() => setConfirmDeleteRoleId(null)}
+											>
+												Cancelar
+											</button>
+											<button
+												type="button"
+												className="btn btn-sm danger"
+												onClick={() => {
+													vm.deleteRole(role.id);
+													setConfirmDeleteRoleId(null);
+												}}
+											>
+												Excluir
+											</button>
+										</div>
+									</div>
+								)}
+							</article>
 						))
-					)}
-				</div>
+					)
+				) : vm.activeTab === "skills" ? (
+					skillsLoading ? (
+						<div className="orq-empty" role="status">
+							Lendo pastas de skills locais…
+						</div>
+					) : skills.length === 0 ? (
+						<div className="orq-empty">
+							Nenhuma skill encontrada em <code>.agents/skills</code>, <code>.claude/skills</code>{" "}
+							ou pastas globais acessíveis.
+						</div>
+					) : (
+						skills.map((skill) => {
+							const isOpen = skillPreview?.path === skill.path;
+							return (
+								<article key={skill.id} className="orq-item-card">
+									<div className="orq-item-row">
+										<div className="orq-item-main">
+											<div className="orq-item-title-row">
+												<Wrench
+													size={13}
+													style={{ color: "var(--text-secondary)", flexShrink: 0 }}
+													aria-hidden="true"
+												/>
+												<strong className="orq-item-title">{skill.name}</strong>
+												<span className="orq-badge">
+													{skill.scope === "workspace" ? "Workspace" : "Global"}
+												</span>
+											</div>
+											<div className="orq-item-meta">{skill.source}</div>
+										</div>
+										<button
+											type="button"
+											className="btn btn-sm"
+											aria-expanded={isOpen}
+											aria-label={`${isOpen ? "Fechar" : "Ver"} SKILL.md de ${skill.name}`}
+											onClick={() => void handlePreviewSkill(skill)}
+										>
+											{isOpen ? "Fechar" : "Ver SKILL.md"}
+										</button>
+									</div>
+									{isOpen && skillPreview && (
+										<pre className="orq-code-block">
+											{skillPreview.content}
+											{skillPreview.truncated ? "\n… (conteúdo truncado)" : ""}
+										</pre>
+									)}
+								</article>
+							);
+						})
+					)
+				) : (
+					<>
+						<div className="orq-alert orq-alert-info" role="note">
+							<Activity size={15} aria-hidden="true" />
+							<span className="orq-alert-text">
+								Uso real disponível localmente:{" "}
+								<strong>{plural(Object.keys(activePtys).length, "PTY ativo", "PTYs ativos")}</strong>{" "}
+								em{" "}
+								<strong>{plural(state.workspaces.length, "workspace", "workspaces")}</strong>.
+								Cotas, tokens e cobrança de provedores externos não estão disponíveis no Orquestra.
+							</span>
+						</div>
+						{accountSummaries.length === 0 ? (
+							<div className="orq-empty">
+								Nenhuma conta ou perfil configurado ainda. Edite um preset para associar um perfil
+								de conta.
+							</div>
+						) : (
+							accountSummaries.map((row) => (
+								<article key={row.account.toLowerCase()} className="orq-item-card">
+									<div className="orq-item-row">
+										<div className="orq-item-main">
+											<div className="orq-item-title-row">
+												<User
+													size={13}
+													style={{ color: "var(--text-secondary)" }}
+													aria-hidden="true"
+												/>
+												<strong className="orq-item-title">{row.account}</strong>
+											</div>
+											<div className="orq-item-meta">
+												{plural(row.nodes, "terminal configurado", "terminais configurados")}
+												{row.presets.length > 0 ? ` · Presets: ${row.presets.join(", ")}` : ""}
+											</div>
+										</div>
+										<span
+											className={`orq-badge ${row.activePtys > 0 ? "orq-badge-green" : ""}`}
+										>
+											{plural(row.activePtys, "ativo", "ativos")}
+										</span>
+									</div>
+								</article>
+							))
+						)}
+					</>
+				)}
 			</div>
-		</div>
+		</ModalDialog>
 	);
 }

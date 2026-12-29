@@ -26,7 +26,7 @@ const pngPath = path.join(repoRoot, "assets", "icon.png");
 const installedIcon = path.join(iconsDir, "orquestra.png");
 const launcherPath = path.join(appsDir, "orquestra");
 const desktopPath = path.join(desktopDir, "orquestra.desktop");
-const electronBin = path.join(repoRoot, "node_modules", ".bin", "electron");
+const electronBin = path.join(repoRoot, "node_modules", "electron", "dist", "electron");
 
 await fs.mkdir(appsDir, { recursive: true });
 await fs.mkdir(desktopDir, { recursive: true });
@@ -60,7 +60,7 @@ Exec="${launcherPath}" %U
 Icon=${iconForDesktop}
 Terminal=false
 Categories=Development;IDE;Utility;
-StartupWMClass=Orquestra
+StartupWMClass=orquestra
 `;
 await fs.writeFile(desktopPath, desktopEntry, "utf8");
 

@@ -37,6 +37,7 @@ export interface ApplyPartituraResult {
 }
 
 export interface IPartituraUseCases {
+	importLayouts(state: AppState, workspaceId: string, text: string): AppState;
 	listAvailable(state: AppState, workspaceId: string): Partitura[];
 	saveFromWorkspace(
 		state: AppState,

@@ -5,6 +5,7 @@
  * Sanitiza TODAS as coleções sem casts cegos (`as`) — correção do Bug #7 da auditoria Prisma.
  */
 
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { sanitizeRemoteSpaceConfig } from "./remote-spaces.ts";
@@ -128,6 +129,7 @@ function sanitizePortalUrl(raw: unknown): string {
 	if (typeof raw !== "string") return "https://example.com";
 	const trimmed = raw.trim();
 	if (!trimmed) return "https://example.com";
+	if (trimmed.toLowerCase() === "about:blank") return "about:blank";
 	if (/^https?:\/\//i.test(trimmed)) return trimmed;
 	return `https://${trimmed}`;
 }
@@ -295,6 +297,7 @@ function sanitizeNode(
 			proxy: typeof n.proxy === "string" && n.proxy.trim() ? n.proxy.trim() : undefined,
 			proxyBypass:
 				typeof n.proxyBypass === "string" && n.proxyBypass.trim() ? n.proxyBypass.trim() : undefined,
+			...(typeof n.proxyOnly === "string" && n.proxyOnly.trim() ? { proxyOnly: n.proxyOnly.trim() } : {}),
 			...(n.proxyAllowDirect ? { proxyAllowDirect: true } : {}),
 			simulatorId:
 				typeof n.simulatorId === "string" && n.simulatorId.trim() ? n.simulatorId.trim() : undefined,
@@ -491,6 +494,9 @@ function sanitizeDrawings(raw: unknown, floorIds: Set<string>, defaultFloorId: s
 				typeof s.width === "number" && Number.isFinite(s.width)
 					? Math.min(24, Math.max(1, Math.round(s.width)))
 					: 3,
+			...(typeof s.opacity === "number" && Number.isFinite(s.opacity)
+				? { opacity: Math.min(1, Math.max(0.05, Math.round(s.opacity * 100) / 100)) }
+				: {}),
 			points,
 		});
 	}
@@ -534,14 +540,17 @@ function sanitizeRoles(raw: unknown, workspaceIds: Set<string>): AgentRole[] {
 		if (typeof r.name !== "string" || !r.name.trim()) continue;
 		seen.add(r.id);
 		const scope = r.scope === "workspace" ? "workspace" : "global";
+		if (scope === "workspace") {
+			if (typeof r.workspaceId !== "string" || !workspaceIds.has(r.workspaceId)) {
+				continue;
+			}
+		}
 		out.push({
 			id: r.id.trim(),
 			name: r.name.trim(),
 			prompt: typeof r.prompt === "string" ? r.prompt : "",
 			scope,
-			...(scope === "workspace" && typeof r.workspaceId === "string" && workspaceIds.has(r.workspaceId)
-				? { workspaceId: r.workspaceId }
-				: {}),
+			...(scope === "workspace" ? { workspaceId: r.workspaceId as string } : {}),
 		});
 	}
 	return out;
@@ -595,6 +604,10 @@ function sanitizeRoutines(raw: unknown, workspaceIds: Set<string>): Routine[] {
 			...(typeof r.maxRuns === "number" && Number.isInteger(r.maxRuns) && r.maxRuns > 0 ? { maxRuns: r.maxRuns } : {}),
 			...(typeof r.until === "string" && r.until.trim() ? { until: r.until.trim() } : {}),
 			...(typeof r.lastRunAt === "string" ? { lastRunAt: r.lastRunAt } : {}),
+			...(Array.isArray(r.runHistory) ? {
+				runHistory: r.runHistory.filter((at): at is string =>
+					typeof at === "string" && Number.isFinite(Date.parse(at))).slice(0, 100),
+			} : {}),
 			...(typeof r.nextFireAt === "string" ? { nextFireAt: r.nextFireAt } : {}),
 		});
 	}
@@ -613,6 +626,11 @@ function sanitizePartituras(raw: unknown, workspaceIds: Set<string>): Partitura[
 		if (!Array.isArray(p.nodes)) continue;
 		seen.add(p.id);
 		const scope = p.scope === "workspace" ? "workspace" : "global";
+		if (scope === "workspace") {
+			if (typeof p.workspaceId !== "string" || !workspaceIds.has(p.workspaceId)) {
+				continue;
+			}
+		}
 		out.push({
 			id: p.id.trim(),
 			name: p.name.trim(),
@@ -620,9 +638,7 @@ function sanitizePartituras(raw: unknown, workspaceIds: Set<string>): Partitura[
 			...(typeof p.icon === "string" && p.icon.trim() ? { icon: p.icon.trim() } : {}),
 			...(typeof p.color === "string" && HEX_RE.test(p.color) ? { color: p.color } : {}),
 			scope,
-			...(scope === "workspace" && typeof p.workspaceId === "string" && workspaceIds.has(p.workspaceId)
-				? { workspaceId: p.workspaceId }
-				: {}),
+			...(scope === "workspace" ? { workspaceId: p.workspaceId as string } : {}),
 			nodes: (() => {
 				const cleanNodes: Partitura["nodes"] = [];
 				for (let nIdx = 0; nIdx < p.nodes.length; nIdx++) {
@@ -773,28 +789,49 @@ export class WorkspaceStore {
 	}
 
 	async load(): Promise<AppState> {
+		let content: string;
 		try {
-			const content = await fs.readFile(this.#filePath, "utf8");
+			content = await fs.readFile(this.#filePath, "utf8");
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException)?.code;
+			if (code === "ENOENT") {
+				const fresh = createDefaultState(this.#homeDir);
+				await this.save(fresh);
+				return fresh;
+			}
+			// Erros transitórios de E/S (EACCES, EMFILE, EIO) não devem destruir o estado salvo.
+			throw err;
+		}
+		try {
 			const parsed: unknown = JSON.parse(content);
 			return sanitizeState(parsed, this.#homeDir);
 		} catch (err) {
-			const code = (err as NodeJS.ErrnoException)?.code;
-			if (code !== "ENOENT") {
+			if (err instanceof SyntaxError) {
 				const backupPath = `${this.#filePath}.corrupt.${Date.now()}`;
 				await fs.rename(this.#filePath, backupPath).catch(() => {});
+				const fresh = createDefaultState(this.#homeDir);
+				await this.save(fresh);
+				return fresh;
 			}
-			const fresh = createDefaultState(this.#homeDir);
-			await this.save(fresh);
-			return fresh;
+			throw err;
 		}
 	}
 
 	async save(state: AppState): Promise<AppState> {
 		const clean = sanitizeState(state, this.#homeDir);
-		await fs.mkdir(path.dirname(this.#filePath), { recursive: true });
-		const tempPath = `${this.#filePath}.tmp.${process.pid}.${Date.now()}`;
-		await fs.writeFile(tempPath, JSON.stringify(clean, null, 2), "utf8");
-		await fs.rename(tempPath, this.#filePath);
+		await fs.mkdir(path.dirname(this.#filePath), { recursive: true, mode: 0o700 });
+		const nonce = crypto.randomBytes(4).toString("hex");
+		const tempPath = `${this.#filePath}.tmp.${process.pid}.${Date.now()}.${nonce}`;
+		try {
+			await fs.writeFile(tempPath, JSON.stringify(clean, null, 2), {
+				encoding: "utf8",
+				mode: 0o600,
+			});
+			await fs.rename(tempPath, this.#filePath);
+		} catch (err) {
+			await fs.unlink(tempPath).catch(() => {});
+			throw err;
+		}
 		return clean;
 	}
 }

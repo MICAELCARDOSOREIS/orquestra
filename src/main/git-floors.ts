@@ -24,6 +24,7 @@ export interface CreateFloorWorktreeOptions {
 	copyMode?: boolean;
 	dirPath?: string;
 	baseDir?: string;
+	fromPath?: string;
 }
 
 export interface LandFloorWorktreeOptions {
@@ -41,6 +42,7 @@ export interface DeleteFloorWorktreeOptions {
 	floor: Floor;
 	keepBranch?: boolean;
 	keepFolder?: boolean;
+	force?: boolean;
 	callerFloorId?: string;
 	groundFloorId?: string;
 }
@@ -56,6 +58,7 @@ export interface CreatePullRequestFloorOptions {
 	pr: string | number;
 	name?: string;
 	baseDir?: string;
+	copyMode?: boolean;
 	runCommand?: CommandRunner;
 }
 
@@ -192,37 +195,73 @@ export async function createFloorWorktree(
 	}
 
 	const rootDir = path.resolve(opts.rootDir);
+	const sourceDir = opts.fromPath?.trim() ? path.resolve(opts.fromPath.trim()) : rootDir;
 	const baseDir = opts.baseDir ? path.resolve(opts.baseDir) : path.join(rootDir, FLOORS_DIR_NAME);
 	const floorId = `floor-${slug}-${crypto.randomBytes(3).toString("hex")}`;
 	const customDir = opts.dirPath?.trim() ? path.resolve(opts.dirPath.trim()) : undefined;
 
+	if (customDir && !opts.copyMode) {
+		const existingStat = await fs.stat(customDir).catch(() => null);
+		if (existingStat?.isDirectory()) {
+			let detectedBranch: string | undefined = opts.branch?.trim();
+			if (!detectedBranch && (await isGitRepo(customDir))) {
+				const br = await runGit(customDir, ["rev-parse", "--abbrev-ref", "HEAD"]);
+				if (br.ok && br.stdout.trim() && br.stdout.trim() !== "HEAD") {
+					detectedBranch = br.stdout.trim();
+				}
+			}
+			const floor: Floor = {
+				id: floorId,
+				name,
+				dirPath: customDir,
+				...(detectedBranch ? { branch: detectedBranch } : {}),
+				isWorktree: false,
+				isGround: false,
+				statusState: "idle",
+				statusText: "",
+			};
+			return {
+				ok: true,
+				floor,
+				message: `Floor '${name}' conectado à pasta existente ${customDir}.`,
+			};
+		}
+	}
+
 	if (opts.copyMode) {
 		const dirPath = customDir ?? (await allocateUniqueDir(baseDir, slug));
 		const floorsRoot = path.join(rootDir, FLOORS_DIR_NAME);
-		const relToRoot = path.relative(rootDir, dirPath);
+		const relToRoot = path.relative(sourceDir, dirPath);
 		const insideRoot = relToRoot !== "" && !relToRoot.startsWith("..") && !path.isAbsolute(relToRoot);
 		const relToFloors = path.relative(floorsRoot, dirPath);
 		const insideFloors = relToFloors !== "" && !relToFloors.startsWith("..") && !path.isAbsolute(relToFloors);
-		if (dirPath === rootDir || (insideRoot && !insideFloors)) {
+		if (dirPath === sourceDir || (insideRoot && !insideFloors)) {
 			return {
 				ok: false,
 				error: "Em modo cópia, 'dirPath' não pode ser a própria raiz nem subpasta direta fora de .orquestra-floors.",
 			};
 		}
 		if (!opts.baseDir && !customDir) {
-			await ensureLocalGitExclude(rootDir);
+			await ensureLocalGitExclude(sourceDir);
 		}
 		await fs.mkdir(dirPath, { recursive: true });
-		const entries = await fs.readdir(rootDir, { withFileTypes: true });
+		const entries = await fs.readdir(sourceDir, { withFileTypes: true });
 		for (const entry of entries) {
 			if (entry.name === FLOORS_DIR_NAME) continue;
-			const src = path.join(rootDir, entry.name);
+			const src = path.join(sourceDir, entry.name);
 			const dest = path.join(dirPath, entry.name);
 			if (path.resolve(dest) === path.resolve(src)) continue;
 			await fs.cp(src, dest, { recursive: true });
 		}
-		await copyEnvFiles(rootDir, dirPath);
+		await copyEnvFiles(sourceDir, dirPath);
 		await fs.writeFile(path.join(dirPath, ".orquestra-floor-marker"), floorId, "utf8").catch(() => {});
+		if (opts.branch?.trim() && isValidBranchName(opts.branch.trim()) && (await isGitRepo(dirPath))) {
+			const targetBr = opts.branch.trim();
+			const sw = await safeSwitchBranch(dirPath, targetBr);
+			if (!sw.ok && !opts.existingBranch) {
+				await runGit(dirPath, ["checkout", "-b", targetBr]);
+			}
+		}
 		const floor: Floor = {
 			id: floorId,
 			name,
@@ -240,12 +279,12 @@ export async function createFloorWorktree(
 		};
 	}
 
-	const useGit = !opts.noGit && (await isGitRepo(rootDir));
+	const useGit = !opts.noGit && (await isGitRepo(sourceDir));
 
 	if (!useGit) {
 		const dirPath = customDir ?? (await allocateUniqueDir(baseDir, slug));
 		await fs.mkdir(dirPath, { recursive: true });
-		await copyEnvFiles(rootDir, dirPath);
+		await copyEnvFiles(sourceDir, dirPath);
 		await fs.writeFile(path.join(dirPath, ".orquestra-floor-marker"), floorId, "utf8").catch(() => {});
 		const floor: Floor = {
 			id: floorId,
@@ -269,14 +308,14 @@ export async function createFloorWorktree(
 	}
 
 	if (!opts.baseDir && !customDir) {
-		await ensureLocalGitExclude(rootDir);
+		await ensureLocalGitExclude(sourceDir);
 	}
 
 	const dirPath = customDir ?? (await allocateUniqueDir(baseDir, slug));
 	if (customDir) {
 		await fs.mkdir(path.dirname(customDir), { recursive: true });
 	}
-	const branchExists = (await runGit(rootDir, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).ok;
+	const branchExists = (await runGit(sourceDir, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).ok;
 
 	if (opts.existingBranch && !branchExists) {
 		return { ok: false, error: `Branch existente '${branch}' não encontrada.` };
@@ -286,12 +325,12 @@ export async function createFloorWorktree(
 		? ["worktree", "add", dirPath, branch]
 		: ["worktree", "add", "-b", branch, dirPath];
 
-	const addRes = await runGit(rootDir, addArgs);
+	const addRes = await runGit(sourceDir, addArgs);
 	if (!addRes.ok) {
 		return { ok: false, error: `Falha ao criar worktree Git: ${addRes.error}` };
 	}
 
-	await copyEnvFiles(rootDir, dirPath);
+	await copyEnvFiles(sourceDir, dirPath);
 
 	const floor: Floor = {
 		id: floorId,
@@ -459,9 +498,29 @@ export async function deleteFloorWorktree(
 		.catch(() => false);
 
 	if (floor.isWorktree) {
-		const rmRes = await runGit(rootDir, ["worktree", "remove", "--force", floorDir]);
-		if (!rmRes.ok && (isInsideFloorsDir || hasFloorMarker)) {
-			await fs.rm(floorDir, { recursive: true, force: true });
+		if (!opts.force) {
+			const status = await runGit(floorDir, ["status", "--porcelain"]);
+			if (status.ok && status.stdout.trim()) {
+				return {
+					ok: false,
+					error: "O floor possui alterações não commitadas. Faça commit ou passe --force para excluir.",
+				};
+			}
+		}
+		const rmArgs = opts.force
+			? ["worktree", "remove", "--force", floorDir]
+			: ["worktree", "remove", floorDir];
+		const rmRes = await runGit(rootDir, rmArgs);
+		if (!rmRes.ok) {
+			if (!opts.force) {
+				return {
+					ok: false,
+					error: `Falha ao remover worktree (use --force se houver alterações pendentes): ${rmRes.error}`,
+				};
+			}
+			if (isInsideFloorsDir || hasFloorMarker) {
+				await fs.rm(floorDir, { recursive: true, force: true });
+			}
 		}
 		await runGit(rootDir, ["worktree", "prune"]);
 		worktreeRemoved = true;
@@ -577,6 +636,7 @@ export async function createPullRequestFloor(
 		name: floorName.slice(0, 64),
 		branch,
 		baseDir: opts.baseDir,
+		copyMode: opts.copyMode,
 	});
 	if (!created.ok || !created.floor) {
 		return created;

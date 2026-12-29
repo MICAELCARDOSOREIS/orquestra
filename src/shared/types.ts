@@ -159,6 +159,7 @@ export interface PortalNode extends BaseNode {
 	userAgent?: string;
 	proxy?: string;
 	proxyBypass?: string;
+	proxyOnly?: string;
 	proxyAllowDirect?: boolean;
 	simulatorId?: string;
 }
@@ -198,6 +199,7 @@ export interface DrawingStroke {
 	floorId: string;
 	color: string;
 	width: number;
+	opacity?: number;
 	points: Array<{ x: number; y: number }>;
 }
 
@@ -241,6 +243,8 @@ export interface Routine {
 	maxRuns?: number;
 	until?: string;
 	lastRunAt?: string;
+	/** Disparos mais recentes primeiro. Um vetor vazio significa histórico limpo. */
+	runHistory?: string[];
 	nextFireAt?: string;
 }
 
@@ -277,7 +281,7 @@ export interface Workspace {
 	updatedAt: string;
 }
 
-export type RemoteSpaceKind = "ssh" | "docker" | "podman";
+export type RemoteSpaceKind = "ssh" | "docker" | "podman" | "tmux" | "sandbox";
 
 export interface RemoteSpaceConfig {
 	kind: RemoteSpaceKind;
@@ -347,6 +351,15 @@ export interface ActivePtyInfo {
 	pid: number;
 }
 
+export interface PtyProcessInfo {
+	pid: number;
+	ppid: number;
+	name: string;
+	command: string;
+	state: string;
+	isRoot: boolean;
+}
+
 export interface DirEntry {
 	name: string;
 	path: string;
@@ -376,7 +389,86 @@ export interface PortalCommandResponse {
 	error?: string;
 }
 
+export type BackupReason = "manual" | "auto" | "pre-restaura";
+export type DataFolderTarget = "backups" | "data" | "portals";
+export type PortalClearMode = "cache" | "data" | "remove-orphan";
+
+export interface BackupEntry {
+	id: string;
+	fileName: string;
+	createdAt: string;
+	reason: BackupReason;
+	sizeBytes: number;
+	revision?: number;
+	workspaceCount: number;
+	spaceCount: number;
+	nodeCount: number;
+	sha256?: string;
+}
+
+export interface BackupSettings {
+	autoEnabled: boolean;
+	intervalMinutes: number;
+	maxAutoBackups: number;
+	lastAutoBackupAt?: string;
+}
+
+export interface DataPathsInfo {
+	userDataDir: string;
+	stateFile: string;
+	stateSizeBytes: number;
+	backupsDir: string;
+	backupsTotalBytes: number;
+	backupsCount: number;
+	partitionsDir: string;
+	portalsTotalBytes: number;
+}
+
+export interface BackupsInfoResponse extends DataPathsInfo {
+	settings: BackupSettings;
+}
+
+export interface PortalStorageEntry {
+	partition: string;
+	folderName: string;
+	portalNames: string[];
+	urls: string[];
+	sizeBytes: number;
+	existsOnDisk: boolean;
+	orphaned: boolean;
+}
+
+export type BackupCreateResult =
+	| { ok: true; entry: BackupEntry }
+	| { ok: false; error: string };
+
+export type BackupRestoreResult =
+	| { ok: true; restored: BackupEntry; preBackup: BackupEntry }
+	| { ok: false; error: string };
+
+export type SimpleActionResult = { ok: true } | { ok: false; error: string };
+
+export type SettingsUpdateResult =
+	| { ok: true; settings: BackupSettings }
+	| { ok: false; error: string };
+
+export type ClearAllCachesResult =
+	| { ok: true; cleared: number }
+	| { ok: false; error: string };
+
+export type StateSaveResponse =
+	| { ok: true; revision?: number }
+	| { ok: false; stale: true; state: AppState };
+
 export interface OrquestraApi {
+	storageInfo(): Promise<string>;
+	storagePick(): Promise<string>;
+	providers(): Promise<string>;
+	openProviders(): Promise<string>;
+	backups: typeof import("../preload/backups.ts").backups;
+	preferences(value?: import("./preferences.ts").Preferences): Promise<import("./preferences.ts").Preferences>;
+	desktopInfo(action:string): Promise<string>;
+	openEditor(workspaceId: string, floorId: string, editor: "code" | "antigravity"): Promise<boolean>;
 	loadState(): Promise<AppState>;
 	saveState(state: AppState): Promise<{ ok: true; revision?: number }>;
 	onStateChanged(cb: (state: AppState) => void): () => void;
@@ -386,6 +478,8 @@ export interface OrquestraApi {
 	getCliInfo(): Promise<{ socketPath: string; cliPath: string }>;
 	listDir(dirPath: string): Promise<DirEntry[]>;
 	readFileSnippet(filePath: string): Promise<{ content: string; truncated: boolean }>;
+	listFontFamilies(): Promise<string[]>;
+	moveLinkedNote(id: string): Promise<{ok: boolean; error?: string; canceled?: boolean}>;
 	writeLinkedNoteFile(filePath: string, content: string): Promise<{ ok: boolean; error?: string }>;
 	gitDiff(dirPath: string): Promise<{ branch: string; status: string; diff: string }>;
 	floorCreate(req: {
@@ -415,6 +509,7 @@ export interface OrquestraApi {
 	notify(title: string, body: string): Promise<void>;
 	onPortalCommand(cb: (req: PortalCommandRequest) => void): () => void;
 	sendPortalCommandResult(res: PortalCommandResponse): void;
+	androidDevices(): Promise<Array<{ id: string; state: string; model?: string }>>;
 	androidScreenshot(deviceId: string): Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
 	androidKey(deviceId: string, key: string): Promise<{ ok: boolean; error?: string }>;
 	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
@@ -425,6 +520,7 @@ export interface OrquestraApi {
 	ptyKillMany(nodeIds: string[]): Promise<number>;
 	ptyUnloadWorkspace(workspaceId: string): Promise<number>;
 	ptyListActive(): Promise<Record<string, ActivePtyInfo>>;
+	ptyListProcesses(nodeId: string): Promise<PtyProcessInfo[]>;
 	onPtyData(cb: (ev: PtyDataEvent) => void): () => void;
 	onPtyStatus(cb: (ev: PtyStatusEvent) => void): () => void;
 }

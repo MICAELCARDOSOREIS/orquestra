@@ -1,7 +1,20 @@
-import { ArrowLeft, ArrowRight, Copy, Globe, Layers, Power, PowerOff, RotateCw } from "lucide-react";
+import {
+	AlertTriangle,
+	ArrowLeft,
+	ArrowRight,
+	Copy,
+	Globe,
+	Layers,
+	Monitor,
+	Power,
+	PowerOff,
+	RotateCw,
+	Smartphone,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
 import type { PortalCommandRequest, PortalNode } from "../../../shared/types.ts";
+import { handleRovingKeyDown } from "../shared/ui-format.ts";
+import "./PortalCard.css";
 
 interface ElectronWebview extends HTMLElement {
 	src: string;
@@ -14,21 +27,153 @@ interface ElectronWebview extends HTMLElement {
 	reload(): void;
 	executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
 	capturePage?(): Promise<{ toDataURL(): string }>;
+	getUserAgent?(): string;
 	setUserAgent?(ua: string): void;
 }
 
-const UA_PRESETS: Record<string, string> = {
+export type PortalDeviceProfileId = "desktop" | "android" | "ios";
+export type PortalUaPresetId = "desktop" | "android" | "ios" | "chrome" | "firefox" | "edge";
+
+export const PORTAL_HEADER_HEIGHT = 36;
+export const PORTAL_DEVICE_BAR_HEIGHT = 28;
+export const PORTAL_STACK_TABS_HEIGHT = 26;
+export const PORTAL_MIN_WIDTH = 320;
+export const PORTAL_MIN_VIEWPORT_HEIGHT = 240;
+
+export const UA_PRESETS: Record<PortalUaPresetId, string> = {
 	ios: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
 	android:
 		"Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36",
 	chrome:
-		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
+		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
 	firefox:
 		"Mozilla/5.0 (X11; Linux x86_64; rv:135.0) Gecko/20100101 Firefox/135.0",
 	edge: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36 Edg/133.0.0.0",
 	desktop:
 		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
 };
+
+export interface PortalDeviceProfile {
+	id: PortalDeviceProfileId;
+	label: string;
+	viewportWidth: number;
+	viewportHeight: number;
+	userAgent: string;
+	isMobile: boolean;
+}
+
+export const PORTAL_DEVICE_PROFILES: readonly PortalDeviceProfile[] = [
+	{
+		id: "desktop",
+		label: "Desktop",
+		viewportWidth: 1280,
+		viewportHeight: 800,
+		userAgent: UA_PRESETS.desktop,
+		isMobile: false,
+	},
+	{
+		id: "android",
+		label: "Android",
+		viewportWidth: 390,
+		viewportHeight: 844,
+		userAgent: UA_PRESETS.android,
+		isMobile: true,
+	},
+	{
+		id: "ios",
+		label: "iOS",
+		viewportWidth: 393,
+		viewportHeight: 852,
+		userAgent: UA_PRESETS.ios,
+		isMobile: true,
+	},
+];
+
+export const UA_OPTIONS: ReadonlyArray<{ id: PortalUaPresetId; label: string }> = [
+	{ id: "desktop", label: "Desktop (padrão)" },
+	{ id: "android", label: "Android (Pixel 9)" },
+	{ id: "ios", label: "iOS (iPhone 18)" },
+	{ id: "chrome", label: "Chrome Linux" },
+	{ id: "firefox", label: "Firefox Linux" },
+	{ id: "edge", label: "Edge Linux" },
+];
+
+export function resolveUserAgent(raw?: string): {
+	id: PortalUaPresetId | "custom";
+	value: string;
+	isMobile: boolean;
+} {
+	const trimmed = (raw ?? "").trim();
+	if (!trimmed) {
+		return { id: "desktop", value: UA_PRESETS.desktop, isMobile: false };
+	}
+	const key = trimmed.toLowerCase() as PortalUaPresetId;
+	if (Object.hasOwn(UA_PRESETS, key)) {
+		const isMobile = key === "android" || key === "ios";
+		return { id: key, value: UA_PRESETS[key], isMobile };
+	}
+	if (/iPhone|iPad|CPU OS/i.test(trimmed)) {
+		return { id: "ios", value: trimmed, isMobile: true };
+	}
+	if (/Android/i.test(trimmed)) {
+		return { id: "android", value: trimmed, isMobile: true };
+	}
+	if (/Edg\//i.test(trimmed)) {
+		return { id: "edge", value: trimmed, isMobile: false };
+	}
+	if (/Firefox\//i.test(trimmed)) {
+		return { id: "firefox", value: trimmed, isMobile: false };
+	}
+	if (/Chrome\//i.test(trimmed) && trimmed === UA_PRESETS.desktop) {
+		return { id: "desktop", value: trimmed, isMobile: false };
+	}
+	if (/Chrome\//i.test(trimmed)) {
+		return { id: "chrome", value: trimmed, isMobile: false };
+	}
+	return { id: "custom", value: trimmed, isMobile: /Mobile/i.test(trimmed) };
+}
+
+export function getPortalChromeHeight(options: {
+	hasDeviceBar: boolean;
+	hasStackTabs: boolean;
+}): number {
+	return (
+		PORTAL_HEADER_HEIGHT +
+		(options.hasDeviceBar ? PORTAL_DEVICE_BAR_HEIGHT : 0) +
+		(options.hasStackTabs ? PORTAL_STACK_TABS_HEIGHT : 0)
+	);
+}
+
+export function getPortalViewportSize(
+	cardWidth: number,
+	cardHeight: number,
+	chromeHeight: number,
+): { width: number; height: number } {
+	return {
+		width: Math.max(0, Math.round(cardWidth)),
+		height: Math.max(0, Math.round(cardHeight - chromeHeight)),
+	};
+}
+
+export function getPortalCardSizeForViewport(
+	viewportWidth: number,
+	viewportHeight: number,
+	chromeHeight: number,
+): { width: number; height: number } {
+	return {
+		width: Math.max(PORTAL_MIN_WIDTH, Math.round(viewportWidth)),
+		height: Math.max(PORTAL_MIN_VIEWPORT_HEIGHT, Math.round(viewportHeight)) + chromeHeight,
+	};
+}
+
+export function rotatePortalDimensions(
+	cardWidth: number,
+	cardHeight: number,
+	chromeHeight: number,
+): { width: number; height: number } {
+	const current = getPortalViewportSize(cardWidth, cardHeight, chromeHeight);
+	return getPortalCardSizeForViewport(current.height, current.width, chromeHeight);
+}
 
 interface PortalCardProps {
 	node: PortalNode;
@@ -68,21 +213,44 @@ export function PortalCard({
 	const webviewRef = useRef<ElectronWebview | null>(null);
 	const logsRef = useRef<string[]>([]);
 	const loggingRef = useRef(false);
+	const previousRenameRef = useRef(renameSignal);
+	const cancelRenameRef = useRef(false);
 	const [urlDraft, setUrlDraft] = useState(node.url);
 	const [dragging, setDragging] = useState(false);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
+	const [pageLoading, setPageLoading] = useState(false);
+	const [pageError, setPageError] = useState<{ code: number; description: string; url: string } | null>(null);
 	const unloaded = Boolean(node.unloaded);
+	const isAndroidPortal = Boolean(node.simulatorId);
+	const webNavDisabled = unloaded || isAndroidPortal;
 	const partition = node.partition || `persist:orquestra-portal-${node.id}`;
+	const hasStackTabs = Boolean(stackPeers && stackPeers.length > 1);
+	const hasDeviceBar = !node.simulatorId;
+	const chromeHeight = getPortalChromeHeight({ hasDeviceBar, hasStackTabs });
+	const resolvedUa = resolveUserAgent(node.userAgent);
+	const viewportSize = getPortalViewportSize(node.width, node.height, chromeHeight);
+	const activeProfileId: PortalDeviceProfileId | null =
+		resolvedUa.id === "android" || resolvedUa.id === "ios"
+			? resolvedUa.id
+			: resolvedUa.id === "desktop"
+				? "desktop"
+				: null;
 	const [androidFrame, setAndroidFrame] = useState<string | null>(null);
 	const [androidBusy, setAndroidBusy] = useState(false);
+	const [androidError, setAndroidError] = useState<string | null>(null);
+	const lastAppliedUaRef = useRef<string>(resolvedUa.value);
 
 	const refreshAndroidScreen = async () => {
 		if (!node.simulatorId) return;
 		setAndroidBusy(true);
+		setAndroidError(null);
 		try {
 			const res = await window.orquestra.androidScreenshot(node.simulatorId);
 			if (res.ok && res.dataUrl) setAndroidFrame(res.dataUrl);
+			else setAndroidError(res.error || "Não foi possível capturar a tela do dispositivo Android.");
+		} catch (err) {
+			setAndroidError(err instanceof Error ? err.message : "Erro ao comunicar com o ADB.");
 		} finally {
 			setAndroidBusy(false);
 		}
@@ -107,22 +275,77 @@ export function PortalCard({
 	}, [node.url]);
 
 	useEffect(() => {
-		if (renameSignal > 0) {
+		if (renameSignal > previousRenameRef.current) {
+			previousRenameRef.current = renameSignal;
+			cancelRenameRef.current = false;
 			setTitleDraft(node.name);
 			setEditingTitle(true);
 		}
 	}, [renameSignal, node.name]);
 
-	// Sincroniza URL real e console logs do <webview> sem recriar listeners a cada render
+	// Aplica userAgent real no <webview> ao montar e quando o perfil muda
 	useEffect(() => {
 		const wv = webviewRef.current;
-		if (!wv || unloaded) return;
+		if (!wv || unloaded || node.simulatorId) return;
+		if (lastAppliedUaRef.current !== resolvedUa.value) {
+			lastAppliedUaRef.current = resolvedUa.value;
+			try {
+				wv.setUserAgent?.(resolvedUa.value);
+				wv.reload();
+			} catch {
+				// Aguarda dom-ready se o webview ainda estiver inicializando.
+			}
+		}
+		const handleDomReady = () => {
+			try {
+				const current = wv.getUserAgent?.();
+				if (current !== resolvedUa.value) {
+					wv.setUserAgent?.(resolvedUa.value);
+				}
+			} catch {
+				// Ignora se getUserAgent/setUserAgent ainda não estiverem disponíveis.
+			}
+		};
+		wv.addEventListener("dom-ready", handleDomReady);
+		return () => wv.removeEventListener("dom-ready", handleDomReady);
+	}, [node.id, node.simulatorId, unloaded, resolvedUa.value]);
+
+	// Sincroniza URL real, carregamento, erros e console logs do <webview>
+	useEffect(() => {
+		const wv = webviewRef.current;
+		if (!wv || unloaded || isAndroidPortal) {
+			setPageLoading(false);
+			setPageError(null);
+			return;
+		}
 
 		const handleNavigate = (ev: Event & { url?: string }) => {
 			if (ev.url && ev.url !== nodeRef.current.url) {
 				setUrlDraft(ev.url);
 				onUpdateRef.current({ url: ev.url });
 			}
+		};
+		const handleStartLoading = () => {
+			setPageLoading(true);
+			setPageError(null);
+		};
+		const handleStopLoading = () => {
+			setPageLoading(false);
+		};
+		const handleFinishLoad = () => {
+			setPageLoading(false);
+			setPageError(null);
+		};
+		const handleFailLoad = (
+			ev: Event & { errorCode?: number; errorDescription?: string; validatedURL?: string; isMainFrame?: boolean },
+		) => {
+			if (ev.isMainFrame === false || ev.errorCode === -3) return;
+			setPageLoading(false);
+			setPageError({
+				code: ev.errorCode ?? -1,
+				description: ev.errorDescription || "Não foi possível carregar a página.",
+				url: ev.validatedURL || nodeRef.current.url,
+			});
 		};
 		const handleConsole = (ev: Event & { level?: number; message?: string }) => {
 			if (!loggingRef.current) return;
@@ -133,13 +356,21 @@ export function PortalCard({
 
 		wv.addEventListener("did-navigate", handleNavigate as EventListener);
 		wv.addEventListener("did-navigate-in-page", handleNavigate as EventListener);
+		wv.addEventListener("did-start-loading", handleStartLoading);
+		wv.addEventListener("did-stop-loading", handleStopLoading);
+		wv.addEventListener("did-finish-load", handleFinishLoad);
+		wv.addEventListener("did-fail-load", handleFailLoad as EventListener);
 		wv.addEventListener("console-message", handleConsole as EventListener);
 		return () => {
 			wv.removeEventListener("did-navigate", handleNavigate as EventListener);
 			wv.removeEventListener("did-navigate-in-page", handleNavigate as EventListener);
+			wv.removeEventListener("did-start-loading", handleStartLoading);
+			wv.removeEventListener("did-stop-loading", handleStopLoading);
+			wv.removeEventListener("did-finish-load", handleFinishLoad);
+			wv.removeEventListener("did-fail-load", handleFailLoad as EventListener);
 			wv.removeEventListener("console-message", handleConsole as EventListener);
 		};
-	}, [node.id, unloaded]);
+	}, [node.id, unloaded, isAndroidPortal]);
 
 	// Motor de automação de portal disparado pelo CLI via main IPC (contrato unificado)
 	useEffect(() => {
@@ -190,11 +421,11 @@ export function PortalCard({
 
 			if (req.verb === "ua") {
 				const rawPreset = req.args.preset ?? req.args.userAgent ?? rawArgs[0] ?? "desktop";
-				const preset = String(rawPreset).toLowerCase();
-				const ua = UA_PRESETS[preset] ?? String(rawPreset);
-				onUpdateRef.current({ userAgent: ua });
-				webviewRef.current?.setUserAgent?.(ua);
-				reply(true, { userAgent: ua });
+				const resolved = resolveUserAgent(String(rawPreset));
+				lastAppliedUaRef.current = resolved.value;
+				onUpdateRef.current({ userAgent: resolved.value });
+				webviewRef.current?.setUserAgent?.(resolved.value);
+				reply(true, { userAgent: resolved.value, preset: resolved.id, isMobile: resolved.isMobile });
 				return;
 			}
 
@@ -230,7 +461,17 @@ export function PortalCard({
 						wv.reload();
 						reply(true, { url: wv.getURL() });
 						return;
-					case "info":
+					case "info": {
+						const infoUa = resolveUserAgent(nodeRef.current.userAgent);
+						const infoChrome = getPortalChromeHeight({
+							hasDeviceBar: !nodeRef.current.simulatorId,
+							hasStackTabs: Boolean(stackPeers && stackPeers.length > 1),
+						});
+						const infoViewport = getPortalViewportSize(
+							nodeRef.current.width,
+							nodeRef.current.height,
+							infoChrome,
+						);
 						reply(true, {
 							id: nodeRef.current.id,
 							name: nodeRef.current.name,
@@ -238,9 +479,14 @@ export function PortalCard({
 							title: wv.getTitle?.() ?? "",
 							width: nodeRef.current.width,
 							height: nodeRef.current.height,
+							viewportWidth: infoViewport.width,
+							viewportHeight: infoViewport.height,
+							userAgent: infoUa.value,
+							isMobile: infoUa.isMobile,
 							partition: partitionRef.current,
 						});
 						return;
+					}
 					case "screenshot": {
 						if (typeof wv.capturePage === "function") {
 							const img = await wv.capturePage();
@@ -501,8 +747,11 @@ export function PortalCard({
 
 		const onMove = (ev: PointerEvent) => {
 			onUpdate({
-				width: Math.max(MIN_NODE_WIDTH + 100, Math.round(originW + (ev.clientX - startX) / zoom)),
-				height: Math.max(MIN_NODE_HEIGHT + 80, Math.round(originH + (ev.clientY - startY) / zoom)),
+				width: Math.max(PORTAL_MIN_WIDTH, Math.round(originW + (ev.clientX - startX) / zoom)),
+				height: Math.max(
+					PORTAL_MIN_VIEWPORT_HEIGHT + chromeHeight,
+					Math.round(originH + (ev.clientY - startY) / zoom),
+				),
 			});
 		};
 		const onUp = () => {
@@ -514,9 +763,28 @@ export function PortalCard({
 		window.addEventListener("pointerup", onUp);
 	};
 
+	const applyDeviceProfile = (profile: PortalDeviceProfile) => {
+		const size = getPortalCardSizeForViewport(
+			profile.viewportWidth,
+			profile.viewportHeight,
+			chromeHeight,
+		);
+		onUpdate({
+			width: size.width,
+			height: size.height,
+			userAgent: profile.userAgent,
+		});
+	};
+
+	const handleRotate = () => {
+		onUpdate(rotatePortalDimensions(node.width, node.height, chromeHeight));
+	};
+
+	const isLandscape = viewportSize.width > viewportSize.height;
+
 	return (
 		<section
-			className={`canvas-card portal-card ${selected ? "selected" : ""} ${connecting ? "connect-target" : ""}`}
+			className={`canvas-card portal-card ${resolvedUa.isMobile ? "is-mobile" : ""} ${selected ? "selected" : ""} ${connecting ? "connect-target" : ""}`}
 			aria-label={`Portal ${node.name}`}
 			style={{
 				left: node.x,
@@ -532,25 +800,45 @@ export function PortalCard({
 		>
 			{stackPeers && stackPeers.length > 1 && (
 				<div className="fichario-tabs" onPointerDown={(e) => e.stopPropagation()}>
-					<Layers size={11} style={{ opacity: 0.7, flexShrink: 0 }} />
+					<Layers size={11} style={{ opacity: 0.7, flexShrink: 0 }} aria-hidden="true" />
 					<span className="fichario-name">{node.stackName}</span>
-					<div className="fichario-tab-list">
-						{stackPeers.map((peer) => (
-							<button
-								key={peer.id}
-								type="button"
-								className={`fichario-tab ${peer.id === node.id ? "active" : ""}`}
-								onClick={() => onSelectStackPeer?.(peer.id)}
-							>
-								{peer.name}
-							</button>
-						))}
+					<div
+						className="fichario-tab-list"
+						role="tablist"
+						aria-label={`Fichário ${node.stackName}`}
+						onKeyDown={(e) =>
+							handleRovingKeyDown(e, '[role="tab"]', {
+								onSelect: (el) => {
+									const peerId = el.dataset.peerId;
+									if (peerId) onSelectStackPeer?.(peerId);
+								},
+							})
+						}
+					>
+						{stackPeers.map((peer) => {
+							const active = peer.id === node.id;
+							return (
+								<button
+									key={peer.id}
+									data-peer-id={peer.id}
+									type="button"
+									role="tab"
+									tabIndex={active ? 0 : -1}
+									aria-selected={active}
+									className={`fichario-tab ${active ? "active" : ""}`}
+									onClick={() => onSelectStackPeer?.(peer.id)}
+								>
+									{peer.name}
+								</button>
+							);
+						})}
 					</div>
 					{onUnstack && (
 						<button
 							type="button"
 							className="card-mini-btn"
 							title="Retirar este portal do fichário"
+							aria-label={`Retirar ${node.name} do fichário`}
 							onClick={onUnstack}
 						>
 							×
@@ -563,29 +851,45 @@ export function PortalCard({
 				className="card-header portal-header"
 				onPointerDown={handleHeaderPointerDown}
 				onDoubleClick={() => {
+					cancelRenameRef.current = false;
 					setTitleDraft(node.name);
 					setEditingTitle(true);
 				}}
 			>
 				<div className="portal-nav">
-					<Globe size={13} style={{ color: node.accent, flexShrink: 0 }} />
+					<Globe size={13} style={{ color: node.accent, flexShrink: 0 }} aria-hidden="true" />
 					{editingTitle && (
 						<input
 							type="text"
+							aria-label={`Renomear portal ${node.name}`}
 							className="inline-title-input"
 							style={{ width: 120 }}
 							value={titleDraft}
 							autoFocus
+							spellCheck={false}
+							onPointerDown={(e) => e.stopPropagation()}
+							onFocus={(e) => {
+								cancelRenameRef.current = false;
+								e.currentTarget.select();
+							}}
 							onChange={(e) => setTitleDraft(e.target.value)}
 							onBlur={() => {
-								if (titleDraft.trim()) onUpdate({ name: titleDraft.trim() });
+								if (!cancelRenameRef.current && titleDraft.trim()) {
+									onUpdate({ name: titleDraft.trim() });
+								}
+								cancelRenameRef.current = false;
 								setEditingTitle(false);
 							}}
 							onKeyDown={(e) => {
+								e.stopPropagation();
 								if (e.key === "Enter") {
+									e.preventDefault();
 									if (titleDraft.trim()) onUpdate({ name: titleDraft.trim() });
+									cancelRenameRef.current = true;
 									setEditingTitle(false);
 								} else if (e.key === "Escape") {
+									e.preventDefault();
+									cancelRenameRef.current = true;
 									setEditingTitle(false);
 								}
 							}}
@@ -594,29 +898,35 @@ export function PortalCard({
 					<button
 						type="button"
 						className="card-mini-btn"
-						title="Voltar"
-						disabled={unloaded}
+						title={isAndroidPortal ? "Navegação web indisponível no espelho Android" : "Voltar"}
+						aria-label="Voltar página no portal"
+						disabled={webNavDisabled}
 						onClick={() => webviewRef.current?.goBack()}
 					>
-						<ArrowLeft size={12} />
+						<ArrowLeft size={12} aria-hidden="true" />
 					</button>
 					<button
 						type="button"
 						className="card-mini-btn"
-						title="Avançar"
-						disabled={unloaded}
+						title={isAndroidPortal ? "Navegação web indisponível no espelho Android" : "Avançar"}
+						aria-label="Avançar página no portal"
+						disabled={webNavDisabled}
 						onClick={() => webviewRef.current?.goForward()}
 					>
-						<ArrowRight size={12} />
+						<ArrowRight size={12} aria-hidden="true" />
 					</button>
 					<button
 						type="button"
 						className="card-mini-btn"
-						title="Recarregar"
-						disabled={unloaded}
-						onClick={() => webviewRef.current?.reload()}
+						title={isAndroidPortal ? "Use Capturar tela para atualizar o Android" : "Recarregar"}
+						aria-label="Recarregar portal"
+						disabled={webNavDisabled}
+						onClick={() => {
+							setPageError(null);
+							webviewRef.current?.reload();
+						}}
 					>
-						<RotateCw size={12} />
+						<RotateCw size={12} className={pageLoading ? "portal-spin" : undefined} aria-hidden="true" />
 					</button>
 				</div>
 
@@ -624,7 +934,9 @@ export function PortalCard({
 					className="portal-url-form"
 					onSubmit={(e) => {
 						e.preventDefault();
+						if (isAndroidPortal) return;
 						const next = normalizeUrl(urlDraft);
+						setPageError(null);
 						setUrlDraft(next);
 						onUpdate({ url: next, unloaded: false });
 					}}
@@ -632,9 +944,18 @@ export function PortalCard({
 					<input
 						type="text"
 						className="portal-url-input"
-						value={urlDraft}
+						spellCheck={false}
+						disabled={isAndroidPortal}
+						value={isAndroidPortal ? `adb://${node.simulatorId}` : urlDraft}
 						aria-label="Endereço do portal"
 						onChange={(e) => setUrlDraft(e.target.value)}
+						onKeyDown={(e) => {
+							if (e.key === "Escape") {
+								e.stopPropagation();
+								setUrlDraft(node.url);
+								e.currentTarget.blur();
+							}
+						}}
 					/>
 				</form>
 
@@ -661,76 +982,115 @@ export function PortalCard({
 				</button>
 			</div>
 
-			<div className="portal-body">
-				{node.simulatorId ? (
-					<div
-						style={{
-							display: "flex",
-							flexDirection: "column",
-							alignItems: "center",
-							justifyContent: "space-between",
-							height: "100%",
-							gap: 8,
-							background: "#0d0d10",
-							color: "var(--text-primary)",
-							padding: 10,
+			{hasDeviceBar && (
+				<div
+					className="portal-device-bar"
+					role="toolbar"
+					aria-label="Perfil de dispositivo e User-Agent"
+					onPointerDown={(e) => e.stopPropagation()}
+				>
+					<div className="portal-profile-group" role="group" aria-label="Perfis rápidos">
+						{PORTAL_DEVICE_PROFILES.map((profile) => {
+							const active = activeProfileId === profile.id;
+							return (
+								<button
+									key={profile.id}
+									type="button"
+									className={`portal-profile-btn ${active ? "active" : ""}`}
+									aria-pressed={active}
+									title={`${profile.label} (${profile.viewportWidth} × ${profile.viewportHeight} úteis)`}
+									onClick={() => applyDeviceProfile(profile)}
+								>
+									{profile.isMobile ? <Smartphone size={11} /> : <Monitor size={11} />}
+									<span>{profile.label}</span>
+								</button>
+							);
+						})}
+					</div>
+
+					<button
+						type="button"
+						className="portal-rotate-btn"
+						title={
+							isLandscape
+								? `Girar para retrato (${viewportSize.height} × ${viewportSize.width})`
+								: `Girar para paisagem (${viewportSize.height} × ${viewportSize.width})`
+						}
+						aria-label="Rotacionar orientação do portal"
+						onClick={handleRotate}
+					>
+						<RotateCw size={12} />
+					</button>
+
+					<select
+						className="portal-ua-select"
+						aria-label="User-Agent do portal"
+						value={resolvedUa.id}
+						onChange={(e) => {
+							const nextId = e.target.value as PortalUaPresetId;
+							if (Object.hasOwn(UA_PRESETS, nextId)) {
+								onUpdate({ userAgent: UA_PRESETS[nextId] });
+							}
 						}}
 					>
-						<div style={{ display: "flex", alignItems: "center", gap: 6, width: "100%" }}>
-							<strong style={{ fontSize: 12, flex: 1 }}>Android: {node.simulatorId}</strong>
+						{UA_OPTIONS.map((opt) => (
+							<option key={opt.id} value={opt.id}>
+								{opt.label}
+							</option>
+						))}
+						{resolvedUa.id === "custom" && <option value="custom">Personalizado</option>}
+					</select>
+
+					<span
+						className={`portal-viewport-badge ${resolvedUa.isMobile ? "is-mobile" : ""}`}
+						title={`Área útil (viewport): ${viewportSize.width} × ${viewportSize.height} px (card ${node.width} × ${node.height} px)`}
+					>
+						{viewportSize.width}×{viewportSize.height}
+					</span>
+				</div>
+			)}
+
+			<div className="portal-body">
+				{node.simulatorId ? (
+					<div className="portal-android-view">
+						<div className="portal-android-toolbar">
+							<strong className="portal-android-title">Android: {node.simulatorId}</strong>
 							<button
 								type="button"
-								className="btn"
-								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+								className="btn portal-android-btn"
 								onClick={() => void window.orquestra.androidKey(node.simulatorId!, "back")}
 							>
 								Voltar
 							</button>
 							<button
 								type="button"
-								className="btn"
-								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+								className="btn portal-android-btn"
 								onClick={() => void window.orquestra.androidKey(node.simulatorId!, "home")}
 							>
 								Home
 							</button>
 							<button
 								type="button"
-								className="btn accent"
-								style={{ height: 24, fontSize: 11, padding: "0 8px" }}
+								className="btn accent portal-android-btn"
 								disabled={androidBusy}
 								onClick={() => void refreshAndroidScreen()}
 							>
 								{androidBusy ? "Atualizando…" : "Capturar tela"}
 							</button>
 						</div>
+						{androidError && (
+							<div role="alert" className="orq-alert orq-alert-error" style={{ width: "100%" }}>
+								<span className="orq-alert-text">{androidError}</span>
+							</div>
+						)}
 						{androidFrame ? (
 							<img
 								src={androidFrame}
 								alt={`Tela Android ${node.simulatorId}`}
-								style={{
-									flex: 1,
-									minHeight: 0,
-									maxWidth: "100%",
-									objectFit: "contain",
-									borderRadius: 8,
-									border: "1px solid var(--border-subtle)",
-								}}
+								className="portal-android-frame"
 							/>
 						) : (
-							<div
-								style={{
-									flex: 1,
-									display: "flex",
-									flexDirection: "column",
-									alignItems: "center",
-									justifyContent: "center",
-									gap: 8,
-									color: "var(--text-secondary)",
-									fontSize: 12,
-									textAlign: "center",
-								}}
-							>
+							<div className="portal-android-empty">
 								<Globe size={26} style={{ color: "#34d399" }} />
 								<span>
 									Use <code>orquestra portal snapshot "{node.name}"</code>, <code>tap</code>,{" "}
@@ -740,18 +1100,7 @@ export function PortalCard({
 						)}
 					</div>
 				) : unloaded ? (
-					<div
-						style={{
-							display: "flex",
-							flexDirection: "column",
-							alignItems: "center",
-							justifyContent: "center",
-							height: "100%",
-							gap: 10,
-							background: "#141414",
-							color: "var(--text-secondary)",
-						}}
-					>
+					<div className="portal-unloaded-view">
 						<Globe size={24} style={{ opacity: 0.6 }} />
 						<div>Portal descarregado para economizar RAM</div>
 						<button type="button" className="btn accent" onClick={() => onUpdate({ unloaded: false })}>
@@ -759,15 +1108,41 @@ export function PortalCard({
 						</button>
 					</div>
 				) : (
-					<webview
-						ref={(el: HTMLElement | null) => {
-							webviewRef.current = el as ElectronWebview | null;
-						}}
-						src={node.url}
-						partition={partition}
-						useragent={node.userAgent}
-						className="portal-webview"
-					/>
+					<>
+						<webview
+							ref={(el: HTMLElement | null) => {
+								webviewRef.current = el as ElectronWebview | null;
+							}}
+							src={node.url}
+							partition={partition}
+							useragent={resolvedUa.value}
+							className="portal-webview"
+						/>
+						{pageLoading && (
+							<div className="portal-loading-bar" role="status" aria-label="Carregando página" />
+						)}
+						{pageError && (
+							<div className="portal-error-view" role="alert">
+								<AlertTriangle size={22} aria-hidden="true" />
+								<strong>Não foi possível carregar a página</strong>
+								<span className="portal-error-url">{pageError.url}</span>
+								<span className="portal-error-desc">
+									{pageError.description} (código {pageError.code})
+								</span>
+								<button
+									type="button"
+									className="btn accent"
+									onClick={() => {
+										setPageError(null);
+										webviewRef.current?.reload();
+									}}
+								>
+									<RotateCw size={13} aria-hidden="true" />
+									Recarregar
+								</button>
+							</div>
+						)}
+					</>
 				)}
 				{(dragging || connecting) && <div className="portal-drag-shield" />}
 			</div>

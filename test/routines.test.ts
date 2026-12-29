@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import os from "node:os";
 import test from "node:test";
 import { computeNextFireAt, parseCommandArgs, parseHumanDuration, RoutineScheduler } from "../src/main/routines.ts";
-import { createDefaultState } from "../src/main/store.ts";
+import { clearRunHistory, listRunHistory } from "../src/renderer/src/features/routines/model/runHistory.ts";
+import { createDefaultState, sanitizeState } from "../src/main/store.ts";
 import type { AppState, Routine } from "../src/shared/types.ts";
 
 function createTestState(routines: Routine[]): AppState {
@@ -253,4 +254,97 @@ test("RoutineScheduler desativa rotina após data until e injeta env vars no pre
 		sent[0],
 		`res=${ws.name}|Checar Env|${term.name}|${ws.rootDir}`,
 	);
+});
+
+test("histórico registra só disparos reais, persiste e permite limpar sem reiniciar limites", async () => {
+	const state = createTestState([]);
+	const workspaceId = state.workspaces[0]!.id;
+	const old = "2026-12-28T15:00:00.000Z";
+	const r: Routine = {
+		id: "historico", workspaceId, name: "Revisar", command: "revisar",
+		schedule: { kind: "every", intervalSeconds: 60 }, enabled: true,
+		skipIfBusy: true, notify: false, runsCount: 12, lastRunAt: old,
+	};
+	state.routines = [r, { ...r, id: "outra", enabled: false }];
+	let delivered = false;
+	const scheduler = new RoutineScheduler({
+		getState: () => state,
+		saveState: () => {},
+		sendCommand: () => delivered,
+	});
+	assert.equal((await scheduler.runNow(r.id)).ok, false);
+	assert.deepEqual(listRunHistory(state.routines, r.id).map(event => event.at), [old]);
+	delivered = true;
+	const first = new Date("2026-12-29T15:00:00.000Z");
+	const second = new Date("2026-12-29T15:01:01.000Z");
+	await scheduler.runNow(r.id, first);
+	await scheduler.tick(second);
+	const saved = sanitizeState(state, os.tmpdir());
+	assert.deepEqual(listRunHistory(saved.routines, r.id).map(event => event.at), [second.toISOString(), first.toISOString(), old]);
+	const cleared = sanitizeState(clearRunHistory(saved, workspaceId, r.id), os.tmpdir());
+	assert.deepEqual(listRunHistory(cleared.routines).map(event => event.id), ["outra"]);
+	assert.equal(cleared.routines[0]?.runsCount, 14);
+	assert.equal(cleared.routines[0]?.lastRunAt, second.toISOString());
+	assert.equal(cleared.routines[0]?.nextFireAt, saved.routines[0]?.nextFireAt);
+	assert.deepEqual(listRunHistory(clearRunHistory(cleared, workspaceId).routines), []);
+	state.routines = cleared.routines;
+	await scheduler.runNow(r.id, second);
+	assert.deepEqual(state.routines[0]?.runHistory, [second.toISOString()]);
+	for (let i = 1; i <= 100; i++) await scheduler.runNow(r.id, new Date(second.getTime() + i));
+	assert.equal(state.routines[0]?.runHistory?.length, 100);
+	assert.equal(state.routines[0]?.runHistory?.includes(second.toISOString()), false);
+});
+
+test("RoutineScheduler com mutateState preserva edições concorrentes durante preRun lento", async () => {
+	let state = createTestState([
+		{
+			id: "r-concurrent",
+			workspaceId: "ws-principal",
+			name: "Lenta",
+			command: "run {{output}}",
+			schedule: { kind: "every", intervalSeconds: 60 },
+			targetNodeId: "Terminal Principal",
+			preRun: `node -e "setTimeout(() => process.stdout.write('pronto'), 80)"`,
+			skipIfBusy: false,
+			notify: false,
+			enabled: true,
+			runsCount: 0,
+		},
+	]);
+
+	const sent: Array<{ nodeId: string; command: string }> = [];
+	const scheduler = new RoutineScheduler({
+		getState: () => state,
+		saveState: (next) => {
+			state = next;
+		},
+		mutateState: async (fn) => {
+			const draft = structuredClone(state);
+			await fn(draft);
+			state = draft;
+			return state;
+		},
+		sendCommand: ({ nodeId, command }) => {
+			sent.push({ nodeId, command });
+		},
+	});
+
+	const runPromise = scheduler.runNow("r-concurrent");
+	// Simula edição concorrente no estado enquanto o preRun está rodando
+	await new Promise((r) => setTimeout(r, 25));
+	state = {
+		...state,
+		workspaces: [
+			{
+				...state.workspaces[0]!,
+				name: "Editado Concorrentemente",
+			},
+		],
+	};
+
+	const res = await runPromise;
+	assert.equal(res.ok, true);
+	assert.deepEqual(sent, [{ nodeId: "term-inicial", command: "run pronto" }]);
+	assert.equal(state.workspaces[0]?.name, "Editado Concorrentemente");
+	assert.equal(state.routines[0]?.runsCount, 1);
 });

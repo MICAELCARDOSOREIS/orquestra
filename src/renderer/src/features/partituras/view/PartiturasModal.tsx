@@ -1,5 +1,10 @@
+import { LayoutFiles } from "./LayoutFiles.tsx";
+import "./Partituras.css";
 import {
+	AlertTriangle,
 	BookMarked,
+	CheckCircle2,
+	Copy,
 	Globe,
 	Layers,
 	Pencil,
@@ -9,14 +14,24 @@ import {
 	Trash2,
 	X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { AppState, Partitura } from "../../../../../shared/types.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AppState, CanvasNode, Partitura } from "../../../../../shared/types.ts";
+import { ModalDialog } from "../../../components/ModalDialog.tsx";
+import { handleRovingKeyDown, plural } from "../../../shared/ui-format.ts";
 import type { PartituraScope } from "../model/partitura-model.ts";
 import type { IPartituraUseCases } from "../usecase/IPartituraUseCases.ts";
+import { PartituraUseCases } from "../usecase/PartituraUseCases.ts";
 import {
 	type PartituraScopeFilter,
 	usePartiturasViewModel,
 } from "../viewmodel/usePartiturasViewModel.ts";
+
+export interface PartituraAppliedInfo {
+	readonly partituraName: string;
+	readonly addedNodes: CanvasNode[];
+	readonly addedEdgesCount: number;
+	readonly addedBandsCount: number;
+}
 
 export interface PartiturasModalProps {
 	open: boolean;
@@ -24,7 +39,27 @@ export interface PartiturasModalProps {
 	workspaceId: string;
 	onClose: () => void;
 	onStateChange: (nextState: AppState) => void;
+	onApplied?: (info: PartituraAppliedInfo) => void;
 	useCases?: IPartituraUseCases;
+}
+
+function detectContentOptions(partitura: Partitura): {
+	includeCommands: boolean;
+	includeNoteText: boolean;
+} {
+	const rawNodes = partitura.nodes as ReadonlyArray<Record<string, unknown>>;
+	const terminals = rawNodes.filter((n) => n.kind === "terminal");
+	const notes = rawNodes.filter((n) => n.kind === "note");
+	return {
+		includeCommands:
+			terminals.length === 0
+				? true
+				: terminals.some((n) => typeof n.command === "string" && n.command.trim().length > 0),
+		includeNoteText:
+			notes.length === 0
+				? true
+				: notes.some((n) => typeof n.content === "string" && n.content.trim().length > 0),
+	};
 }
 
 export function PartiturasModal({
@@ -33,33 +68,95 @@ export function PartiturasModal({
 	workspaceId,
 	onClose,
 	onStateChange,
+	onApplied,
 	useCases,
 }: PartiturasModalProps) {
-	const vm = usePartiturasViewModel({ state, workspaceId, onStateChange }, useCases);
+	const pendingApplyRef = useRef<{
+		partituraName: string;
+		prevNodeIds: Set<string>;
+		prevEdgesCount: number;
+		prevBandsCount: number;
+	} | null>(null);
+
+	const handleStateChange = useCallback(
+		(nextState: AppState) => {
+			onStateChange(nextState);
+			const pending = pendingApplyRef.current;
+			if (!pending) return;
+			pendingApplyRef.current = null;
+			const nextWs = nextState.workspaces.find((w) => w.id === workspaceId);
+			if (nextWs && onApplied) {
+				const addedNodes = nextWs.nodes.filter((n) => !pending.prevNodeIds.has(n.id));
+				const addedEdgesCount = Math.max(0, nextWs.edges.length - pending.prevEdgesCount);
+				const addedBandsCount = Math.max(
+					0,
+					(nextWs.bands?.length ?? 0) - pending.prevBandsCount,
+				);
+				onApplied({
+					partituraName: pending.partituraName,
+					addedNodes,
+					addedEdgesCount,
+					addedBandsCount,
+				});
+			}
+		},
+		[onApplied, onStateChange, workspaceId],
+	);
+
+	const vm = usePartiturasViewModel(
+		{ state, workspaceId, onStateChange: handleStateChange },
+		useCases,
+	);
+	const extendedUseCases = useMemo(
+		() => (useCases instanceof PartituraUseCases ? useCases : new PartituraUseCases()),
+		[useCases],
+	);
+	const [query, setQuery] = useState("");
+	const [importScope, setImportScope] = useState<PartituraScope>("workspace");
+	const [localNotice, setLocalNotice] = useState<string | null>(null);
+	const [localError, setLocalError] = useState<string | null>(null);
+	const matches = vm.partituras.filter((item) =>
+		[item.name, item.description, ...item.nodes.map((n) => n.name)].some((value) =>
+			value?.toLocaleLowerCase("pt-BR").includes(query.trim().toLocaleLowerCase("pt-BR")),
+		),
+	);
 	const [showSaveForm, setShowSaveForm] = useState(false);
 	const [editingId, setEditingId] = useState<string | null>(null);
 	const [name, setName] = useState("");
+	const [nameError, setNameError] = useState("");
 	const [description, setDescription] = useState("");
 	const [scope, setScope] = useState<PartituraScope>("global");
 	const [includeCommands, setIncludeCommands] = useState(true);
 	const [includeNoteText, setIncludeNoteText] = useState(true);
 	const [refreshLayoutOnEdit, setRefreshLayoutOnEdit] = useState(false);
 	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+	const [confirmOverwriteId, setConfirmOverwriteId] = useState<string | null>(null);
+	const [overwriteIncludeCommands, setOverwriteIncludeCommands] = useState(true);
+	const [overwriteIncludeNoteText, setOverwriteIncludeNoteText] = useState(true);
+
+	const nameInputRef = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
-		if (!open) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open, onClose]);
+		if (!open) {
+			setQuery("");
+			setConfirmDeleteId(null);
+			setConfirmOverwriteId(null);
+			setNameError("");
+			setLocalNotice(null);
+			setLocalError(null);
+		}
+	}, [open]);
 
-	if (!open) return null;
+	const clearAllFeedback = () => {
+		vm.clearFeedback();
+		setLocalNotice(null);
+		setLocalError(null);
+	};
 
 	const resetForm = () => {
 		setEditingId(null);
 		setName("");
+		setNameError("");
 		setDescription("");
 		setScope("global");
 		setIncludeCommands(true);
@@ -68,29 +165,129 @@ export function PartiturasModal({
 	};
 
 	const openCreateForm = () => {
-		vm.clearFeedback();
+		clearAllFeedback();
+		setConfirmDeleteId(null);
+		setConfirmOverwriteId(null);
 		resetForm();
 		setShowSaveForm(true);
 	};
 
 	const openEditForm = (partitura: Partitura) => {
-		vm.clearFeedback();
+		clearAllFeedback();
+		setConfirmDeleteId(null);
+		setConfirmOverwriteId(null);
+		setNameError("");
+		const detected = detectContentOptions(partitura);
 		setEditingId(partitura.id);
 		setName(partitura.name);
 		setDescription(partitura.description);
 		setScope(partitura.scope);
-		setIncludeCommands(true);
-		setIncludeNoteText(true);
+		setIncludeCommands(detected.includeCommands);
+		setIncludeNoteText(detected.includeNoteText);
 		setRefreshLayoutOnEdit(false);
 		setShowSaveForm(true);
 	};
 
+	const handleRequestClose = () => {
+		if (confirmOverwriteId) {
+			setConfirmOverwriteId(null);
+			return;
+		}
+		if (confirmDeleteId) {
+			setConfirmDeleteId(null);
+			return;
+		}
+		if (showSaveForm) {
+			resetForm();
+			setShowSaveForm(false);
+			return;
+		}
+		onClose();
+	};
+
+	const handleImportLayouts = (text: string): boolean => {
+		clearAllFeedback();
+		if (importScope === "workspace") {
+			const ok = vm.importLayouts(text);
+			if (ok) {
+				setQuery("");
+				setConfirmDeleteId(null);
+				setConfirmOverwriteId(null);
+			}
+			return ok;
+		}
+		try {
+			const next = extendedUseCases.importLayouts(state, workspaceId, text, "global");
+			onStateChange(next);
+			vm.setScopeFilter("global");
+			setQuery("");
+			setConfirmDeleteId(null);
+			setConfirmOverwriteId(null);
+			const added = next.partituras.length - state.partituras.length;
+			setLocalNotice(
+				`Importação concluída como global: ${plural(added, "partitura", "partituras")}.`,
+			);
+			return true;
+		} catch (err) {
+			setLocalError(
+				err instanceof Error ? err.message : "Não foi possível importar o arquivo.",
+			);
+			return false;
+		}
+	};
+
+	const handleDuplicate = (partituraId: string) => {
+		clearAllFeedback();
+		setConfirmDeleteId(null);
+		setConfirmOverwriteId(null);
+		try {
+			const { state: next, created } = extendedUseCases.duplicatePartitura(
+				state,
+				workspaceId,
+				partituraId,
+			);
+			onStateChange(next);
+			setLocalNotice(`Partitura “${created.name}” duplicada.`);
+		} catch (err) {
+			setLocalError(
+				err instanceof Error ? err.message : "Não foi possível duplicar a partitura.",
+			);
+		}
+	};
+
+	const handleApply = (partitura: Partitura) => {
+		clearAllFeedback();
+		const ws = state.workspaces.find((w) => w.id === workspaceId);
+		pendingApplyRef.current = ws
+			? {
+					partituraName: partitura.name,
+					prevNodeIds: new Set(ws.nodes.map((n) => n.id)),
+					prevEdgesCount: ws.edges.length,
+					prevBandsCount: ws.bands?.length ?? 0,
+				}
+			: null;
+		const ok = vm.applyPartitura(partitura.id);
+		if (!ok) {
+			pendingApplyRef.current = null;
+			return;
+		}
+		onClose();
+	};
+
 	const handleSave = (e: React.FormEvent) => {
 		e.preventDefault();
+		const cleanName = name.trim();
+		if (!cleanName) {
+			setNameError("Informe um nome para a partitura.");
+			nameInputRef.current?.focus();
+			return;
+		}
+		setNameError("");
+
 		if (editingId) {
 			const ok = vm.updatePartitura(editingId, {
-				name,
-				description,
+				name: cleanName,
+				description: description.trim(),
 				scope,
 				refreshFromWorkspace: refreshLayoutOnEdit,
 				includeCommands,
@@ -102,9 +299,10 @@ export function PartiturasModal({
 			}
 			return;
 		}
+		setQuery("");
 		const created = vm.saveFromCurrentWorkspace({
-			name,
-			description,
+			name: cleanName,
+			description: description.trim(),
 			scope,
 			includeCommands,
 			includeNoteText,
@@ -122,390 +320,441 @@ export function PartiturasModal({
 	];
 
 	return (
-		<div
-			className="modal-backdrop"
-			role="dialog"
-			aria-modal="true"
-			aria-label="Partituras de equipes e layouts"
-			onClick={onClose}
-		>
-			<div
-				className="modal-card"
-				style={{
-					maxWidth: 680,
-					background: "#1c1c1c",
-					maxHeight: "84vh",
-					display: "flex",
-					flexDirection: "column",
-					gap: 12,
-				}}
-				onClick={(e) => e.stopPropagation()}
-			>
-				<div
-					style={{
-						display: "flex",
-						alignItems: "center",
-						justifyContent: "space-between",
-						gap: 10,
+		<ModalDialog
+			open={open}
+			size="md"
+			title="Partituras"
+			ariaLabel="Partituras de equipes e layouts"
+			closeLabel="Fechar modal de partituras"
+			icon={<BookMarked size={17} />}
+			onRequestClose={handleRequestClose}
+			onClose={onClose}
+			autoFocusSelector={showSaveForm ? "#partitura-name-input" : "#score-search"}
+			headerActions={<>
+				{!showSaveForm && (
+					<LayoutFiles
+						items={matches}
+						importScope={importScope}
+						onImportScopeChange={setImportScope}
+						onImport={handleImportLayouts}
+					/>
+				)}
+				<button
+					type="button"
+					className={showSaveForm && !editingId ? "btn btn-sm" : "btn accent btn-sm"}
+					aria-expanded={showSaveForm}
+					onClick={() => {
+						if (showSaveForm && !editingId) {
+							setShowSaveForm(false);
+							resetForm();
+						} else {
+							openCreateForm();
+						}
 					}}
 				>
-					<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-						<BookMarked size={16} style={{ color: "#3b82f6" }} />
-						<div>
-							<h3 style={{ margin: 0, fontSize: 15 }}>Partituras</h3>
-							<div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
-								Templates reutilizáveis de agentes, roles, bandas, notas, portais e conexões
-							</div>
-						</div>
-					</div>
-					<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-						<button
-							type="button"
-							className="btn accent"
-							onClick={() => {
-								if (showSaveForm && !editingId) {
-									setShowSaveForm(false);
-									resetForm();
-								} else {
-									openCreateForm();
-								}
-							}}
-						>
-							<Plus size={14} />
+					{showSaveForm && !editingId ? (
+						<>
+							<X size={14} aria-hidden="true" />
+							Fechar formulário
+						</>
+					) : (
+						<>
+							<Plus size={14} aria-hidden="true" />
 							Salvar canvas atual
-						</button>
+						</>
+					)}
+				</button>
+			</>}
+		>
+			<input id="score-search" type="search" className="text-input" placeholder="Buscar partituras" aria-label="Buscar partituras"
+				value={query} onChange={e => setQuery(e.target.value)} />
+			<div
+				className="orq-tabs"
+				role="tablist"
+				aria-label="Filtrar partituras"
+				onKeyDown={(e) =>
+					handleRovingKeyDown(e, '[role="tab"]', {
+						onSelect: (el) => {
+							const id = el.dataset.tabId as PartituraScopeFilter | undefined;
+							if (id) vm.setScopeFilter(id);
+						},
+					})
+				}
+			>
+				{filterTabs.map((tab) => {
+					const active = vm.scopeFilter === tab.id;
+					return (
 						<button
+							key={tab.id}
+							id={`partituras-tab-${tab.id}`}
+							data-tab-id={tab.id}
 							type="button"
-							className="icon-btn"
-							aria-label="Fechar modal de partituras"
-							onClick={onClose}
+							role="tab"
+							tabIndex={active ? 0 : -1}
+							aria-selected={active}
+							aria-controls="partituras-tabpanel"
+							className="orq-tab"
+							onClick={() => vm.setScopeFilter(tab.id)}
 						>
-							<X size={15} />
+							{tab.label}
 						</button>
-					</div>
+					);
+				})}
+			</div>
+
+			{(localError ?? vm.error) && (
+				<div role="alert" className="orq-alert orq-alert-error">
+					<AlertTriangle size={15} aria-hidden="true" />
+					<span className="orq-alert-text">{localError ?? vm.error}</span>
+					<button
+						type="button"
+						className="orq-alert-dismiss"
+						aria-label="Dispensar erro"
+						onClick={clearAllFeedback}
+					>
+						<X size={14} aria-hidden="true" />
+					</button>
 				</div>
+			)}
 
-				<div role="tablist" aria-label="Filtrar partituras" style={{ display: "flex", gap: 6 }}>
-					{filterTabs.map((tab) => {
-						const active = vm.scopeFilter === tab.id;
-						return (
-							<button
-								key={tab.id}
-								type="button"
-								role="tab"
-								aria-selected={active}
-								onClick={() => vm.setScopeFilter(tab.id)}
-								style={{
-									height: 28,
-									padding: "0 12px",
-									borderRadius: 999,
-									border: active
-										? "1px solid #3b82f6"
-										: "1px solid var(--border-subtle)",
-									background: active ? "rgba(59, 130, 246, 0.16)" : "#232323",
-									color: active ? "#bfdbfe" : "var(--text-secondary)",
-									fontSize: 12,
-								}}
-							>
-								{tab.label}
-							</button>
-						);
-					})}
+			{(localNotice ?? vm.notice) && (
+				<div role="status" className="orq-alert orq-alert-info">
+					<CheckCircle2 size={15} aria-hidden="true" />
+					<span className="orq-alert-text">{localNotice ?? vm.notice}</span>
+					<button
+						type="button"
+						className="orq-alert-dismiss"
+						aria-label="Dispensar aviso"
+						onClick={clearAllFeedback}
+					>
+						<X size={14} aria-hidden="true" />
+					</button>
 				</div>
+			)}
 
-				{vm.error && (
-					<div
-						role="alert"
-						style={{
-							padding: "8px 12px",
-							borderRadius: 8,
-							background: "rgba(248, 113, 113, 0.14)",
-							border: "1px solid rgba(248, 113, 113, 0.4)",
-							color: "#fca5a5",
-							fontSize: 12.5,
-						}}
-					>
-						{vm.error}
+			{showSaveForm && (
+				<form className="orq-form-card" noValidate onSubmit={handleSave}>
+					<h3 className="orq-form-title">
+						{editingId ? "Editar / Atualizar partitura" : "Salvar canvas atual como partitura"}
+					</h3>
+
+					<div className="orq-field">
+						<label className="orq-field-label" htmlFor="partitura-name-input">
+							Nome da partitura
+						</label>
+						<input
+							ref={nameInputRef}
+							id="partitura-name-input"
+							name="partituraName"
+							type="text"
+							className="orq-input"
+							placeholder="ex.: Squad Full-Stack, Revisão + QA"
+							value={name}
+							data-autofocus
+							aria-invalid={nameError ? "true" : undefined}
+							aria-describedby={nameError ? "partitura-name-error" : undefined}
+							onChange={(e) => {
+								setName(e.target.value);
+								if (nameError) setNameError("");
+							}}
+						/>
+						{nameError && (
+							<span id="partitura-name-error" className="orq-field-error">
+								<AlertTriangle size={12} aria-hidden="true" />
+								{nameError}
+							</span>
+						)}
 					</div>
-				)}
 
-				{vm.notice && (
-					<div
-						role="status"
-						style={{
-							padding: "8px 12px",
-							borderRadius: 8,
-							background: "rgba(59, 130, 246, 0.14)",
-							border: "1px solid rgba(59, 130, 246, 0.4)",
-							color: "#bfdbfe",
-							fontSize: 12.5,
-						}}
-					>
-						{vm.notice}
+					<div className="orq-field">
+						<label className="orq-field-label" htmlFor="partitura-desc-input">
+							Descrição (opcional)
+						</label>
+						<input
+							id="partitura-desc-input"
+							name="partituraDescription"
+							type="text"
+							className="orq-input"
+							placeholder="Quando usar este arranjo de agentes e notas"
+							value={description}
+							onChange={(e) => setDescription(e.target.value)}
+						/>
 					</div>
-				)}
 
-				{showSaveForm && (
-					<form
-						onSubmit={handleSave}
-						style={{
-							padding: 12,
-							borderRadius: 10,
-							background: "#232323",
-							border: "1px solid var(--border-subtle)",
-						}}
-					>
-						<div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10, color: "#ececec" }}>
-							{editingId ? "Editar / Atualizar partitura" : "Salvar canvas atual como partitura"}
-						</div>
+					<div className="orq-field">
+						<label className="orq-field-label" htmlFor="partitura-scope-select">
+							Escopo
+						</label>
+						<select
+							id="partitura-scope-select"
+							className="orq-select"
+							value={scope}
+							onChange={(e) => setScope(e.target.value as PartituraScope)}
+						>
+							<option value="global">Global (disponível em todos os workspaces)</option>
+							<option value="workspace">Apenas neste workspace</option>
+						</select>
+					</div>
 
-						<div className="field">
-							<label htmlFor="partitura-name-input">Nome da partitura</label>
-							<input
-								id="partitura-name-input"
-								type="text"
-								className="text-input"
-								placeholder="ex.: Squad Full-Stack, Revisão + QA..."
-								value={name}
-								autoFocus
-								onChange={(e) => setName(e.target.value)}
-							/>
-						</div>
-
-						<div className="field">
-							<label htmlFor="partitura-desc-input">Descrição (opcional)</label>
-							<input
-								id="partitura-desc-input"
-								type="text"
-								className="text-input"
-								placeholder="Quando usar este arranjo de agentes e notas"
-								value={description}
-								onChange={(e) => setDescription(e.target.value)}
-							/>
-						</div>
-
-						<div className="field">
-							<label htmlFor="partitura-scope-select">Escopo</label>
-							<select
-								id="partitura-scope-select"
-								className="text-input"
-								value={scope}
-								onChange={(e) => setScope(e.target.value as PartituraScope)}
-							>
-								<option value="global">Global (disponível em todos os workspaces)</option>
-								<option value="workspace">Apenas neste workspace</option>
-							</select>
-						</div>
-
-						<div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
-							{editingId && (
-								<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+					<div className="orq-checkbox-list">
+						{editingId && (
+							<label className="orq-checkbox-label">
+								<input
+									type="checkbox"
+									checked={refreshLayoutOnEdit}
+									onChange={(e) => setRefreshLayoutOnEdit(e.target.checked)}
+								/>
+								Sobrescrever layout salvo com os cards atuais do canvas
+							</label>
+						)}
+						{(!editingId || refreshLayoutOnEdit) && (
+							<>
+								<label className="orq-checkbox-label">
 									<input
 										type="checkbox"
-										checked={refreshLayoutOnEdit}
-										onChange={(e) => setRefreshLayoutOnEdit(e.target.checked)}
+										checked={includeCommands}
+										onChange={(e) => setIncludeCommands(e.target.checked)}
 									/>
-									Sobrescrever layout salvo com os cards atuais do canvas
+									Incluir comandos CLI dos terminais
 								</label>
-							)}
-							{(!editingId || refreshLayoutOnEdit) && (
-								<>
-									<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-										<input
-											type="checkbox"
-											checked={includeCommands}
-											onChange={(e) => setIncludeCommands(e.target.checked)}
-										/>
-										Incluir comandos CLI dos terminais
-									</label>
-									<label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-										<input
-											type="checkbox"
-											checked={includeNoteText}
-											onChange={(e) => setIncludeNoteText(e.target.checked)}
-										/>
-										Incluir texto das notas
-									</label>
-								</>
-							)}
-						</div>
+								<label className="orq-checkbox-label">
+									<input
+										type="checkbox"
+										checked={includeNoteText}
+										onChange={(e) => setIncludeNoteText(e.target.checked)}
+									/>
+									Incluir texto das notas
+								</label>
+							</>
+						)}
+					</div>
 
-						<div className="modal-actions" style={{ marginTop: 10 }}>
-							<button
-								type="button"
-								className="btn"
-								onClick={() => {
-									resetForm();
-									setShowSaveForm(false);
-								}}
-							>
-								Cancelar
-							</button>
-							<button type="submit" className="btn accent">
-								{editingId ? "Atualizar partitura" : "Salvar partitura"}
-							</button>
-						</div>
-					</form>
-				)}
-
-				<div
-					style={{
-						overflowY: "auto",
-						display: "flex",
-						flexDirection: "column",
-						gap: 8,
-					}}
-				>
-					{vm.partituras.length === 0 ? (
-						<div
-							style={{
-								padding: 24,
-								textAlign: "center",
-								borderRadius: 10,
-								background: "#171717",
-								border: "1px dashed var(--border-strong)",
-								color: "var(--text-secondary)",
+					<div className="orq-form-actions">
+						<button
+							type="button"
+							className="btn"
+							onClick={() => {
+								resetForm();
+								setShowSaveForm(false);
 							}}
 						>
-							Nenhuma partitura salva neste filtro. Monte seu time no canvas e clique em “Salvar
-							canvas atual”.
-						</div>
-					) : (
-						vm.partituras.map((partitura) => (
-							<div
-								key={partitura.id}
-								style={{
-									padding: 12,
-									borderRadius: 10,
-									background: "#171717",
-									border: "1px solid var(--border-subtle)",
-									display: "flex",
-									flexDirection: "column",
-									gap: 6,
-								}}
-							>
-								<div
-									style={{
-										display: "flex",
-										alignItems: "center",
-										justifyContent: "space-between",
-										gap: 10,
-									}}
-								>
-									<div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+							Cancelar
+						</button>
+						<button type="submit" className="btn accent">
+							{editingId ? "Atualizar partitura" : "Salvar partitura"}
+						</button>
+					</div>
+				</form>
+			)}
+
+			<div
+				id="partituras-tabpanel"
+				role="tabpanel"
+				aria-labelledby={`partituras-tab-${vm.scopeFilter}`}
+				className="orq-item-list"
+			>
+				{matches.length === 0 && query.trim() ? <div role="status" className="orq-empty">Nenhuma partitura encontrada.</div> : matches.length === 0 ? (
+					<div className="orq-empty">
+						Nenhuma partitura salva neste filtro. Monte seu time no canvas e clique em “Salvar
+						canvas atual”.
+					</div>
+				) : (
+					matches.map((partitura) => (
+						<article key={partitura.id} className="orq-item-card">
+							<LayoutPreview item={partitura} />
+							<div className="orq-item-row">
+								<div className="orq-item-main">
+									<div className="orq-item-title-row">
 										{partitura.scope === "global" ? (
-											<Globe size={14} style={{ color: "#3b82f6", flexShrink: 0 }} />
+											<Globe size={14} style={{ color: "#60a5fa", flexShrink: 0 }} aria-hidden="true" />
 										) : (
-											<Layers size={14} style={{ color: "#a3a3a3", flexShrink: 0 }} />
+											<Layers size={14} style={{ color: "var(--text-secondary)", flexShrink: 0 }} aria-hidden="true" />
 										)}
-										<strong style={{ fontSize: 13.5 }}>{partitura.name}</strong>
-										<span className="card-status-chip">
-											{partitura.nodes.length} card(s) · {partitura.edges.length} cabo(s)
+										<strong className="orq-item-title">{partitura.name}</strong>
+										<span className="orq-badge">
+											{plural(partitura.nodes.length, "card", "cards")} ·{" "}
+											{plural(partitura.edges.length, "cabo", "cabos")}
 										</span>
 									</div>
+									{partitura.description && (
+										<div className="orq-item-meta">{partitura.description}</div>
+									)}
+								</div>
 
-									<div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+								<div className="orq-item-actions">
+									<button
+										type="button"
+										className="btn accent btn-sm"
+										onClick={() => handleApply(partitura)}
+									>
+										<Play size={12} aria-hidden="true" />
+										Aplicar
+									</button>
+									<button
+										type="button"
+										className="btn btn-sm"
+										title="Atualizar partitura com o layout atual do canvas"
+										onClick={() => {
+											setConfirmDeleteId(null);
+											if (confirmOverwriteId === partitura.id) {
+												setConfirmOverwriteId(null);
+												return;
+											}
+											const detected = detectContentOptions(partitura);
+											setOverwriteIncludeCommands(detected.includeCommands);
+											setOverwriteIncludeNoteText(detected.includeNoteText);
+											setConfirmOverwriteId(partitura.id);
+										}}
+									>
+										<RefreshCw size={12} aria-hidden="true" />
+										Atualizar
+									</button>
+									<button
+										type="button"
+										className="icon-btn"
+										title="Duplicar partitura"
+										aria-label={`Duplicar partitura ${partitura.name}`}
+										onClick={() => handleDuplicate(partitura.id)}
+									>
+										<Copy size={14} aria-hidden="true" />
+									</button>
+									<button
+										type="button"
+										className="icon-btn"
+										title="Editar partitura"
+										aria-label={`Editar partitura ${partitura.name}`}
+										onClick={() => openEditForm(partitura)}
+									>
+										<Pencil size={14} aria-hidden="true" />
+									</button>
+									<span className="orq-action-divider" aria-hidden="true" />
+									<button
+										type="button"
+										className="icon-btn danger"
+										title="Excluir partitura"
+										aria-label={`Excluir partitura ${partitura.name}`}
+										onClick={() => {
+											setConfirmOverwriteId(null);
+											setConfirmDeleteId(
+												confirmDeleteId === partitura.id ? null : partitura.id,
+											);
+										}}
+									>
+										<Trash2 size={14} aria-hidden="true" />
+									</button>
+								</div>
+							</div>
+
+							{confirmOverwriteId === partitura.id && (
+								<div
+									className="orq-confirm-bar is-warn"
+									style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}
+									role="region"
+									aria-label={`Confirmar atualização de ${partitura.name}`}
+								>
+									<span>
+										Sobrescrever o layout salvo de <strong>{partitura.name}</strong> com os cards atuais do canvas?
+									</span>
+									<div className="orq-checkbox-row-wrap">
+										<label className="orq-checkbox-label">
+											<input
+												type="checkbox"
+												checked={overwriteIncludeCommands}
+												onChange={(e) => setOverwriteIncludeCommands(e.target.checked)}
+											/>
+											Incluir comandos CLI dos terminais
+										</label>
+										<label className="orq-checkbox-label">
+											<input
+												type="checkbox"
+												checked={overwriteIncludeNoteText}
+												onChange={(e) => setOverwriteIncludeNoteText(e.target.checked)}
+											/>
+											Incluir texto das notas
+										</label>
+									</div>
+									<div className="orq-confirm-actions">
 										<button
 											type="button"
-											className="btn accent"
-											style={{ height: 28, fontSize: 12, padding: "0 10px" }}
+											className="btn btn-sm"
+											autoFocus
+											onClick={() => setConfirmOverwriteId(null)}
+										>
+											Cancelar
+										</button>
+										<button
+											type="button"
+											className="btn btn-sm accent"
 											onClick={() => {
-												const ok = vm.applyPartitura(partitura.id);
-												if (ok) onClose();
+												clearAllFeedback();
+												const ok = vm.updatePartitura(partitura.id, {
+													refreshFromWorkspace: true,
+													includeCommands: overwriteIncludeCommands,
+													includeNoteText: overwriteIncludeNoteText,
+												});
+												if (ok) setConfirmOverwriteId(null);
 											}}
 										>
-											<Play size={12} />
-											Aplicar
-										</button>
-										<button
-											type="button"
-											className="btn"
-											style={{ height: 28, fontSize: 11.5, padding: "0 8px" }}
-											title="Atualizar partitura com o layout atual do canvas"
-											onClick={() =>
-												vm.updatePartitura(partitura.id, {
-													refreshFromWorkspace: true,
-													includeCommands: true,
-													includeNoteText: true,
-												})
-											}
-										>
-											<RefreshCw size={12} />
-											Atualizar
-										</button>
-										<button
-											type="button"
-											className="icon-btn"
-											title="Editar partitura"
-											aria-label={`Editar partitura ${partitura.name}`}
-											onClick={() => openEditForm(partitura)}
-										>
-											<Pencil size={14} />
-										</button>
-										<button
-											type="button"
-											className="icon-btn danger"
-											title="Excluir partitura"
-											aria-label={`Excluir partitura ${partitura.name}`}
-											onClick={() =>
-												setConfirmDeleteId(
-													confirmDeleteId === partitura.id ? null : partitura.id,
-												)
-											}
-										>
-											<Trash2 size={14} />
+											Confirmar atualização
 										</button>
 									</div>
 								</div>
+							)}
 
-								{partitura.description && (
-									<div style={{ fontSize: 12, color: "var(--text-secondary)" }}>
-										{partitura.description}
+							{confirmDeleteId === partitura.id && (
+								<div
+									className="orq-confirm-bar"
+									role="region"
+									aria-label={`Confirmar exclusão de ${partitura.name}`}
+								>
+									<span>
+										Excluir a partitura <strong>{partitura.name}</strong>?
+									</span>
+									<div className="orq-confirm-actions">
+										<button
+											type="button"
+											className="btn btn-sm"
+											autoFocus
+											onClick={() => setConfirmDeleteId(null)}
+										>
+											Cancelar
+										</button>
+										<button
+											type="button"
+											className="btn btn-sm danger"
+											onClick={() => {
+												vm.deletePartitura(partitura.id);
+												setConfirmDeleteId(null);
+											}}
+										>
+											Excluir
+										</button>
 									</div>
-								)}
-
-								{confirmDeleteId === partitura.id && (
-									<div
-										style={{
-											display: "flex",
-											alignItems: "center",
-											justifyContent: "space-between",
-											padding: "6px 10px",
-											borderRadius: 8,
-											background: "rgba(248, 113, 113, 0.1)",
-											border: "1px solid rgba(248, 113, 113, 0.35)",
-											fontSize: 12,
-										}}
-									>
-										<span style={{ color: "#fecaca" }}>Excluir esta partitura?</span>
-										<div style={{ display: "flex", gap: 6 }}>
-											<button
-												type="button"
-												className="btn"
-												style={{ height: 24, fontSize: 11 }}
-												onClick={() => setConfirmDeleteId(null)}
-											>
-												Cancelar
-											</button>
-											<button
-												type="button"
-												className="btn danger"
-												style={{ height: 24, fontSize: 11 }}
-												onClick={() => {
-													vm.deletePartitura(partitura.id);
-													setConfirmDeleteId(null);
-												}}
-											>
-												Excluir
-											</button>
-										</div>
-									</div>
-								)}
-							</div>
-						))
-					)}
-				</div>
+								</div>
+							)}
+						</article>
+					))
+				)}
 			</div>
-		</div>
+		</ModalDialog>
 	);
+}
+
+function LayoutPreview({ item }: { item: Partitura }) {
+	if (!item.nodes.length) return null;
+	const left = Math.min(...item.nodes.map(n => n.x)) - 16;
+	const top = Math.min(...item.nodes.map(n => n.y)) - 16;
+	const width = Math.max(...item.nodes.map(n => n.x + n.width)) - left + 16;
+	const height = Math.max(...item.nodes.map(n => n.y + n.height)) - top + 16;
+	const nodes = new Map(item.nodes.map(n => [n.templateKey, n]));
+	return <svg role="img" aria-label={`Prévia de ${item.name}`} viewBox={`${left} ${top} ${width} ${height}`}
+		style={{width:"100%",height:128,background:"#1a1a1b",borderRadius:9}}>
+		{item.edges.map((edge,i) => {
+			const a = nodes.get(edge.fromKey), b = nodes.get(edge.toKey);
+			return a && b ? <line key={i} x1={a.x+a.width/2} y1={a.y+a.height/2} x2={b.x+b.width/2} y2={b.y+b.height/2}
+				stroke="#999" vectorEffect="non-scaling-stroke" strokeDasharray="4 3"/> : null;
+		})}
+		{item.nodes.map(n => <rect key={n.templateKey} x={n.x} y={n.y} width={n.width} height={n.height} rx={12}
+			fill={n.kind === "note" ? "#fff4b9" : "#22252d"} stroke={n.accent} vectorEffect="non-scaling-stroke"><title>{n.name}</title></rect>)}
+	</svg>;
 }

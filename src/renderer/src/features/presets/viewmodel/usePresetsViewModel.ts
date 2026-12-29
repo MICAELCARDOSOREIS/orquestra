@@ -15,7 +15,7 @@ import { PresetUseCases } from "../usecase/PresetUseCases.ts";
 
 const defaultPresetUseCases: IPresetUseCases = new PresetUseCases();
 
-export type PresetsModalTab = "presets" | "roles";
+export type PresetsModalTab = "presets" | "roles" | "skills" | "accounts";
 
 export interface UsePresetsViewModelParams {
 	readonly state: AppState;
@@ -32,6 +32,8 @@ export interface PresetsViewModel {
 	readonly notice: string | null;
 	readonly savePreset: (input: SavePresetInput) => TerminalPreset | null;
 	readonly deletePreset: (presetId: TerminalPresetId) => void;
+	readonly movePreset: (presetId: TerminalPresetId, direction: "up" | "down") => void;
+	readonly reorderPresets: (orderedIds: readonly TerminalPresetId[]) => void;
 	readonly resetDefaultPresets: () => void;
 	readonly createRole: (input: Omit<CreateRoleInput, "workspaceId">) => AgentRole | null;
 	readonly updateRole: (roleId: string, patch: UpdateRoleInput) => boolean;
@@ -85,6 +87,40 @@ export function usePresetsViewModel(
 				setNotice("Preset removido.");
 			} catch (err) {
 				setError(err instanceof Error ? err.message : "Não foi possível remover o preset.");
+			}
+		},
+		[onStateChange, state, useCases],
+	);
+
+	const movePreset = useCallback(
+		(presetId: TerminalPresetId, direction: "up" | "down") => {
+			setError(null);
+			setNotice(null);
+			try {
+				const nextState = useCases.movePreset(state, presetId, direction);
+				if (nextState !== state) {
+					onStateChange(nextState);
+					setNotice("Ordem dos presets atualizada.");
+				}
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível mover o preset.");
+			}
+		},
+		[onStateChange, state, useCases],
+	);
+
+	const reorderPresets = useCallback(
+		(orderedIds: readonly TerminalPresetId[]) => {
+			setError(null);
+			setNotice(null);
+			try {
+				const nextState = useCases.reorderPresets(state, orderedIds);
+				if (nextState !== state) {
+					onStateChange(nextState);
+					setNotice("Ordem dos presets atualizada.");
+				}
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível reordenar os presets.");
 			}
 		},
 		[onStateChange, state, useCases],
@@ -161,6 +197,8 @@ export function usePresetsViewModel(
 		notice,
 		savePreset,
 		deletePreset,
+		movePreset,
+		reorderPresets,
 		resetDefaultPresets,
 		createRole,
 		updateRole,

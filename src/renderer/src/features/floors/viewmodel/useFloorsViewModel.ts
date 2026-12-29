@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { Floor, Workspace } from "../../../../../shared/types.ts";
 import { InfrastructureError } from "../../../shared/errors/domain-errors.ts";
+import { plural } from "../../../shared/ui-format.ts";
 import type {
 	CreateFloorInput,
 	DeleteFloorInput,
@@ -173,7 +174,7 @@ export function useFloorsViewModel(
 				onWorkspaceChange(nextWorkspace);
 				setNotice(
 					killedCount > 0
-						? `Floor descarregado (${killedCount} processo(s) encerrado(s)).`
+						? `Floor descarregado (${plural(killedCount, "processo encerrado", "processos encerrados")}).`
 						: "Floor descarregado para economizar memória.",
 				);
 				return true;

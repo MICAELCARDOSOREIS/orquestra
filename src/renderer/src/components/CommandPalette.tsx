@@ -1,28 +1,44 @@
 import {
+	Accessibility,
 	BookOpen,
 	Clock,
 	Folder,
+	FolderPlus,
 	GitBranch,
 	Globe,
 	Layers,
+	LayoutGrid,
+	Map as MapIcon,
 	Maximize2,
 	PanelLeft,
 	PenTool,
+	Plus,
 	Search,
+	Settings2,
 	SlidersHorizontal,
 	Sparkles,
 	StickyNote,
 	Terminal,
 	Type,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { CanvasNode, TerminalPreset, Workspace } from "../../../shared/types.ts";
+import { plural } from "../shared/ui-format.ts";
+
+function normalizeSearch(text: string): string {
+	return text
+		.normalize("NFD")
+		.replace(/\p{M}/gu, "")
+		.toLowerCase()
+		.trim();
+}
 
 export interface CommandPaletteAction {
 	id: string;
 	category: string;
 	label: string;
 	detail?: string;
+	keywords?: string;
 	icon: React.ReactNode;
 	run: () => void;
 }
@@ -46,6 +62,13 @@ interface CommandPaletteProps {
 	onToggleSidebar: () => void;
 	onFitCanvas: () => void;
 	onOpenFloors: () => void;
+	onNewFloor?: () => void;
+	onOpenNewWorkspace?: () => void;
+	onOpenSettings?: () => void;
+	onToggleContrast?: () => void;
+	onToggleReducedMotion?: () => void;
+	onToggleGrid?: () => void;
+	onToggleMinimap?: () => void;
 	onOpenRoutines: () => void;
 	onOpenPartituras: () => void;
 	onOpenPresets: () => void;
@@ -70,19 +93,57 @@ export function CommandPalette({
 	onToggleSidebar,
 	onFitCanvas,
 	onOpenFloors,
+	onNewFloor,
+	onOpenNewWorkspace,
+	onOpenSettings,
+	onToggleContrast,
+	onToggleReducedMotion,
+	onToggleGrid,
+	onToggleMinimap,
 	onOpenRoutines,
 	onOpenPartituras,
 	onOpenPresets,
 }: CommandPaletteProps) {
 	const [query, setQuery] = useState("");
 	const [selectedIdx, setSelectedIdx] = useState(0);
+	const dialogRef = useRef<HTMLDialogElement>(null);
 	const inputRef = useRef<HTMLInputElement | null>(null);
+	const returnFocusRef = useRef<HTMLElement | null>(null);
+	const executedActionRef = useRef<{ opensModal: boolean } | null>(null);
 
 	useEffect(() => {
 		if (!open) return;
+		executedActionRef.current = null;
+		if (document.activeElement instanceof HTMLElement) {
+			returnFocusRef.current = document.activeElement;
+		}
 		setQuery("");
 		setSelectedIdx(0);
-		window.setTimeout(() => inputRef.current?.focus(), 10);
+		const dialog = dialogRef.current;
+		dialog?.showModal();
+		inputRef.current?.focus();
+		return () => {
+			if (dialog?.open) dialog.close();
+			const prev = returnFocusRef.current;
+			const executed = executedActionRef.current;
+			returnFocusRef.current = null;
+			executedActionRef.current = null;
+			if (executed?.opensModal) return;
+			if (prev && prev.isConnected) {
+				window.requestAnimationFrame(() => {
+					if (document.querySelector("dialog[open], .modal-backdrop")) return;
+					if (
+						executed &&
+						document.activeElement &&
+						document.activeElement !== document.body &&
+						document.activeElement !== prev
+					) {
+						return;
+					}
+					if (prev.isConnected) prev.focus();
+				});
+			}
+		};
 	}, [open]);
 
 	const actions = useMemo<CommandPaletteAction[]>(() => {
@@ -94,7 +155,8 @@ export function CommandPalette({
 				category: "Novo Agente",
 				label: `Abrir ${preset.label}`,
 				detail: preset.command || "shell",
-				icon: <Sparkles size={14} style={{ color: preset.accent }} />,
+				keywords: "terminal agente cli",
+				icon: <Sparkles size={14} style={{ color: preset.accent }} aria-hidden="true" />,
 				run: () => onAddTerminal(preset.id),
 			});
 		}
@@ -104,35 +166,40 @@ export function CommandPalette({
 				id: "add:note",
 				category: "Canvas",
 				label: "Nova Nota Markdown",
-				icon: <StickyNote size={14} style={{ color: "#facc15" }} />,
+				keywords: "anotacao postit markdown",
+				icon: <StickyNote size={14} style={{ color: "#facc15" }} aria-hidden="true" />,
 				run: onAddNote,
 			},
 			{
 				id: "add:portal",
 				category: "Canvas",
 				label: "Novo Portal Web",
-				icon: <Globe size={14} style={{ color: "#38bdf8" }} />,
+				keywords: "navegador browser preview webview",
+				icon: <Globe size={14} style={{ color: "#38bdf8" }} aria-hidden="true" />,
 				run: onAddPortal,
 			},
 			{
 				id: "add:files",
 				category: "Canvas",
 				label: "Abrir Arquivos & Git Diff",
-				icon: <Folder size={14} style={{ color: "#60a5fa" }} />,
+				keywords: "explorador pastas codigo",
+				icon: <Folder size={14} style={{ color: "#60a5fa" }} aria-hidden="true" />,
 				run: onAddFileTree,
 			},
 			{
 				id: "add:text",
 				category: "Canvas",
 				label: "Adicionar Texto / Rótulo (Aa)",
-				icon: <Type size={14} />,
+				keywords: "titulo texto livre",
+				icon: <Type size={14} aria-hidden="true" />,
 				run: onAddText,
 			},
 			{
 				id: "toggle:draw",
 				category: "Canvas",
 				label: "Alternar modo Desenho Livre (Lápis)",
-				icon: <PenTool size={14} />,
+				keywords: "caneta rabisco quadro",
+				icon: <PenTool size={14} aria-hidden="true" />,
 				run: onToggleDrawMode,
 			},
 			{
@@ -140,43 +207,124 @@ export function CommandPalette({
 				category: "Canvas",
 				label: "Enquadrar todos os cards",
 				detail: "Ctrl+Shift+F",
-				icon: <Maximize2 size={14} />,
+				keywords: "zoom camera centralizar",
+				icon: <Maximize2 size={14} aria-hidden="true" />,
 				run: onFitCanvas,
 			},
-			{
-				id: "ui:sidebar",
-				category: "Interface",
-				label: "Mostrar / Ocultar Barra Lateral",
-				detail: "Ctrl+B",
-				icon: <PanelLeft size={14} />,
-				run: onToggleSidebar,
-			},
+		);
+
+		if (onOpenSettings) {
+			list.push({
+				id: "ui:settings",
+				category: "Interface e Acessibilidade",
+				label: "Abrir Configurações",
+				detail: "Ctrl+,",
+				keywords: "preferencias sistema opcoes",
+				icon: <Settings2 size={14} aria-hidden="true" />,
+				run: onOpenSettings,
+			});
+		}
+		list.push({
+			id: "ui:sidebar",
+			category: "Interface e Acessibilidade",
+			label: "Mostrar / Ocultar Barra Lateral",
+			detail: "Ctrl+B",
+			keywords: "menu workspaces",
+			icon: <PanelLeft size={14} aria-hidden="true" />,
+			run: onToggleSidebar,
+		});
+		if (onToggleContrast) {
+			list.push({
+				id: "a11y:contrast",
+				category: "Interface e Acessibilidade",
+				label: "Alternar Alto Contraste",
+				keywords: "acessibilidade contraste visualizacao",
+				icon: <Accessibility size={14} aria-hidden="true" />,
+				run: onToggleContrast,
+			});
+		}
+		if (onToggleReducedMotion) {
+			list.push({
+				id: "a11y:reduced-motion",
+				category: "Interface e Acessibilidade",
+				label: "Alternar Reduzir Movimento",
+				keywords: "acessibilidade animacoes transicoes",
+				icon: <Accessibility size={14} aria-hidden="true" />,
+				run: onToggleReducedMotion,
+			});
+		}
+		if (onToggleGrid) {
+			list.push({
+				id: "ui:grid",
+				category: "Interface e Acessibilidade",
+				label: "Alternar Grade de Pontos",
+				keywords: "canvas fundo pontos",
+				icon: <LayoutGrid size={14} aria-hidden="true" />,
+				run: onToggleGrid,
+			});
+		}
+		if (onToggleMinimap) {
+			list.push({
+				id: "ui:minimap",
+				category: "Interface e Acessibilidade",
+				label: "Alternar Minimapa",
+				keywords: "mapa navegacao canvas",
+				icon: <MapIcon size={14} aria-hidden="true" />,
+				run: onToggleMinimap,
+			});
+		}
+
+		if (onNewFloor) {
+			list.push({
+				id: "modal:new-floor",
+				category: "Painéis",
+				label: "Criar Novo Floor (Git Worktree)",
+				keywords: "andar branch isolado",
+				icon: <Plus size={14} aria-hidden="true" />,
+				run: onNewFloor,
+			});
+		}
+		if (onOpenNewWorkspace) {
+			list.push({
+				id: "modal:new-workspace",
+				category: "Painéis",
+				label: "Novo Workspace",
+				keywords: "projeto pasta diretorio",
+				icon: <FolderPlus size={14} aria-hidden="true" />,
+				run: onOpenNewWorkspace,
+			});
+		}
+		list.push(
 			{
 				id: "modal:floors",
 				category: "Painéis",
 				label: "Abrir Painel de Floors (Git Worktree)",
-				icon: <Layers size={14} />,
+				keywords: "andares worktree land",
+				icon: <Layers size={14} aria-hidden="true" />,
 				run: onOpenFloors,
 			},
 			{
 				id: "modal:routines",
 				category: "Painéis",
 				label: "Abrir Rotinas Agendadas",
-				icon: <Clock size={14} />,
+				keywords: "cron lembretes automacao",
+				icon: <Clock size={14} aria-hidden="true" />,
 				run: onOpenRoutines,
 			},
 			{
 				id: "modal:partituras",
 				category: "Painéis",
 				label: "Abrir Partituras (Layouts Salvos)",
-				icon: <BookOpen size={14} />,
+				keywords: "templates times",
+				icon: <BookOpen size={14} aria-hidden="true" />,
 				run: onOpenPartituras,
 			},
 			{
 				id: "modal:presets",
 				category: "Painéis",
 				label: "Abrir Presets e Papéis (Roles)",
-				icon: <SlidersHorizontal size={14} />,
+				keywords: "agentes prompts skills",
+				icon: <SlidersHorizontal size={14} aria-hidden="true" />,
 				run: onOpenPresets,
 			},
 		);
@@ -187,7 +335,7 @@ export function CommandPalette({
 				category: "Cards neste Floor",
 				label: node.name,
 				detail: node.kind,
-				icon: <Terminal size={14} style={{ color: node.accent }} />,
+				icon: <Terminal size={14} style={{ color: node.accent }} aria-hidden="true" />,
 				run: () => onFocusNode(node),
 			});
 		}
@@ -198,7 +346,8 @@ export function CommandPalette({
 				category: "Floors",
 				label: `Ir para floor ${floor.name}`,
 				detail: floor.branch || floor.statusState,
-				icon: <GitBranch size={14} />,
+				keywords: "andar",
+				icon: <GitBranch size={14} aria-hidden="true" />,
 				run: () => onSelectFloor(activeWorkspace.id, floor.id),
 			});
 		}
@@ -210,7 +359,7 @@ export function CommandPalette({
 				category: "Workspaces",
 				label: `Trocar para ${ws.name}`,
 				detail: ws.rootDir,
-				icon: <Folder size={14} style={{ color: ws.folderColor ?? "#e879a0" }} />,
+				icon: <Folder size={14} style={{ color: ws.folderColor ?? "#e879a0" }} aria-hidden="true" />,
 				run: () => onSelectWorkspace(ws.id),
 			});
 		}
@@ -230,6 +379,13 @@ export function CommandPalette({
 		onToggleSidebar,
 		onFitCanvas,
 		onOpenFloors,
+		onNewFloor,
+		onOpenNewWorkspace,
+		onOpenSettings,
+		onToggleContrast,
+		onToggleReducedMotion,
+		onToggleGrid,
+		onToggleMinimap,
 		onOpenRoutines,
 		onOpenPartituras,
 		onOpenPresets,
@@ -238,38 +394,59 @@ export function CommandPalette({
 		onSelectWorkspace,
 	]);
 
-	const filtered = useMemo(() => {
-		const q = query.trim().toLowerCase();
-		if (!q) return actions.slice(0, 24);
-		return actions
-			.filter(
-				(a) =>
-					a.label.toLowerCase().includes(q) ||
-					a.category.toLowerCase().includes(q) ||
-					(a.detail?.toLowerCase().includes(q) ?? false),
-			)
-			.slice(0, 24);
+	const MAX_PALETTE_RESULTS = 32;
+
+	const allFiltered = useMemo(() => {
+		const q = normalizeSearch(query);
+		if (!q) return actions;
+		return actions.filter(
+			(a) =>
+				normalizeSearch(a.label).includes(q) ||
+				normalizeSearch(a.category).includes(q) ||
+				normalizeSearch(a.detail ?? "").includes(q) ||
+				normalizeSearch(a.keywords ?? "").includes(q),
+		);
 	}, [actions, query]);
+
+	const filtered = useMemo(
+		() => allFiltered.slice(0, MAX_PALETTE_RESULTS),
+		[allFiltered],
+	);
+	const truncatedCount = Math.max(0, allFiltered.length - filtered.length);
 
 	useEffect(() => {
 		setSelectedIdx(0);
 	}, [query]);
 
+	useEffect(() => {
+		if (open) {
+			document.getElementById("command-result-" + selectedIdx)?.scrollIntoView({ block: "nearest" });
+		}
+	}, [selectedIdx, open, query]);
+
 	if (!open) return null;
 
 	const runSelected = (item: CommandPaletteAction | undefined) => {
 		if (!item) return;
+		executedActionRef.current = {
+			opensModal: item.id.startsWith("modal:") || item.id === "ui:settings",
+		};
 		onClose();
 		item.run();
 	};
 
 	return (
-		<div
-			className="modal-backdrop"
-			role="dialog"
-			aria-modal="true"
+		<dialog
+			ref={dialogRef}
+			className="modal-backdrop palette-dialog"
 			aria-label="Paleta de comandos"
-			onClick={onClose}
+			onCancel={(e) => {
+				e.preventDefault();
+				onClose();
+			}}
+			onClick={(e) => {
+				if (e.target === dialogRef.current) onClose();
+			}}
 		>
 			<div
 				className="command-palette"
@@ -280,10 +457,16 @@ export function CommandPalette({
 						onClose();
 					} else if (e.key === "ArrowDown") {
 						e.preventDefault();
-						setSelectedIdx((i) => Math.min(filtered.length - 1, i + 1));
+						setSelectedIdx((i) => Math.max(0, Math.min(filtered.length - 1, i + 1)));
 					} else if (e.key === "ArrowUp") {
 						e.preventDefault();
 						setSelectedIdx((i) => Math.max(0, i - 1));
+					} else if (e.key === "Home") {
+						e.preventDefault();
+						setSelectedIdx(0);
+					} else if (e.key === "End") {
+						e.preventDefault();
+						setSelectedIdx(Math.max(0, filtered.length - 1));
 					} else if (e.key === "Enter") {
 						e.preventDefault();
 						runSelected(filtered[selectedIdx]);
@@ -291,40 +474,87 @@ export function CommandPalette({
 				}}
 			>
 				<div className="command-palette-input-row">
-					<Search size={15} style={{ color: "var(--text-muted)" }} />
+					<Search size={15} style={{ color: "var(--text-muted)" }} aria-hidden="true" />
 					<input
 						ref={inputRef}
+						role="combobox"
+						aria-label="Buscar comandos"
+						aria-expanded="true"
+						aria-autocomplete="list"
+						aria-controls="command-results"
+						aria-activedescendant={filtered[selectedIdx] ? "command-result-" + selectedIdx : undefined}
 						type="text"
 						className="command-palette-input"
-						placeholder="Digite um comando, agente, floor, card ou workspace…"
+						placeholder="Digite um comando, agente, configuração, floor ou workspace…"
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 					/>
 					<kbd className="kbd-badge">Esc</kbd>
 				</div>
 
-				<div className="command-palette-list" role="listbox">
+				<div className="orq-sr-only" role="status" aria-live="polite" aria-atomic="true">
+					{query.trim()
+						? filtered.length === 0
+							? "Nenhum comando correspondente."
+							: `${plural(filtered.length, "comando encontrado", "comandos encontrados")}.`
+						: ""}
+				</div>
+
+				<div className="command-palette-list" role="listbox" id="command-results" aria-label="Comandos">
 					{filtered.length === 0 ? (
-						<div className="command-palette-empty">Nenhum comando correspondente.</div>
+						<div className="command-palette-empty" role="status">
+							Nenhum comando correspondente.
+						</div>
 					) : (
-						filtered.map((item, idx) => (
-							<button
-								key={item.id}
-								type="button"
-								role="option"
-								aria-selected={idx === selectedIdx}
-								className={`command-palette-item ${idx === selectedIdx ? "active" : ""}`}
-								onMouseEnter={() => setSelectedIdx(idx)}
-								onClick={() => runSelected(item)}
-							>
-								<span className="command-palette-icon">{item.icon}</span>
-								<span className="command-palette-label">{item.label}</span>
-								<span className="command-palette-cat">{item.detail || item.category}</span>
-							</button>
-						))
+						<>
+							{filtered.map((item, idx) => {
+								const showHeader = idx === 0 || filtered[idx - 1]?.category !== item.category;
+								return (
+									<Fragment key={item.id}>
+										{showHeader && (
+											<div className="command-palette-group" aria-hidden="true">
+												{item.category}
+											</div>
+										)}
+										<button
+											type="button"
+											role="option"
+											id={"command-result-" + idx}
+											tabIndex={-1}
+											aria-selected={idx === selectedIdx}
+											className={`command-palette-item ${idx === selectedIdx ? "active" : ""}`}
+											onMouseEnter={() => setSelectedIdx(idx)}
+											onClick={() => runSelected(item)}
+										>
+											<span className="command-palette-icon">{item.icon}</span>
+											<span className="command-palette-label">{item.label}</span>
+											<span className="command-palette-cat">{item.detail || item.category}</span>
+										</button>
+									</Fragment>
+								);
+							})}
+							{truncatedCount > 0 && (
+								<div
+									className="command-palette-group"
+									style={{ textAlign: "center", textTransform: "none", letterSpacing: 0, opacity: 0.78 }}
+									role="note"
+								>
+									+{plural(truncatedCount, "resultado oculto", "resultados ocultos")} — refine a busca
+								</div>
+							)}
+						</>
 					)}
 				</div>
+
+				<div className="command-palette-footer" aria-hidden="true">
+					<span>↑↓ navegar · Enter executar · Esc fechar</span>
+					<span>
+						{truncatedCount > 0
+							? `Mostrando ${filtered.length} de ${allFiltered.length}`
+							: plural(filtered.length, "comando", "comandos")}
+					</span>
+				</div>
 			</div>
-		</div>
+		</dialog>
 	);
 }

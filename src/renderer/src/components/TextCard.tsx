@@ -1,5 +1,5 @@
 import { Minus, Plus, Type } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TextNode } from "../../../shared/types.ts";
 
 const TEXT_COLORS = ["#fafafa", "#93c5fd", "#fcd34d", "#86efac", "#f9a8d4", "#fca5a5"];
@@ -23,10 +23,14 @@ export function TextCard({
 	onSelect,
 	onUpdate,
 }: TextCardProps) {
+	const previousRename = useRef(renameSignal);
 	const [editing, setEditing] = useState(false);
 
 	useEffect(() => {
-		if (renameSignal > 0) setEditing(true);
+		if (renameSignal > previousRename.current) {
+			previousRename.current = renameSignal;
+			setEditing(true);
+		}
 	}, [renameSignal]);
 
 	const fontSize = node.fontSize ?? 20;
@@ -99,46 +103,56 @@ export function TextCard({
 					className="text-card-controls"
 					onPointerDown={(e) => e.stopPropagation()}
 				>
-					<Type size={11} style={{ opacity: 0.7 }} />
+					<Type size={11} style={{ opacity: 0.7 }} aria-hidden="true" />
 					<button
 						type="button"
 						className="card-mini-btn"
 						title="Diminuir fonte"
+						aria-label="Diminuir fonte"
 						onClick={() => onUpdate({ fontSize: Math.max(12, fontSize - 2) })}
 					>
-						<Minus size={11} />
+						<Minus size={11} aria-hidden="true" />
 					</button>
-					<span style={{ fontSize: 10.5, color: "var(--text-secondary)" }}>{fontSize}px</span>
+					<span style={{ fontSize: 11, color: "var(--text-secondary)", fontVariantNumeric: "tabular-nums" }}>{fontSize}px</span>
 					<button
 						type="button"
 						className="card-mini-btn"
 						title="Aumentar fonte"
+						aria-label="Aumentar fonte"
 						onClick={() => onUpdate({ fontSize: Math.min(72, fontSize + 2) })}
 					>
-						<Plus size={11} />
+						<Plus size={11} aria-hidden="true" />
 					</button>
-					<div className="color-dot-row">
-						{TEXT_COLORS.map((c) => (
-							<button
-								key={c}
-								type="button"
-								className={`color-dot-btn ${node.accent === c ? "active" : ""}`}
-								style={{ background: c }}
-								title={`Cor ${c}`}
-								onClick={() => onUpdate({ accent: c })}
-							/>
-						))}
+					<div className="color-dot-row" role="group" aria-label="Cores do texto">
+						{TEXT_COLORS.map((c) => {
+							const active = node.accent === c;
+							return (
+								<button
+									key={c}
+									type="button"
+									aria-label={`Cor do texto ${c}`}
+									aria-pressed={active}
+									className={`color-dot-btn ${active ? "active" : ""}`}
+									style={{ "--swatch-color": c } as React.CSSProperties}
+									title={`Cor ${c}`}
+									onClick={() => onUpdate({ accent: c })}
+								/>
+							);
+						})}
 					</div>
 				</div>
 			)}
 
 			{editing ? (
 				<textarea
+					aria-label="Editar texto do rótulo"
 					className="text-card-editor"
 					style={{ fontSize, color: node.accent || "#fafafa" }}
 					value={node.text}
 					autoFocus
+					spellCheck={false}
 					placeholder="Digite um rótulo..."
+					onPointerDown={(e) => e.stopPropagation()}
 					onChange={(e) => {
 						const next = e.target.value;
 						const firstLine = next.split(/\r?\n/)[0]?.trim();
@@ -146,7 +160,11 @@ export function TextCard({
 					}}
 					onBlur={() => setEditing(false)}
 					onKeyDown={(e) => {
-						if (e.key === "Escape") setEditing(false);
+						if (e.key === "Escape") {
+							e.preventDefault();
+							e.stopPropagation();
+							setEditing(false);
+						}
 					}}
 				/>
 			) : (
@@ -159,7 +177,7 @@ export function TextCard({
 				</div>
 			)}
 
-			<div className="resize-handle" onPointerDown={handleResizePointerDown} />
+			<div className="resize-handle" title="Arraste para redimensionar" aria-label="Redimensionar texto" onPointerDown={handleResizePointerDown} />
 		</section>
 	);
 }

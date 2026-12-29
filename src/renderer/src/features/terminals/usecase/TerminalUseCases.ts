@@ -1,6 +1,7 @@
 import type {
 	NoteNode,
 	PtyDataEvent,
+	PtyProcessInfo,
 	PtyStartRequest,
 	PtyStartResponse,
 	PtyStatusEvent,
@@ -72,6 +73,11 @@ export class TerminalUseCases implements ITerminalUseCases {
 	async restart(req: PtyStartRequest): Promise<PtyStartResponse> {
 		await this.kill(req.nodeId);
 		return this.start(req);
+	}
+
+	listProcesses(nodeId: string): Promise<PtyProcessInfo[]> {
+		if (!nodeId.trim()) return Promise.resolve([]);
+		return this.#dataSource.listProcesses(nodeId);
 	}
 
 	subscribeData(cb: (ev: PtyDataEvent) => void): () => void {

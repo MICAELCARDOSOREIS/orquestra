@@ -1,6 +1,6 @@
 {
   "name": "orquestra",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Workspace espacial em canvas infinito para agentes de IA, terminais PTY reais, notas e portais.",
@@ -14,7 +14,7 @@
     "rebuild:pty": "electron-rebuild -f -w node-pty",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
     "check:architecture": "node scripts/check-architecture.mjs",
-    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test test/*.test.ts",
+    "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test \"test/*.test.ts\" \"src/renderer/src/features/**/tests/*.test.ts\"",
     "smoke:e2e": "node scripts/smoke-e2e.mjs",
     "check": "npm run check:architecture && npm run typecheck && npm run test && npm run build"
   },

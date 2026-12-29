@@ -3,6 +3,7 @@ import test from "node:test";
 import {
 	androidKey,
 	androidLaunch,
+	androidRotate,
 	androidScreenshot,
 	androidSnapshot,
 	androidSwipe,
@@ -119,5 +120,53 @@ test("funções adb invocam executor com argumentos exatos sem shell", async () 
 	assert.ok(calls.some((c) => c.args.join(" ") === "-s emulator-5554 shell input text ola%smundo"));
 	assert.ok(
 		calls.some((c) => c.args.join(" ") === "-s emulator-5554 shell input text a\\$\\(id\\)\\`whoami\\`%sb"),
+	);
+});
+
+test("android-portal escapa metacaracteres extras, limpa XML temporário, lida com '>' em XML e suporta rotate", async () => {
+	// XML contendo '>' literal dentro de atributo text
+	const trickyXml = `<hierarchy><node text="2 > 1 &amp; OK" content-desc="" resource-id="id/gt" class="TextView" bounds="[0,0][100,40]" clickable="true" /></hierarchy>`;
+	const parsed = parseUiAutomatorXml(trickyXml);
+	assert.equal(parsed.length, 1);
+	assert.equal(parsed[0]?.text, "2 > 1 & OK");
+	assert.equal(parsed[0]?.x, 50);
+	assert.equal(parsed[0]?.y, 20);
+
+	const calls: string[][] = [];
+	const executor: AndroidExecutor = async (_bin, args) => {
+		calls.push(args);
+		if (args.includes("cat")) {
+			return { stdout: Buffer.from(trickyXml), stderr: "" };
+		}
+		if (args.includes("wm") && args.includes("size")) {
+			return { stdout: Buffer.from("Physical size: 1080x2400\n"), stderr: "" };
+		}
+		if (args.includes("get") && args.includes("user_rotation")) {
+			return { stdout: Buffer.from("1\n"), stderr: "" };
+		}
+		return { stdout: Buffer.alloc(0), stderr: "" };
+	};
+
+	await androidType("emulator-5554", "#*?[]~!{}\tfin", { executor });
+	const typeCall = calls.find((c) => c.includes("text"));
+	assert.ok(typeCall);
+	assert.equal(typeCall.at(-1), "\\#\\*\\?\\[\\]\\~\\!\\{\\}%sfin");
+
+	await androidSnapshot("emulator-5554", { executor });
+	const dumpCall = calls.find((c) => c.includes("dump"));
+	const rmCall = calls.find((c) => c.includes("rm"));
+	assert.ok(dumpCall);
+	assert.ok(rmCall);
+	const remoteXmlPath = dumpCall.at(-1)!;
+	assert.match(remoteXmlPath, /^\/sdcard\/orq-ui-[a-z0-9-]+\.xml$/);
+	assert.deepEqual(rmCall, ["-s", "emulator-5554", "shell", "rm", "-f", remoteXmlPath]);
+
+	const status = await androidRotate("emulator-5554", "status", { executor });
+	assert.deepEqual(status, { rotation: 1, width: 1080, height: 2400 });
+
+	const cw = await androidRotate("emulator-5554", undefined, { executor });
+	assert.deepEqual(cw, { rotation: 2 });
+	assert.ok(
+		calls.some((c) => c.join(" ") === "-s emulator-5554 shell settings put system user_rotation 2"),
 	);
 });

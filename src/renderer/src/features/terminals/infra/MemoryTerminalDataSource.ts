@@ -1,5 +1,6 @@
 import type {
 	PtyDataEvent,
+	PtyProcessInfo,
 	PtyStartRequest,
 	PtyStartResponse,
 	PtyStatusEvent,
@@ -14,6 +15,7 @@ export class MemoryTerminalDataSource implements ITerminalDataSource {
 	readonly pickedDirectoryRequests: Array<string | undefined> = [];
 	readonly pickedFilesRequests: Array<string | undefined> = [];
 	readonly replayByNode = new Map<string, string>();
+	readonly processesByNode = new Map<string, PtyProcessInfo[]>();
 	nextStartError: string | null = null;
 	nextPickedDirectory: string | null | undefined = undefined;
 	nextPickedFiles: string[] = [];
@@ -50,6 +52,10 @@ export class MemoryTerminalDataSource implements ITerminalDataSource {
 
 	async kill(nodeId: string): Promise<void> {
 		this.killedNodeIds.push(nodeId);
+	}
+
+	async listProcesses(nodeId: string): Promise<PtyProcessInfo[]> {
+		return [...(this.processesByNode.get(nodeId) ?? [])];
 	}
 
 	onData(cb: (ev: PtyDataEvent) => void): () => void {

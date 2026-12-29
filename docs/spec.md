@@ -40,3 +40,29 @@ Entregar o aplicativo desktop **Orquestra** executável no Linux (Niri Wayland) 
    - matemática do canvas infinito (conversão tela↔mundo, zoom ancorado no cursor, clamp de zoom e cálculo de `fitView`);
    - ciclo de vida do gerenciador PTY (spawn, write, resize, kill, unload por workspace, limpeza no shutdown).
 3. Execução real no Linux/Niri: app abre sem erros de console/sandbox, renderiza sidebar + canvas + terminal PTY funcional e é inspecionado visualmente via captura de tela.
+
+## Interface de trabalho e menus do canvas
+
+Referências do cofre — `work/active/Orquestra.md` e `reference/Padrão de Frontend — UX e Animação.md`. A comparação visual usa o Maestri instalado.
+
+- Na primeira abertura, enquadrar o terminal pelas dimensões reais do canvas. Preservar posições e zoom personalizados.
+- Oferecer ações do workspace por reticências e botão direito. Permitir fechar menus com Escape e clique externo.
+- Disponibilizar os presets, o comando personalizado, notas, importação, texto livre e portais na barra central. A conexão entre cards fica nas reticências do canvas e nas ações de seleção.
+- Exibir o menu de ações do terminal em tamanho legível independentemente do zoom.
+- Distinguir portal web, card móvel de 390 × 844 e dispositivos Android via ADB. Informar busca, ausência de dispositivos e falha de consulta.
+
+### Comparação interativa com o Maestri — 29/12/2026
+
+Referências do Obsidian Mind em `work/active/Orquestra.md` e `work/active/2026-12-29-auditoria-de-paridade-do-orquestra-com-maestri-build-311.md`. A comparação usa os fluxos observados na interface local e as capturas fornecidas.
+
+- Reticências à esquerda abrem Configurações, Rotinas e Alternar Mini Barra Lateral. A pasta ativa reabre a barra com foco no filtro. Ações adicionais ficam no botão de ajustes à direita.
+- A barra de notas controla tamanho, cor, Markdown e fichário. Uma página nova compartilha posição e dimensões da anterior. As abas preservam conteúdos separados.
+- O contador abre a lista junto ao botão. O cabo acompanha o ponteiro até a conexão ou o cancelamento com Esc. Remoções oferecem desfazer.
+- A visão de andares mantém a sessão ativa e usa prévias dos cards nos planos vizinhos. Não cria terminais para renderizar miniaturas.
+- Verificação em perfil temporário pelo script `scripts/ui-paridade.cjs`. A movimentação de arquivos vinculados foi validada na revisão seguinte.
+
+### Revisão de notas, partituras e rotinas — 29/12/2026
+
+Referências do Obsidian Mind em `work/active/Orquestra.md` e na verificação anterior de menus e arquivos. Conferência visual com o Maestri local a 100%, incluindo a busca de fontes e as cores do papel. As dimensões das notas existentes devem ser preservadas até que o usuário escolha Ajustar ao conteúdo. As novas começam com 560 × 420. A prévia do Markdown admite clique duplo para editar a linha apontada. A fonte é uma preferência local por nota.
+
+As partituras são transferidas em JSON do Orquestra sem comandos, sessões, URLs de portais ou conteúdo das notas. Importar não equivale a aplicar. Rotinas registram os últimos 100 disparos por rotina, com limpeza separada dos dados de agendamento. Registros antigos podem conter apenas a última execução.
