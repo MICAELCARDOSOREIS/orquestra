@@ -9,7 +9,10 @@ Abra **Configurações** em `Ctrl+,` ou pelas reticências do canvas. Em **Acess
 - **Canvas infinito:** pan (`Espaço + arraste` ou botão do meio), zoom (`-` / `100%` / `+` / `Ctrl + scroll`), grade espacial opcional, seleção múltipla, arraste, redimensionamento de cards, desenho livre e minimapa interativo.
 - **Terminais PTY reais:** sessões reais via `node-pty` + `xterm.js` (scrollback limitado a 5.000 linhas) com presets rápidos (`Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Terminal`), indicador de status (ativo/encerrado), trava de rolagem, árvore de processos do PTY e reinício imediato.
 - **Sidebar de Workspaces & Spaces:** criar, renomear, filtrar, fixar, reordenar, excluir (com confirmação) e alternar workspaces locais ou remotos (SSH, Docker, Podman, tmux local e Docker efêmero), salvando layout e viewport automaticamente.
-- **Notas, Partituras, Rotinas e Portais:** notas Markdown com fichários, busca de fontes e vínculo bidirecional com arquivos `.md`/`.txt`; partituras salváveis, duplicáveis e transferíveis em JSON; rotinas e lembretes com histórico de até 100 disparos; portais web/móveis e consulta ADB.
+- **Notas, Partituras, Rotinas e Portais:** notas Markdown com fichários, busca de fontes e vínculo bidirecional com arquivos `.md`/`.txt`; partituras salváveis, duplicáveis e transferíveis em JSON; rotinas e lembretes com histórico de até 100 disparos; portais web/móveis, consulta ADB e **apps Linux embutidos** em sessão Wayland/Xwayland isolada (`labwc` + `wayvnc` em socket Unix privado `0700` + `noVNC`).
+- **Portal de Apps Linux embutidos:** abre apps como Spotify, Firefox, Chrome, Godot ou Blender dentro do canvas sem criar janela externa no Niri, com áudio do sistema preservado, clipboard bidirecional, **perfil isolado opcional** (evita conflito de *singleton* com instâncias abertas fora do Orquestra), presets de resolução (`1280×720`, `1600×900`, `1920×1080`, `1024×640`, `390×844`) e encerramento automático em *unload*, *land*/*delete* de floor e saída do app.
+- **Modo Foco e composer acoplado:** o foco preenche toda a área útil (barra superior compacta de `44px`, seletor `< 1/N >` e navegação por `Ctrl+Tab`/`Ctrl+Shift+Tab` ou `Alt+Setas` mesmo enquanto digita no terminal). O composer de mensagem fica acoplado abaixo do `xterm.js` em largura total, com toggle rápido no rodapé (`Ctrl+Shift+P`).
+- **CLI para agentes (`orquestra app ...`):** permite lançar, aguardar, capturar tela (`grim`), digitar/enviar teclas (`wtype`) e controlar o mouse (`click`, `move`, `scroll` via RFB 3.8 pixel-exato) em apps Linux embutidos direto do terminal.
 - **UX e acessibilidade:** foco claro entre canvas e terminal (`Ctrl+Shift+Esc` devolve foco ao canvas), modais `<dialog>` com Escape em camadas, toasts em Top Layer, respeito a `prefers-reduced-motion: reduce`, contraste >= 4,5:1 e controle de memória (*unload* de workspaces/floors inativos).
 
 ### Organização do canvas
@@ -33,18 +36,37 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 ## Pré-requisitos
 
 - Linux (Wayland/Niri ou X11), Node.js 24+, `npm`, toolchain C++ (`make`, `g++`, `python3`) para o módulo nativo `node-pty`.
+- **Opcional — Portal de Apps Linux embutidos:** `labwc` e `wayvnc` (no Arch/CachyOS: `sudo pacman -S labwc wayvnc`), além de `grim` (screenshots) e `wtype` (digitação/teclas via CLI). O controle de mouse (`click`, `move`, `scroll`) usa RFB 3.8 nativo em Node sem exigir `ydotool` ou root.
+
+## CLI para agentes de IA (`orquestra app`)
+
+```bash
+orquestra app check | list | status <alvo>
+orquestra app start [--name <nome>] [--width <n>] [--height <n>] [--isolated] [--] <comando...>
+orquestra app wait <alvo> [--state <running|stopped>] [--timeout <ms>]
+orquestra app screenshot <alvo> [--out <arquivo.png>]
+orquestra app type <alvo> [--] <texto>
+orquestra app key <alvo> <tecla>                  # ex.: enter, esc, ctrl+l
+orquestra app click <alvo> <x> <y> [--right|--middle|--double]
+orquestra app move <alvo> <x> <y>
+orquestra app scroll <alvo> <dy> [--x <x>] [--y <y>]
+orquestra app maximize <alvo> | stop <alvo>
+```
+
+Use `--` antes de comandos com flags próprias (ex.: `orquestra app start --name ok -- zenity --info --text="OK"`).
 
 ## Execução, Testes e Instalação Local
 
 ```bash
 npm install
-npm run check:architecture   # valida fronteiras MVVM em src/renderer/src/features/
+npm run check:architecture   # valida fronteiras MVVM em features/ e limite de 1500 linhas em src/ e bin/
 npm run test                 # testes unitários (test/*.test.ts + src/renderer/src/features/**/tests/*.test.ts)
 npm run typecheck            # checagem TypeScript (renderer, main, preload, shared)
 npm run build                # build de produção (main + preload + renderer com code-splitting)
 npm run check                # executa arquitetura + typecheck + testes + build
 npm run dev                  # abre o app Electron em desenvolvimento (Wayland automático no Niri)
 npm run smoke:e2e            # smoke test E2E real do Electron compilado e da CLI via socket Unix
+npm run test:ui              # suíte Playwright de regressão (Modo Foco, navegação, composer, Portal Linux e CLI)
 node scripts/install-desktop.mjs  # instala launcher ~/Applications/Orquestra/orquestra e atalho .desktop
 ```
 
