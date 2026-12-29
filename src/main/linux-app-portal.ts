@@ -563,14 +563,10 @@ export class LinuxAppPortalManager {
   <placement><policy>center</policy></placement>
   <windowRules>
     <windowRule identifier="*" type="normal" serverDecoration="no" />
-    <windowRule identifier="*" type="normal">
-      <action name="Maximize" />
-    </windowRule>
-    <windowRule identifier="Spotify">
-      <action name="Maximize" />
-    </windowRule>
-    <windowRule identifier="spotify">
-      <action name="Maximize" />
+    <windowRule identifier="*" type="normal" matchOnce="false">
+      <action name="MoveTo" x="0" y="0" />
+      <action name="ResizeTo" width="${width}" height="${height}" />
+      <action name="ToggleFullscreen" />
     </windowRule>
   </windowRules>
 </labwc_config>\n`,
