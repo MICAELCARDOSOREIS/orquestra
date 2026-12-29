@@ -294,3 +294,25 @@
 		animation: none !important;
 	}
 }
+
+/* Modo Foco: reduz chrome vertical para dar mais área útil ao app Linux */
+#canvas-main[data-focused="true"] .linux-app-toolbar {
+	height: 26px;
+	padding: 0 6px 0 8px;
+}
+
+#canvas-main[data-focused="true"] .linux-app-footer {
+	height: 0;
+	padding-top: 0;
+	padding-bottom: 0;
+	overflow: hidden;
+	border-top-width: 0;
+	opacity: 0;
+}
+
+#canvas-main[data-focused="true"] .linux-app-view:hover .linux-app-footer,
+#canvas-main[data-focused="true"] .linux-app-footer:focus-within {
+	height: 22px;
+	border-top-width: 1px;
+	opacity: 1;
+}

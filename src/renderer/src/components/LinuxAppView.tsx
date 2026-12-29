@@ -72,8 +72,11 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	const sessionRef = useRef<LinuxAppSessionInfo | null>(null);
 	const startingRef = useRef(false);
 	const lastClipRef = useRef("");
+	const lastResizedRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+	const resizeTimerRef = useRef<number | null>(null);
 	const fbSizeRef = useRef({ w: config.width ?? 1280, h: config.height ?? 720 });
 	const [fitSize, setFitSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+	const [wlrRandrMissing, setWlrRandrMissing] = useState(false);
 	const [viewState, setViewState] = useState<ViewState>("idle");
 	const [sessionInfo, setSessionInfo] = useState<LinuxAppSessionInfo | null>(null);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -81,7 +84,21 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	const [installCmd, setInstallCmd] = useState<string>("sudo pacman -S labwc wayvnc");
 	const [copied, setCopied] = useState(false);
 
+	const syncDisplaySize = useCallback(() => {
+		const rfb = rfbRef.current as (RFB & RfbInternal) | null;
+		const display = rfb?._display;
+		if (display && display.width > 0 && display.height > 0) {
+			if (fbSizeRef.current.w !== display.width || fbSizeRef.current.h !== display.height) {
+				fbSizeRef.current = { w: display.width, h: display.height };
+				setSessionInfo((prev) =>
+					prev ? { ...prev, width: display.width, height: display.height } : prev,
+				);
+			}
+		}
+	}, []);
+
 	const updateFitSize = useCallback(() => {
+		syncDisplaySize();
 		const stage = stageRef.current;
 		if (!stage) return;
 		const next = fitAspect(
@@ -93,7 +110,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 		setFitSize((prev) =>
 			prev.width === next.width && prev.height === next.height ? prev : next,
 		);
-	}, []);
+	}, [syncDisplaySize]);
 
 	const syncHostClipboardToApp = useCallback(async () => {
 		const rfb = rfbRef.current;
@@ -129,10 +146,40 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 		const observer = new ResizeObserver(() => {
 			updateFitSize();
 			window.requestAnimationFrame(syncPointerScale);
+			// Quando wlr-randr estiver disponível e a sessão estiver rodando, ajusta o desktop headless
+			// ao tamanho exato do palco (Modo Foco / redimensionamento do card) sem barras pretas.
+			if (viewState !== "running" || wlrRandrMissing) return;
+			const w = Math.floor(stage.clientWidth);
+			const h = Math.floor(stage.clientHeight);
+			if (w < 320 || h < 240) return;
+			if (Math.abs(w - lastResizedRef.current.w) < 24 && Math.abs(h - lastResizedRef.current.h) < 24) {
+				return;
+			}
+			if (resizeTimerRef.current !== null) window.clearTimeout(resizeTimerRef.current);
+			resizeTimerRef.current = window.setTimeout(() => {
+				lastResizedRef.current = { w, h };
+				void window.orquestra.linuxAppResize(nodeId, w, h).then((res) => {
+					if (res.missingWlrRandr) {
+						setWlrRandrMissing(true);
+						return;
+					}
+					if (res.ok && res.width && res.height) {
+						fbSizeRef.current = { w: res.width, h: res.height };
+						updateFitSize();
+						window.requestAnimationFrame(syncPointerScale);
+					}
+				}).catch(() => {});
+			}, 300);
 		});
 		observer.observe(stage);
-		return () => observer.disconnect();
-	}, [updateFitSize, syncPointerScale]);
+		return () => {
+			observer.disconnect();
+			if (resizeTimerRef.current !== null) {
+				window.clearTimeout(resizeTimerRef.current);
+				resizeTimerRef.current = null;
+			}
+		};
+	}, [updateFitSize, syncPointerScale, viewState, nodeId, wlrRandrMissing]);
 
 	const disconnectRfb = useCallback(() => {
 		const rfb = rfbRef.current;
@@ -171,6 +218,9 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 				});
 				rfb.scaleViewport = false;
 				rfb.resizeSession = false;
+				// Socket Unix local: nitidez máxima e sem compressão pesada que borra fontes/capas.
+				rfb.qualityLevel = 9;
+				rfb.compressionLevel = 0;
 				rfb.focusOnClick = true;
 				rfb.background = "#0b0b0e";
 
@@ -527,6 +577,11 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 					{sessionInfo?.display ? ` · x11: ${sessionInfo.display}` : ""}
 					{sessionInfo?.renderer ? ` · ${sessionInfo.renderer}` : ""}
 					{config.isolatedProfile ? " · isolado" : ""}
+					{wlrRandrMissing ? (
+						<span title="Instale com: sudo pacman -S wlr-randr">
+							{" · instale wlr-randr p/ auto-ajuste"}
+						</span>
+					) : null}
 				</span>
 				<span className="linux-app-footer-right">
 					{onUpdateConfig ? (
@@ -542,7 +597,18 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 								if (!Number.isFinite(width) || !Number.isFinite(height)) return;
 								const nextConfig: LinuxAppConfig = { ...config, width, height };
 								onUpdateConfig(nextConfig);
-								if (viewState === "running" || viewState === "connecting" || viewState === "paused") {
+								lastResizedRef.current = { w: width, h: height };
+								if (viewState === "running") {
+									void window.orquestra.linuxAppResize(nodeId, width, height).then((res) => {
+										if (res.missingWlrRandr) {
+											setWlrRandrMissing(true);
+											void startApp(nextConfig);
+										} else if (res.ok && res.width && res.height) {
+											fbSizeRef.current = { w: res.width, h: res.height };
+											updateFitSize();
+										}
+									}).catch(() => {});
+								} else if (viewState === "connecting" || viewState === "paused") {
 									void startApp(nextConfig);
 								}
 							}}

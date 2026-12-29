@@ -21,6 +21,11 @@ import {
 } from "../src/main/linux-app-portal.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "../src/main/linux-app-profiles.ts";
 import {
+	applyHeadlessResolution,
+	clampHeadlessSize,
+	parseWlrRandrOutputName,
+} from "../src/main/linux-app-resize.ts";
+import {
 	buildRfbClickSequence,
 	buildRfbScrollSequence,
 	encodeRfbPointerEvent,
@@ -520,4 +525,34 @@ test("applyIsolatedProfileArgs e resolveSafeProfileDir isolam apps singleton sem
 	} finally {
 		await fs.rm(dir, { recursive: true, force: true });
 	}
+});
+
+test("linux-app-resize valida dimensões pares, parse do output e ausência de wlr-randr", async () => {
+	assert.deepEqual(clampHeadlessSize(1535, 743), { width: 1534, height: 742 });
+	assert.deepEqual(clampHeadlessSize(100, 9000), { width: 320, height: 2160 });
+	assert.equal(parseWlrRandrOutputName("HEADLESS-1 \"Headless output\"\n  Modes:\n    1280x720 px"), "HEADLESS-1");
+	assert.equal(parseWlrRandrOutputName(""), "HEADLESS-1");
+
+	const calls: Array<{ bin: string; args: string[] }> = [];
+	const okRes = await applyHeadlessResolution({}, 1535, 743, async (bin, args) => {
+		calls.push({ bin, args });
+		return {
+			stdout: args.length === 0 ? "HEADLESS-2 \"Virtual\"\n" : "",
+			stderr: "",
+		};
+	});
+	assert.equal(okRes.ok, true);
+	assert.equal(okRes.width, 1534);
+	assert.equal(okRes.height, 742);
+	assert.equal(okRes.output, "HEADLESS-2");
+	assert.deepEqual(calls[1]?.args, ["--output", "HEADLESS-2", "--custom-mode", "1534x742"]);
+
+	const missing = await applyHeadlessResolution({}, 1280, 720, async () => {
+		const err = new Error("spawn wlr-randr ENOENT") as NodeJS.ErrnoException;
+		err.code = "ENOENT";
+		throw err;
+	});
+	assert.equal(missing.ok, false);
+	assert.equal(missing.missingWlrRandr, true);
+	assert.equal(missing.installCommand, "sudo pacman -S wlr-randr");
 });

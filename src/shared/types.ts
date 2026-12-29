@@ -179,6 +179,7 @@ export interface LinuxAppDependencyStatus {
 	ok: boolean;
 	labwc: boolean;
 	wayvnc: boolean;
+	wlrRandr?: boolean;
 	gpu: boolean;
 	missing: string[];
 	installCommand?: string;
@@ -579,6 +580,18 @@ export interface OrquestraApi {
 	linuxAppStart(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult>;
 	linuxAppStop(nodeId: string): Promise<boolean>;
 	linuxAppMaximize(nodeId: string): Promise<boolean>;
+	linuxAppResize(
+		nodeId: string,
+		width: number,
+		height: number,
+	): Promise<{
+		ok: boolean;
+		width?: number;
+		height?: number;
+		missingWlrRandr?: boolean;
+		installCommand?: string;
+		error?: string;
+	}>;
 	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
 	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
 	onLinuxAppStatus(cb: (info: LinuxAppSessionInfo) => void): () => void;

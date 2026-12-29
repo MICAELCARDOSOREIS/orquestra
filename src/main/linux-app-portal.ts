@@ -23,6 +23,7 @@ import type {
 	LinuxAppStartResult,
 } from "../shared/types.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "./linux-app-profiles.ts";
+import { applyHeadlessResolution, type HeadlessResizeResult } from "./linux-app-resize.ts";
 import {
 	buildRfbClickSequence,
 	buildRfbScrollSequence,
@@ -314,6 +315,7 @@ export function checkLinuxAppDependencies(
 	const hasGpu = options.hasGpu ?? (() => fs.existsSync("/dev/dri/renderD128"));
 	const labwc = Boolean(finder("labwc"));
 	const wayvnc = Boolean(finder("wayvnc"));
+	const wlrRandr = Boolean(finder("wlr-randr"));
 	const missing: string[] = [];
 	if (!labwc) missing.push("labwc");
 	if (!wayvnc) missing.push("wayvnc");
@@ -334,6 +336,7 @@ export function checkLinuxAppDependencies(
 		ok: missing.length === 0,
 		labwc,
 		wayvnc,
+		wlrRandr,
 		gpu: hasGpu(),
 		missing,
 		...(missing.length > 0 ? { installCommand: INSTALL_CMD } : {}),
@@ -1078,6 +1081,34 @@ export class LinuxAppPortalManager {
 		};
 	}
 
+	/**
+	 * Redimensiona a saída headless (`HEADLESS-1`) via `wlr-randr` para encaixar 1:1
+	 * no tamanho real do card/Modo Foco, eliminando barras pretas laterais.
+	 */
+	async resize(nodeId: string, width: number, height: number): Promise<HeadlessResizeResult> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+		const res = await applyHeadlessResolution(this.#buildToolEnv(session), width, height);
+		if (res.ok && res.width && res.height) {
+			session.info.width = res.width;
+			session.info.height = res.height;
+			this.#emitStatus(session);
+			const timer = setTimeout(() => {
+				if (this.#sessions.get(nodeId) === session && session.info.state === "running") {
+					this.maximize(nodeId);
+				}
+			}, 180);
+			timer.unref();
+			session.maximizeTimers.push(timer);
+		}
+		return res;
+	}
+
 	async start(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult> {
 		const deps = this.check();
 		if (!deps.ok) {
@@ -1183,6 +1214,26 @@ export class LinuxAppPortalManager {
 
 			session.info.waylandDisplay = waylandDisplay;
 			if (display) session.info.display = display;
+
+			// Aplica a resolução real no HEADLESS-1 assim que o labwc sobe (quando wlr-randr está instalado).
+			if (deps.wlrRandr) {
+				const initResize = await applyHeadlessResolution(
+					buildHeadlessEnv({
+						baseEnv: process.env,
+						runtimeDir,
+						waylandDisplay,
+						display,
+						renderer,
+						isCompositor: false,
+					}),
+					width,
+					height,
+				);
+				if (initResize.ok && initResize.width && initResize.height) {
+					session.info.width = initResize.width;
+					session.info.height = initResize.height;
+				}
+			}
 
 			// Socket Unix privado em runtimeDir (0700): compatível com @novnc/novnc (RFB type None),
 			// sem abrir porta TCP do VNC; autenticação fica na ponte WebSocket (token efêmero).

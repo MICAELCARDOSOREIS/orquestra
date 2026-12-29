@@ -1095,19 +1095,36 @@ void app.whenReady().then(async () => {
 		assertAuthorizedSender(ev);
 		return linuxAppManager.check();
 	});
-	ipcMain.handle("linux-app:start", async (ev, payload: { nodeId?: string; config?: { command?: string; args?: string[]; preset?: string; width?: number; height?: number } }) => {
-		assertAuthorizedSender(ev);
-		if (!payload || typeof payload.nodeId !== "string" || !payload.nodeId.trim() || !payload.config || typeof payload.config.command !== "string") {
-			return { ok: false, error: "Configuração de app Linux inválida." };
-		}
-		return linuxAppManager.start(payload.nodeId, {
-			command: payload.config.command,
-			args: Array.isArray(payload.config.args) ? payload.config.args.filter((a): a is string => typeof a === "string") : undefined,
-			preset: typeof payload.config.preset === "string" ? payload.config.preset : undefined,
-			width: typeof payload.config.width === "number" ? payload.config.width : undefined,
-			height: typeof payload.config.height === "number" ? payload.config.height : undefined,
-		});
-	});
+	ipcMain.handle(
+		"linux-app:start",
+		async (
+			ev,
+			payload: {
+				nodeId?: string;
+				config?: {
+					command?: string;
+					args?: string[];
+					preset?: string;
+					width?: number;
+					height?: number;
+					isolatedProfile?: boolean;
+				};
+			},
+		) => {
+			assertAuthorizedSender(ev);
+			if (!payload || typeof payload.nodeId !== "string" || !payload.nodeId.trim() || !payload.config || typeof payload.config.command !== "string") {
+				return { ok: false, error: "Configuração de app Linux inválida." };
+			}
+			return linuxAppManager.start(payload.nodeId, {
+				command: payload.config.command,
+				args: Array.isArray(payload.config.args) ? payload.config.args.filter((a): a is string => typeof a === "string") : undefined,
+				preset: typeof payload.config.preset === "string" ? payload.config.preset : undefined,
+				width: typeof payload.config.width === "number" ? payload.config.width : undefined,
+				height: typeof payload.config.height === "number" ? payload.config.height : undefined,
+				...(payload.config.isolatedProfile === true ? { isolatedProfile: true } : {}),
+			});
+		},
+	);
 	ipcMain.handle("linux-app:stop", (ev, nodeId: string) => {
 		assertAuthorizedSender(ev);
 		if (typeof nodeId !== "string" || !nodeId.trim()) return false;
@@ -1118,6 +1135,22 @@ void app.whenReady().then(async () => {
 		if (typeof nodeId !== "string" || !nodeId.trim()) return false;
 		return linuxAppManager.maximize(nodeId);
 	});
+	ipcMain.handle(
+		"linux-app:resize",
+		(ev, payload: { nodeId?: string; width?: number; height?: number }) => {
+			assertAuthorizedSender(ev);
+			if (
+				!payload ||
+				typeof payload.nodeId !== "string" ||
+				!payload.nodeId.trim() ||
+				typeof payload.width !== "number" ||
+				typeof payload.height !== "number"
+			) {
+				return { ok: false, error: "Parâmetros de redimensionamento inválidos." };
+			}
+			return linuxAppManager.resize(payload.nodeId, payload.width, payload.height);
+		},
+	);
 	ipcMain.handle("linux-app:status", (ev, nodeId: string) => {
 		assertAuthorizedSender(ev);
 		if (typeof nodeId !== "string" || !nodeId.trim()) return null;

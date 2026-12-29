@@ -725,6 +725,19 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 									type="button"
 									role="menuitem"
 									className="hud-submenu-item"
+									title="Abre open.spotify.com em renderização Chromium nativa (60 FPS, sem barras pretas e menos RAM)"
+									onClick={() => {
+										props.onSetPortalMenuOpen(false);
+										props.onAddPortal("https://open.spotify.com", stageSize);
+									}}
+								>
+									<Globe size={13} aria-hidden="true" />
+									<span>Spotify Web (Nativo · 60 FPS)</span>
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									className="hud-submenu-item"
 									onClick={() => {
 										props.onSetPortalMenuOpen(false);
 										props.onOpenWebPortal();
