@@ -233,6 +233,20 @@ function listX11Sockets(): Set<string> {
 	}
 }
 
+async function waitForNewX11Socket(
+	before: Set<string>,
+	timeoutMs = 1500,
+): Promise<string | undefined> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const after = listX11Sockets();
+		const created = Array.from(after).find((s) => !before.has(s));
+		if (created) return `:${created.slice(1)}`;
+		await new Promise((r) => setTimeout(r, 80));
+	}
+	return undefined;
+}
+
 async function waitForWaylandSocket(runtimeDir: string, timeoutMs = 8000): Promise<string> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
@@ -546,9 +560,17 @@ export class LinuxAppPortalManager {
 				`<?xml version="1.0"?>
 <labwc_config>
   <core><decoration>client</decoration><gap>0</gap></core>
+  <placement><policy>center</policy></placement>
   <windowRules>
-    <windowRule identifier="*" serverDecoration="no">
-      <action name="Maximize"/>
+    <windowRule identifier="*" type="normal" serverDecoration="no" />
+    <windowRule identifier="*" type="normal">
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule identifier="Spotify">
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule identifier="spotify">
+      <action name="Maximize" />
     </windowRule>
   </windowRules>
 </labwc_config>\n`,
@@ -571,10 +593,8 @@ export class LinuxAppPortalManager {
 			const waylandDisplay = await waitForWaylandSocket(runtimeDir);
 			session.info.waylandDisplay = waylandDisplay;
 
-			// Detecta socket Xwayland criado pelo labwc (para Spotify / apps X11)
-			const afterX11 = listX11Sockets();
-			const newX = Array.from(afterX11).find((s) => !beforeX11.has(s));
-			const display = newX ? `:${newX.slice(1)}` : undefined;
+			// Aguarda socket Xwayland criado pelo labwc (essencial para Spotify / apps X11)
+			const display = await waitForNewX11Socket(beforeX11, 1500);
 			if (display) session.info.display = display;
 
 			// Socket Unix privado em runtimeDir (0700): compatível com @novnc/novnc (RFB type None),

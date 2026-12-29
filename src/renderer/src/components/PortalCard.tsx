@@ -7,6 +7,7 @@ import {
 	Copy,
 	Globe,
 	Layers,
+	Maximize2,
 	Monitor,
 	Power,
 	PowerOff,
@@ -187,6 +188,7 @@ interface PortalCardProps {
 	onSelectStackPeer?: (nodeId: string) => void;
 	onUnstack?: () => void;
 	onDuplicate?: () => void;
+	onFocusCard?: () => void;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<PortalNode>) => void;
 }
@@ -209,6 +211,7 @@ export function PortalCard({
 	onSelectStackPeer,
 	onUnstack,
 	onDuplicate,
+	onFocusCard,
 	onSelect,
 	onUpdate,
 }: PortalCardProps) {
@@ -853,7 +856,12 @@ export function PortalCard({
 			<div
 				className="card-header portal-header"
 				onPointerDown={handleHeaderPointerDown}
-				onDoubleClick={() => {
+				onDoubleClick={(e) => {
+					if ((e.target as Element).closest("button, input, select")) return;
+					if (onFocusCard) {
+						onFocusCard();
+						return;
+					}
 					cancelRenameRef.current = false;
 					setTitleDraft(node.name);
 					setEditingTitle(true);
@@ -977,6 +985,18 @@ export function PortalCard({
 						onClick={onDuplicate}
 					>
 						<Copy size={12} />
+					</button>
+				)}
+
+				{onFocusCard && (
+					<button
+						type="button"
+						className="card-mini-btn"
+						title="Ampliar ou restaurar portal (clique duplo no cabeçalho)"
+						aria-label="Ampliar ou restaurar portal"
+						onClick={onFocusCard}
+					>
+						<Maximize2 size={12} aria-hidden="true" />
 					</button>
 				)}
 

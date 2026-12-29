@@ -31,17 +31,83 @@ type ViewState =
 	| "error"
 	| "missing-deps";
 
+interface RfbInternal {
+	_display?: {
+		_scale: number;
+		width: number;
+		height: number;
+	};
+}
+
+function fitAspect(
+	containerW: number,
+	containerH: number,
+	fbW: number,
+	fbH: number,
+): { width: number; height: number } {
+	if (containerW <= 0 || containerH <= 0 || fbW <= 0 || fbH <= 0) {
+		return { width: 0, height: 0 };
+	}
+	const ratio = fbW / fbH;
+	if (containerW / containerH > ratio) {
+		return { width: Math.floor(containerH * ratio), height: Math.floor(containerH) };
+	}
+	return { width: Math.floor(containerW), height: Math.floor(containerW / ratio) };
+}
+
 export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewProps) {
+	const stageRef = useRef<HTMLDivElement | null>(null);
 	const screenRef = useRef<HTMLDivElement | null>(null);
 	const rfbRef = useRef<RFB | null>(null);
 	const sessionRef = useRef<LinuxAppSessionInfo | null>(null);
 	const startingRef = useRef(false);
+	const fbSizeRef = useRef({ w: config.width ?? 1280, h: config.height ?? 720 });
+	const [fitSize, setFitSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
 	const [viewState, setViewState] = useState<ViewState>("idle");
 	const [sessionInfo, setSessionInfo] = useState<LinuxAppSessionInfo | null>(null);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
 	const [missingDeps, setMissingDeps] = useState<string[]>([]);
 	const [installCmd, setInstallCmd] = useState<string>("sudo pacman -S labwc wayvnc");
 	const [copied, setCopied] = useState(false);
+
+	const updateFitSize = useCallback(() => {
+		const stage = stageRef.current;
+		if (!stage) return;
+		const next = fitAspect(
+			stage.clientWidth,
+			stage.clientHeight,
+			fbSizeRef.current.w,
+			fbSizeRef.current.h,
+		);
+		setFitSize((prev) =>
+			prev.width === next.width && prev.height === next.height ? prev : next,
+		);
+	}, []);
+
+	// Mantém a escala interna de ponteiro do noVNC sincronizada com o tamanho REAL
+	// renderizado na tela (corrige zoom do canvas infinito e modo foco).
+	const syncPointerScale = useCallback(() => {
+		const rfb = rfbRef.current as (RFB & RfbInternal) | null;
+		const canvas = screenRef.current?.querySelector("canvas");
+		if (!rfb?._display || !canvas) return;
+		const fbW = rfb._display.width || fbSizeRef.current.w;
+		const rect = canvas.getBoundingClientRect();
+		if (fbW > 0 && rect.width > 0) {
+			rfb._display._scale = rect.width / fbW;
+		}
+	}, []);
+
+	useEffect(() => {
+		const stage = stageRef.current;
+		if (!stage) return;
+		updateFitSize();
+		const observer = new ResizeObserver(() => {
+			updateFitSize();
+			window.requestAnimationFrame(syncPointerScale);
+		});
+		observer.observe(stage);
+		return () => observer.disconnect();
+	}, [updateFitSize, syncPointerScale]);
 
 	const disconnectRfb = useCallback(() => {
 		const rfb = rfbRef.current;
@@ -78,15 +144,21 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 							}
 						: {}),
 				});
-				rfb.scaleViewport = true;
+				rfb.scaleViewport = false;
 				rfb.resizeSession = false;
 				rfb.focusOnClick = true;
 				rfb.background = "#0b0b0e";
 
 				rfb.addEventListener("connect", () => {
 					if (rfbRef.current !== rfb) return;
+					const display = (rfb as RFB & RfbInternal)._display;
+					if (display && display.width > 0 && display.height > 0) {
+						fbSizeRef.current = { w: display.width, h: display.height };
+					}
 					setViewState("running");
 					setErrorMsg(null);
+					updateFitSize();
+					window.requestAnimationFrame(syncPointerScale);
 				});
 				rfb.addEventListener("credentialsrequired", () => {
 					if (rfbRef.current !== rfb) return;
@@ -114,7 +186,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 				);
 			}
 		},
-		[disconnectRfb],
+		[disconnectRfb, updateFitSize, syncPointerScale],
 	);
 
 	const startApp = useCallback(async () => {
@@ -285,12 +357,20 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 				</div>
 			</div>
 
-			<div className="linux-app-stage">
+			<div
+				ref={stageRef}
+				className="linux-app-stage"
+				onPointerDownCapture={syncPointerScale}
+				onPointerMoveCapture={syncPointerScale}
+				onWheelCapture={syncPointerScale}
+			>
 				<div
 					ref={screenRef}
 					className="linux-app-screen"
 					style={{
-						display: viewState === "running" || viewState === "connecting" ? "block" : "none",
+						display: viewState === "running" || viewState === "connecting" ? "flex" : "none",
+						width: fitSize.width > 0 ? `${fitSize.width}px` : "100%",
+						height: fitSize.height > 0 ? `${fitSize.height}px` : "100%",
 					}}
 				/>
 

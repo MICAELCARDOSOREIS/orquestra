@@ -2,6 +2,10 @@
 	background: #141414;
 }
 
+.portal-card .portal-body {
+	overflow: hidden;
+}
+
 .portal-card.is-mobile {
 	border-color: rgba(56, 189, 248, 0.28);
 }

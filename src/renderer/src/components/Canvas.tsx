@@ -2937,6 +2937,7 @@ export function Canvas({
 										connecting={connectMode}
 										renameSignal={renameCounter[node.id] ?? 0}
 										stackPeers={stackPeers}
+										onFocusCard={() => focus(node.id)}
 										onSelectStackPeer={(peerId) => {
 											if (node.stackName) {
 												if (peerId !== node.id) {
