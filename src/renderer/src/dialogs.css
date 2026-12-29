@@ -29,16 +29,16 @@ dialog.orq-dialog-host::backdrop {
 	backdrop-filter: blur(4px);
 }
 
-/* Cartão principal do modal (raios concêntricos: 18px outer / 10px inner com padding 8px/18px) */
+/* Cartão principal do modal (estética sóbria, sem neon e sem caixa-dentro-de-caixa) */
 .orq-modal {
-	--modal-surface: #222222;
-	--modal-surface-elevated: #2a2a2a;
-	--modal-surface-inset: #191919;
-	--modal-input-bg: #151515;
-	--modal-border: rgba(255, 255, 255, 0.14);
-	--modal-border-strong: rgba(255, 255, 255, 0.24);
-	--modal-input-border: rgba(255, 255, 255, 0.36); /* ~3.2:1 sobre #151515 e #2a2a2a (WCAG 1.4.11) */
-	--modal-focus: #8bc2ff;
+	--modal-surface: #1b1b1e;
+	--modal-surface-elevated: #222226;
+	--modal-surface-inset: #151518;
+	--modal-input-bg: #131316;
+	--modal-border: rgba(255, 255, 255, 0.08);
+	--modal-border-strong: rgba(255, 255, 255, 0.14);
+	--modal-input-border: rgba(255, 255, 255, 0.14);
+	--modal-focus: rgba(255, 255, 255, 0.48);
 
 	width: 100%;
 	max-height: min(86vh, 780px);
@@ -48,25 +48,26 @@ dialog.orq-dialog-host::backdrop {
 	background: var(--modal-surface);
 	color: var(--text-primary);
 	border: 1px solid var(--modal-border-strong);
-	border-radius: 18px;
+	border-radius: 13px;
 	box-shadow:
-		0 24px 80px rgba(0, 0, 0, 0.72),
-		0 0 0 1px rgba(255, 255, 255, 0.04);
+		0 24px 72px rgba(0, 0, 0, 0.72),
+		0 4px 16px rgba(0, 0, 0, 0.4),
+		inset 0 1px 0 rgba(255, 255, 255, 0.06);
 	overflow: hidden;
 	color-scheme: dark;
 	font-variant-numeric: tabular-nums;
 }
 
 .orq-modal-sm {
-	max-width: 460px;
+	max-width: 440px;
 }
 
 .orq-modal-md {
-	max-width: 680px;
+	max-width: 660px;
 }
 
 .orq-modal-lg {
-	max-width: 760px;
+	max-width: 740px;
 }
 
 .orq-modal-header {
@@ -74,16 +75,16 @@ dialog.orq-dialog-host::backdrop {
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
-	padding: 16px 16px 14px 20px;
+	padding: 15px 14px 13px 18px;
 	background: var(--modal-surface);
-	border-bottom: 1px solid var(--border-subtle);
+	border-bottom: 1px solid var(--modal-border);
 	flex-shrink: 0;
 }
 
 .orq-modal-title-wrap {
 	display: flex;
 	align-items: center;
-	gap: 11px;
+	gap: 10px;
 	min-width: 0;
 	flex: 1;
 }
@@ -92,12 +93,12 @@ dialog.orq-dialog-host::backdrop {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 34px;
-	height: 34px;
-	border-radius: 10px;
-	background: rgba(59, 130, 246, 0.14);
-	border: 1px solid rgba(96, 165, 250, 0.28);
-	color: #93c5fd;
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	background: transparent;
+	border: 0;
+	color: var(--text-secondary);
 	flex-shrink: 0;
 }
 
@@ -107,33 +108,33 @@ dialog.orq-dialog-host::backdrop {
 
 .orq-modal-title {
 	margin: 0;
-	font-size: 1rem;
+	font-size: 0.94rem;
 	font-weight: 600;
 	line-height: 1.25;
 	letter-spacing: -0.015em;
-	color: var(--text-primary);
+	color: #f4f4f5;
 }
 
 .orq-modal-subtitle {
 	margin: 2px 0 0;
-	font-size: 0.78rem;
+	font-size: 0.76rem;
 	line-height: 1.4;
-	color: var(--text-secondary);
+	color: #9a9da6;
 	overflow-wrap: break-word;
 }
 
 .orq-modal-header-actions {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	flex-shrink: 0;
 }
 
 .orq-modal-close {
-	width: 32px;
-	height: 32px;
-	border-radius: 9px;
-	color: var(--text-secondary);
+	width: 28px;
+	height: 28px;
+	border-radius: 7px;
+	color: #9a9da6;
 }
 
 .orq-modal-body {
@@ -142,12 +143,12 @@ dialog.orq-dialog-host::backdrop {
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	scroll-padding-block: 16px;
-	padding: 16px 20px 20px;
+	padding: 16px 18px 18px;
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
 	scrollbar-width: thin;
-	scrollbar-color: #5a5a5a transparent;
+	scrollbar-color: #4c4c52 transparent;
 }
 
 .orq-modal-footer {
@@ -155,9 +156,9 @@ dialog.orq-dialog-host::backdrop {
 	align-items: center;
 	justify-content: flex-end;
 	gap: 8px;
-	padding: 12px 20px;
+	padding: 12px 18px;
 	background: var(--modal-surface-inset);
-	border-top: 1px solid var(--border-subtle);
+	border-top: 1px solid var(--modal-border);
 	flex-shrink: 0;
 }
 
@@ -173,35 +174,35 @@ dialog.orq-dialog-host::backdrop {
 .orq-tabs {
 	display: flex;
 	align-items: center;
-	gap: 4px;
+	gap: 2px;
 	flex-wrap: wrap;
-	padding: 3px;
-	border-radius: 11px;
-	background: var(--modal-surface-inset);
-	border: 1px solid var(--modal-border);
+	padding: 2px;
+	border-radius: 8px;
+	background: #141417;
+	border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .orq-tab {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	min-height: 30px;
-	padding: 4px 12px;
+	min-height: 28px;
+	padding: 0 10px;
 	border: 1px solid transparent;
-	border-radius: 8px;
+	border-radius: 6px;
 	background: transparent;
-	color: var(--text-secondary);
-	font-size: 0.78rem;
+	color: #9a9da6;
+	font-size: 0.77rem;
 	font-weight: 500;
 	white-space: nowrap;
 	transition-property: background-color, color, border-color;
-	transition-duration: 140ms;
+	transition-duration: 120ms;
 	transition-timing-function: ease-out;
 }
 
 .orq-tab[aria-selected="true"] {
-	background: #333333;
-	border-color: var(--modal-border-strong);
+	background: rgba(255, 255, 255, 0.1);
+	border-color: rgba(255, 255, 255, 0.08);
 	color: #f5f5f5;
 	font-weight: 600;
 }
@@ -270,17 +271,24 @@ dialog.orq-dialog-host::backdrop {
 
 /* Formulários e campos */
 .orq-form-card {
-	padding: 16px;
-	border-radius: 12px;
-	background: var(--modal-surface-elevated);
+	padding: 14px;
+	border-radius: 9px;
+	background: var(--modal-surface-inset);
 	border: 1px solid var(--modal-border);
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
 }
 
+.orq-modal-body > .orq-form-card:only-child {
+	padding: 2px 0 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+
 .orq-form-card.is-accent {
-	border-color: rgba(96, 165, 250, 0.5);
+	border-color: var(--modal-border-strong);
 }
 
 .orq-form-header {
@@ -344,31 +352,47 @@ dialog.orq-dialog-host::backdrop {
 .orq-select,
 .orq-textarea {
 	width: 100%;
-	min-height: 36px;
-	padding: 6px 11px;
-	border-radius: 8px;
-	border: 1px solid var(--modal-input-border);
-	background: var(--modal-input-bg);
+	min-height: 34px;
+	padding: 6px 10px;
+	border-radius: 7px;
+	border: 1px solid var(--modal-input-border, rgba(255, 255, 255, 0.14));
+	background-color: var(--modal-input-bg, #131316);
 	color: var(--text-primary);
+	color-scheme: dark;
 	font-family: inherit;
-	font-size: 0.84rem;
+	font-size: 0.82rem;
 	line-height: 1.4;
 	transition-property: border-color, background-color, box-shadow;
 	transition-duration: 130ms;
 	transition-timing-function: ease-out;
 }
 
+.orq-input:hover:not(:focus),
+.orq-select:hover:not(:focus),
+.orq-textarea:hover:not(:focus) {
+	border-color: rgba(255, 255, 255, 0.22);
+}
+
+.orq-select option,
+.orq-select optgroup,
+select option,
+select optgroup {
+	background-color: #202024;
+	color: #ececec;
+}
+
 .orq-input::placeholder,
 .orq-textarea::placeholder {
-	color: #9a9a9a;
+	color: #7c7f88;
 }
 
 .orq-input:focus-visible,
 .orq-select:focus-visible,
-.orq-textarea:focus-visible {
+.orq-textarea:focus-visible,
+.app-shell .orq-modal :is(.orq-input, .orq-select, .orq-textarea):focus-visible {
 	outline: none;
-	border-color: var(--modal-focus);
-	box-shadow: 0 0 0 1.5px var(--modal-focus);
+	border-color: var(--modal-focus, rgba(255, 255, 255, 0.48));
+	box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
 }
 
 .orq-input[aria-invalid="true"],
@@ -455,9 +479,9 @@ dialog.orq-dialog-host::backdrop {
 }
 
 .orq-radio-card.selected {
-	background: rgba(59, 130, 246, 0.14);
-	border-color: #60a5fa;
-	box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.45);
+	background: rgba(255, 255, 255, 0.09);
+	border-color: rgba(255, 255, 255, 0.34);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .orq-radio-card:has(input:focus-visible) {
@@ -530,38 +554,40 @@ dialog.orq-dialog-host::backdrop {
 }
 
 .orq-modal .btn {
-	min-height: 34px;
-	padding: 0 14px;
-	border-radius: 8px;
-	border-color: var(--modal-input-border);
-	background: #2f2f2f;
-	color: #f4f4f4;
-	font-size: 0.8rem;
+	min-height: 32px;
+	padding: 0 13px;
+	border-radius: 7px;
+	border-color: rgba(255, 255, 255, 0.11);
+	background: rgba(255, 255, 255, 0.05);
+	color: #e4e4e7;
+	font-size: 0.79rem;
+	font-weight: 500;
 }
 
 .orq-modal .btn.btn-sm {
-	min-height: 30px;
-	height: 30px;
+	min-height: 28px;
+	height: 28px;
 	padding: 0 10px;
-	font-size: 0.76rem;
+	font-size: 0.75rem;
 }
 
 .orq-modal .btn.accent {
-	background: #2563eb;
-	border-color: #60a5fa;
-	color: #ffffff;
+	background: #f2f2f4;
+	border-color: #f2f2f4;
+	color: #111113;
+	font-weight: 600;
 }
 
 .orq-modal .btn.danger {
-	background: #dc2626;
-	border-color: #fca5a5;
+	background: #b91c1c;
+	border-color: rgba(248, 113, 113, 0.35);
 	color: #ffffff;
 }
 
 .orq-modal .btn.danger-subtle {
-	background: rgba(248, 113, 113, 0.14);
-	border-color: rgba(248, 113, 113, 0.45);
-	color: #fecaca;
+	background: rgba(248, 113, 113, 0.12);
+	border-color: rgba(248, 113, 113, 0.28);
+	color: #fca5a5;
 }
 
 .orq-modal .btn[aria-disabled="true"] {
@@ -589,29 +615,45 @@ dialog.orq-dialog-host::backdrop {
 }
 
 .orq-item-card {
-	padding: 13px 14px;
-	border-radius: 12px;
+	padding: 11px 13px;
+	border-radius: 9px;
 	background: var(--modal-surface-inset);
 	border: 1px solid var(--modal-border);
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
+	transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.orq-item-card:hover {
+	background: #19191d;
+	border-color: rgba(255, 255, 255, 0.12);
+}
+
+.orq-item-card .orq-item-actions {
+	opacity: 0.68;
+	transition: opacity 110ms ease;
+}
+
+.orq-item-card:hover .orq-item-actions,
+.orq-item-card:focus-within .orq-item-actions {
+	opacity: 1;
 }
 
 .orq-item-card.is-active {
-	background: #242a34;
-	border-color: rgba(96, 165, 250, 0.65);
-	box-shadow: inset 3px 0 0 #60a5fa;
+	background: var(--modal-surface-elevated);
+	border-color: rgba(255, 255, 255, 0.18);
+	box-shadow: inset 2px 0 0 #e4e4e7;
 }
 
 .orq-item-card.is-muted {
 	border-style: dashed;
-	opacity: 0.82;
+	opacity: 0.78;
 }
 
 .orq-item-card.is-drag-over {
-	border-color: #60a5fa;
-	box-shadow: inset 0 2px 0 #60a5fa;
+	border-color: rgba(255, 255, 255, 0.42);
+	box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.55);
 }
 
 .orq-item-row {
@@ -715,13 +757,13 @@ dialog.orq-dialog-host::backdrop {
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	min-height: 21px;
-	padding: 1px 7px;
-	border-radius: 999px;
-	border: 1px solid rgba(255, 255, 255, 0.14);
-	background: rgba(255, 255, 255, 0.08);
-	color: #dedede;
-	font-size: 0.71rem;
+	min-height: 19px;
+	padding: 0 6px;
+	border-radius: 5px;
+	border: 1px solid rgba(255, 255, 255, 0.09);
+	background: rgba(255, 255, 255, 0.05);
+	color: #c8cbd2;
+	font-size: 0.69rem;
 	font-weight: 500;
 	line-height: 1.2;
 	white-space: nowrap;
@@ -832,9 +874,9 @@ dialog.orq-dialog-host::backdrop {
 }
 
 .orq-chip-toggle[aria-pressed="true"] {
-	background: rgba(59, 130, 246, 0.22);
-	border-color: #60a5fa;
-	color: #dbeafe;
+	background: rgba(255, 255, 255, 0.12);
+	border-color: rgba(255, 255, 255, 0.36);
+	color: #f4f4f5;
 	font-weight: 600;
 }
 
@@ -1303,10 +1345,13 @@ dialog.orq-dialog-host::backdrop {
 		color: #93c5fd;
 	}
 	.orq-modal .btn:not(.accent):not(.danger):not([aria-disabled="true"]):hover {
-		background: #3a3a3a;
+		background: rgba(255, 255, 255, 0.1);
+		border-color: rgba(255, 255, 255, 0.18);
 	}
 	.orq-modal .btn.accent:not([aria-disabled="true"]):hover {
-		background: #3b82f6;
+		background: #ffffff;
+		border-color: #ffffff;
+		color: #09090b;
 	}
 	.orq-alert-dismiss:hover {
 		background: rgba(255, 255, 255, 0.12);
@@ -1329,7 +1374,9 @@ dialog.orq-dialog-host::backdrop {
 		background: var(--bg-pill-hover);
 	}
 	.orq-toast-action:hover {
-		background: rgba(255, 255, 255, 0.16);
+		background: #f2f2f4;
+		border-color: #f2f2f4;
+		color: #111113;
 	}
 }
 
@@ -1360,14 +1407,14 @@ dialog.orq-dialog-host::backdrop {
 .orq-toast-stack {
 	position: fixed;
 	left: 50%;
-	bottom: 70px;
+	bottom: 66px;
 	transform: translateX(-50%);
 	z-index: 1500;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	gap: 8px;
-	max-width: min(520px, calc(100vw - 28px));
+	gap: 6px;
+	max-width: min(460px, calc(100vw - 28px));
 	pointer-events: none;
 }
 
@@ -1375,16 +1422,18 @@ dialog.orq-dialog-host::backdrop {
 	pointer-events: auto;
 	display: flex;
 	align-items: center;
-	gap: 9px;
-	min-height: 40px;
-	padding: 7px 10px 7px 13px;
-	border-radius: 12px;
-	border: 1px solid rgba(255, 255, 255, 0.2);
-	background: #252528;
-	color: #f4f4f5;
-	font-size: 0.8rem;
+	gap: 8px;
+	min-height: 34px;
+	padding: 5px 7px 5px 11px;
+	border-radius: 9px;
+	border: 1px solid rgba(255, 255, 255, 0.12);
+	background: #1c1c20;
+	color: #ececef;
+	font-size: 0.77rem;
 	line-height: 1.35;
-	box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+	box-shadow:
+		0 12px 32px rgba(0, 0, 0, 0.55),
+		inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .orq-toast > svg {
@@ -1392,11 +1441,11 @@ dialog.orq-dialog-host::backdrop {
 }
 
 .orq-toast-info > svg {
-	color: #93c5fd;
+	color: #a1a1aa;
 }
 
 .orq-toast-success {
-	border-color: rgba(52, 211, 153, 0.45);
+	border-color: rgba(52, 211, 153, 0.35);
 }
 
 .orq-toast-success > svg {
@@ -1404,8 +1453,8 @@ dialog.orq-dialog-host::backdrop {
 }
 
 .orq-toast-error {
-	background: #2d181a;
-	border-color: rgba(248, 113, 113, 0.55);
+	background: #271719;
+	border-color: rgba(248, 113, 113, 0.42);
 	color: #fecaca;
 }
 
@@ -1422,16 +1471,17 @@ dialog.orq-dialog-host::backdrop {
 .orq-toast-action {
 	display: inline-flex;
 	align-items: center;
-	gap: 5px;
-	min-height: 28px;
-	padding: 0 10px;
-	border-radius: 7px;
-	border: 1px solid rgba(147, 197, 253, 0.45);
-	background: rgba(59, 130, 246, 0.22);
-	color: #dbeafe;
-	font-size: 0.76rem;
-	font-weight: 600;
+	gap: 4px;
+	min-height: 24px;
+	padding: 0 8px;
+	border-radius: 6px;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	background: rgba(255, 255, 255, 0.07);
+	color: #f4f4f5;
+	font-size: 0.73rem;
+	font-weight: 550;
 	white-space: nowrap;
+	transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
 }
 
 /* Paleta de comandos agrupada e barra de dicas */
@@ -1508,10 +1558,9 @@ dialog.orq-dialog-host::backdrop {
 }
 
 .app-shell .terminal-card .floating-composer.multiline:focus-within {
+	background: #19191f;
 	border-color: #90c7ff;
-	box-shadow:
-		0 0 0 2px rgba(144, 199, 255, 0.38),
-		0 12px 34px rgba(0, 0, 0, 0.65);
+	box-shadow: 0 0 0 2px rgba(144, 199, 255, 0.32);
 	outline: none;
 }
 
@@ -1709,3 +1758,168 @@ dialog.orq-dialog-host::backdrop {
 	}
 }
 .orq-tabs .orq-tab[aria-pressed=true] { color: white; background: #3c414a; }
+
+#new-terminal { display:grid; gap:16px; font-size:16px; line-height:1.4; grid-template-columns:minmax(0,1fr); }
+#new-terminal small { display:block; color:#bfc0ca; margin-top:4px; font-size:15px; }
+#new-terminal label { display:grid; gap:7px; font-size:17px; color:#e1e1e7; }
+#new-terminal .nt-row { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+#new-terminal .nt-row input { min-width:0; }
+#new-terminal .nt-row span { font-size:16px; }
+#new-terminal .nt-presets { display:flex; flex-wrap:wrap; }
+#new-terminal .nt-presets button { display:flex; align-items:center; gap:8px; padding:11px 12px; white-space:nowrap; font-size:15px; }
+#new-terminal .nt-presets svg { width:22px; height:22px; }
+#new-terminal .nt-tabs { display:flex; background:#121214; border-radius:10px; padding:2px; }
+#new-terminal :is(.nt-tabs,.nt-presets) button { background:transparent; border:0; border-radius:8px; color:#d1d2da; cursor:pointer; }
+#new-terminal .nt-tabs button { flex:1; padding:10px 5px; font-size:16px; min-height:44px; }
+#new-terminal :is(.nt-tabs,.nt-presets) button:is(:hover,[aria-pressed=true]) { background:#343438; color:white; }
+#new-terminal input[role=switch] { appearance:none; flex:none; width:50px; height:30px; border-radius:15px; background:#535358; cursor:pointer; padding:3px; }
+#new-terminal input[role=switch]::before { content:""; display:block; width:24px; height:24px; background:white; border-radius:50%; }
+#new-terminal input[role=switch]:checked { background:#0986ff; }
+#new-terminal input[role=switch]:checked::before { transform:translateX(20px); }
+.orq-modal:has(#new-terminal) .orq-modal-title { font-size:22px; font-weight:600; }
+.orq-modal:has(#new-terminal) .orq-modal-icon { color:#61acff; }
+button.btn[form="new-terminal"] { background:#1673dc; color:white; padding-inline:20px; border-radius:8px; }
+button.btn[form="new-terminal"]:hover { background:#2382ee; }
+#new-terminal .orq-input:focus { border-color:#198afc; box-shadow:0 0 0 3px #188aff25; }
+#new-terminal .nt-presets button[aria-pressed=true] { background:#168aff1c; box-shadow:inset 0 0 0 1px #168aff88; color:#cfe6ff; }
+#new-terminal .nt-row:has([role=switch]) { padding:4px 0; cursor:pointer; }
+#new-terminal .nt-row:has([role=switch]) span { font-size:17px; color:#eee; }
+.orq-modal:has(#new-terminal) { max-width:720px; width:min(720px, 94vw); max-height:94dvh; }
+#new-terminal .nt-presets { gap:6px; padding-bottom:2px; flex-wrap:wrap; }
+#new-terminal .nt-presets button { box-shadow:inset 0 0 0 1px #ffffff21; font-weight:500; font-size:15px; }
+#new-terminal .nt-sample { overflow:hidden; border:1px solid #ffffff26; border-radius:10px; background:#101012; }
+#new-terminal .nt-sample > div { display:flex; align-items:center; gap:9px; padding:12px 15px; background:#252528; }
+#new-terminal .nt-sample strong { flex:1; font-size:16px; font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#new-terminal .nt-sample small { margin:0; }
+#new-terminal .nt-sample code { display:flex; align-items:center; gap:9px; padding:19px 16px 36px; font:16px monospace; white-space:pre; overflow:auto; }
+#new-terminal .nt-sample code span { color:#a8b1c2; }
+#new-terminal .nt-sample code b { color:#75dbaf; }
+#new-terminal .nt-sample code i { flex:none; width:7px; height:15px; background:#eee; }
+#new-terminal .nt-custom { position:relative; display:flex; align-items:center; gap:8px; border:1px solid #ffffff25; padding:7px 10px; border-radius:7px; font:15px monospace; }
+#new-terminal .nt-custom i { width:13px; height:13px; border-radius:4px; }
+#new-terminal .nt-custom input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
+#new-terminal .nt-custom:focus-within { outline:2px solid #60a5fa; }
+#new-terminal .nt-colors { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:3px 5px 6px; }
+#new-terminal .nt-colors button { display:grid; place-items:center; width:38px; height:38px; padding:0; border:0; border-radius:50%; color:#111; cursor:pointer; }
+#new-terminal .nt-colors button:is(:hover,:focus-visible,[aria-pressed=true]) { outline:2px solid #eee; outline-offset:3px; }
+#new-terminal { flex:none; }
+#new-terminal .orq-input,
+.orq-modal:has(#new-terminal) .btn { font-size:16px; min-height:44px; line-height:1.35; }
+#new-terminal .orq-input::placeholder { color:#aaabb6; }
+#new-terminal .nt-row > .orq-input { flex:1; }
+#new-terminal .nt-row > .btn { flex:none; }
+.orq-modal:has(#new-terminal) .orq-modal-close { width:40px; height:40px; }
+.orq-modal:has(#new-terminal) .orq-modal-header svg { width:22px; height:22px; }
+#new-terminal .nt-sample svg { width:21px; height:21px; }
+@media (max-width:540px) {
+	#new-terminal .nt-row { flex-wrap:wrap; }
+	#new-terminal .nt-row:has([role=switch]) { flex-wrap:nowrap; }
+	#new-terminal .nt-row > .orq-input { flex-basis:180px; }
+}
+
+.cli-welcome {
+	height:100dvh; overflow:auto; display:flex; padding:clamp(16px,4vw,56px);
+	background:radial-gradient(ellipse 75% 60% at 50% 0%, #23252b 0%, #121316 65%);
+	color:#f4f4f5;
+}
+.cli-welcome form {
+	width:min(100%,960px); margin:auto; display:grid; grid-template-columns:43% 57%;
+	background:#18191d; border:1px solid #ffffff1a; border-radius:22px; overflow:hidden;
+	box-shadow:0 30px 90px #0008, inset 0 1px 0 #ffffff0d;
+}
+.cli-welcome section { min-width:0; padding:clamp(28px,3.4vw,44px); display:flex; flex-direction:column; }
+.cli-intro {
+	background:linear-gradient(160deg,#202227 0%,#16171b 100%);
+	border-right:1px solid #ffffff12;
+}
+.cli-intro header {
+	display:inline-flex; align-items:center; gap:11px; font-size:19px; font-weight:600;
+	letter-spacing:-.015em; color:#eceef2;
+}
+.cli-intro header svg {
+	color:#b8bcc6; width:34px; height:34px; padding:6px; border-radius:10px;
+	background:linear-gradient(160deg,#2d2f36,#1d1f24);
+	border:1px solid #ffffff1a; box-shadow:inset 0 1px 0 #ffffff12;
+}
+.cli-intro h1 {
+	font-size:clamp(30px,3.2vw,40px); line-height:1.08; letter-spacing:-.035em;
+	font-weight:700; margin:38px 0 14px; text-wrap:balance; color:#f7f8fa;
+}
+.cli-welcome p { font-size:15.5px; line-height:1.55; color:#9da3b0; margin:0; }
+.cli-welcome strong { color:#e4e7ee; font-weight:550; }
+.cli-example {
+	border:1px solid #ffffff18; border-radius:14px; overflow:hidden; margin:28px 0 auto;
+	background:#101114; box-shadow:0 12px 32px #0005;
+}
+.cli-example div {
+	display:flex; gap:9px; align-items:center; padding:11px 14px; font-size:14px;
+	font-weight:500; color:#d4d7df; background:#1b1d22; border-bottom:1px solid #ffffff0f;
+}
+.cli-example div svg { color:#9da3b0; }
+.cli-example code {
+	display:flex; align-items:center; gap:6px; padding:20px 16px 34px;
+	font-size:16px; color:#e6e8ee; overflow-wrap:anywhere;
+}
+.cli-example b { color:#9da3b0; font-weight:600; }
+.cli-example i {
+	display:inline-block; width:8px; height:17px; border-radius:1.5px;
+	background:#b8bcc6; animation:cli-cursor-blink 1.15s steps(2,end) infinite;
+}
+@keyframes cli-cursor-blink { 50% { opacity:.18; } }
+.cli-intro p + .cli-example + p { margin-top:24px; font-size:14px; color:#868c99; }
+.cli-options fieldset { display:grid; border:0; padding:0; gap:9px; margin:0 0 18px; min-width:0; }
+.cli-options legend {
+	padding:0; margin-bottom:18px; font-size:21px; font-weight:600;
+	letter-spacing:-.02em; color:#f4f5f7;
+}
+.cli-options label {
+	display:flex; align-items:center; gap:13px; font-size:16.5px; font-weight:500;
+	padding:14px 16px; background:#1e2025; border:1px solid #ffffff14; border-radius:12px;
+	cursor:pointer; color:#e8eaef;
+	transition:background .14s ease, border-color .14s ease, box-shadow .14s ease;
+}
+.cli-options label:hover { background:#24262c; border-color:#ffffff2b; }
+.cli-options label:has(:checked) {
+	background:#262930; border-color:#d4d8e288;
+	box-shadow:0 0 0 1px #ffffff16, 0 6px 18px #0004;
+}
+.cli-options label:focus-within { outline:2px solid #b8bcc6; outline-offset:2px; }
+.cli-options input {
+	appearance:none; width:19px; height:19px; margin:0; flex:none; border-radius:50%;
+	border:1.5px solid #ffffff38; background:#141519; cursor:pointer;
+	display:grid; place-items:center; transition:border-color .14s ease, background .14s ease;
+}
+.cli-options input::after {
+	content:""; width:9px; height:9px; border-radius:50%; background:#f4f5f7;
+	transform:scale(0); transition:transform .14s ease;
+}
+.cli-options input:checked { border-color:#e4e6ec; background:#2e313a; }
+.cli-options input:checked::after { transform:scale(1); }
+.cli-options code {
+	margin-left:auto; font-size:13.5px; color:#a4aab6; padding:3px 9px; border-radius:6px;
+	background:#ffffff08; border:1px solid #ffffff10; overflow-wrap:anywhere;
+}
+.cli-welcome .cli-options button.btn {
+	width:100%; min-height:48px; font-size:16.5px; font-weight:600; margin-top:20px;
+	background:#eceef2; color:#121316; border:1px solid #ffffff26;
+	display:flex; align-items:center; justify-content:center; gap:10px; border-radius:11px;
+	transition:background .14s ease, color .14s ease, border-color .14s ease;
+}
+.cli-welcome .cli-options button.btn:not(:disabled):hover { background:#ffffff; }
+.cli-welcome .cli-options button.btn:disabled {
+	opacity:1; background:#24262c; color:#6f7582; border-color:#ffffff10; cursor:default;
+}
+@media(max-width:820px) {
+	.cli-welcome form { grid-template-columns:100%; max-width:560px; }
+	.cli-intro { border-right:0; border-bottom:1px solid #ffffff12; }
+	.cli-intro h1 { margin:20px 0 10px; }
+	.cli-example { display:none; }
+	.cli-intro p + .cli-example + p { margin-top:12px; }
+}
+@media(max-width:480px) {
+	.cli-options label { padding:12px; gap:9px; }
+	.cli-options code { display:none; }
+	.cli-options input { margin-left:auto; }
+}
+.orq-settings .primary-cli-setting { display:flex; align-items:center; justify-content:space-between; gap:16px; font-size:16px; margin-bottom:18px; }
+.orq-settings .primary-cli-setting select { width:55%; font-size:16px; min-height:42px; }

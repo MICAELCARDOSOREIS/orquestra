@@ -1,3 +1,4 @@
+import { ChoiceField } from "../../../components/ChoiceField.tsx";
 import {
 	AlertTriangle,
 	Check,
@@ -604,7 +605,7 @@ export function FloorsPanel({
 								</div>
 
 								<div className="orq-item-actions">
-									<select
+									<ChoiceField
 										className="orq-select orq-select-compact"
 										aria-label={`Status do floor ${floor.name}`}
 										value={floor.statusState}
@@ -620,7 +621,7 @@ export function FloorsPanel({
 												{FLOOR_STATUS_LABELS[status]}
 											</option>
 										))}
-									</select>
+									</ChoiceField>
 
 									{floor.unloaded ? (
 										<button

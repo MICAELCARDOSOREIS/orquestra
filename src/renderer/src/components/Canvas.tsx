@@ -1,7 +1,13 @@
+import { CanvasControls, type useCanvasPreferences, type Mode } from "./CanvasControls.tsx";
+import { snapshot, tile, splitBox, neighborCard, type Direction, type Edge, type Layout } from "../../../shared/layout.ts";
+import { GripVertical, PanelsTopLeft } from "lucide-react";
+import type { TerminalNode } from "../../../shared/types.ts";
+import { ChoiceField } from "./ChoiceField.tsx";
+import { DEFAULT_TERMINAL_PRESETS } from "../../../shared/types.ts";
 import { DrawTools, hitTestStroke, shape, type Tool } from "./DrawTools.tsx";
 import { CLOSE_MENUS_EVENT } from "../features/notes/view/NoteMenu.tsx";
 import { NoteStackMenu } from "../features/notes/view/NoteStackMenu.tsx";
-import { Copy as NoteCopy, Ellipsis as NoteMore, Lock as NoteLock, Unlock as NoteUnlock } from "lucide-react";
+import { Check, Copy as NoteCopy, Ellipsis as NoteMore, Lock as NoteLock, Unlock as NoteUnlock } from "lucide-react";
 import "./FloorOverview.css";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog.tsx";
@@ -21,6 +27,8 @@ import {
 	BookOpen,
 	Bot,
 	ChevronDown,
+	ChevronLeft,
+	ChevronRight,
 	Clock,
 	Code2,
 	Copy,
@@ -58,9 +66,20 @@ import {
 } from "lucide-react";
 import {
 	computeEdgePath,
+	CANVAS_TOP,
+	CANVAS_BOTTOM,
+	MIN_ZOOM,
+	MAX_ZOOM,
+	clearCardPosition,
+	focusCard,
+	keepCardsInReach,
 	DEFAULT_NODE_HEIGHT,
 	DEFAULT_NODE_WIDTH,
+	DEFAULT_NOTE_HEIGHT,
+	DEFAULT_NOTE_WIDTH,
 	fitNodesInViewport,
+	MIN_NODE_HEIGHT,
+	MIN_NODE_WIDTH,
 	screenToWorld,
 	zoomAtPoint,
 } from "../../../shared/canvas-math.ts";
@@ -72,6 +91,7 @@ import type {
 	DrawingStroke,
 	NoteNode,
 	PortalNode,
+	TerminalBounds,
 	TerminalPreset,
 	TerminalPresetId,
 	Viewport,
@@ -129,6 +149,11 @@ function renderPresetIcon(preset: TerminalPreset) {
 }
 
 interface CanvasProps {
+	layout:ReturnType<typeof useCanvasPreferences>;
+	onLayout:(changes:Layout)=>void;
+	primaryCli?: TerminalPreset;
+	onPrimaryCliChange: (id: string) => void;
+	remoteSpace: boolean;
 	onCreateDevice: (remote: import("../../../shared/types.ts").RemoteSpaceConfig) => void;
 	workspace: Workspace;
 	allWorkspaces: readonly Workspace[];
@@ -156,8 +181,12 @@ interface CanvasProps {
 		preset: TerminalPresetId,
 		container: { width: number; height: number },
 		customCommand?: string,
+		options?: import("../../../shared/types.ts").TerminalOptions,
 	) => void;
-	onAddNote: (container: { width: number; height: number }, page?: NoteNode) => string;
+	onAddNote: (
+		container: { width: number; height: number },
+		page?: Partial<Pick<NoteNode, "x" | "y" | "width" | "height" | "stackName" | "accent">>,
+	) => string;
 	onAddPortal: (url: string, container: { width: number; height: number }, mode?: "mobile" | "android", simulatorId?: string) => void;
 	onAddFileTree: (container: { width: number; height: number }) => void;
 	onAddText: (container: { width: number; height: number }) => void;
@@ -216,6 +245,10 @@ function snapNodePatch(
 }
 
 export function Canvas({
+	layout:{prefs,update}, onLayout,
+	primaryCli,
+	onPrimaryCliChange,
+	remoteSpace,
 	workspace,
 	onCreateDevice,
 	allWorkspaces,
@@ -282,8 +315,8 @@ export function Canvas({
 	const [showMinimap, setShowMinimap] = useState(() => localStorage.getItem("orquestra.minimap") === "true");
 	const [focusHover, setFocusHover] = useState(() => localStorage.getItem("orquestra.hover") === "true");
 	const [rightPan, setRightPan] = useState(() => localStorage.getItem("orquestra.pan") === "true");
-	const [zoomDelta, setZoomDelta] = useState(() => Number(localStorage.getItem("orquestra.zoom")) || 15);
-	const [fontSize, setFontSize] = useState(() => Number(localStorage.getItem("orquestra.font")) || 13.5);
+	const [zoomDelta, setZoomDelta] = useState(() => Math.max(5, Math.min(15, Number(localStorage.getItem("orquestra.zoom")) || 10)));
+	const [fontSize, setFontSize] = useState(() => Number(localStorage.getItem("orquestra.font")) || 16);
 	const [cursorBlink, setCursorBlink] = useState(() => localStorage.getItem("orquestra.blink") !== "false");
 	useEffect(() => {
 		for (const [key,value] of Object.entries({minimap:showMinimap, hover:focusHover, pan:rightPan, zoom:zoomDelta, font:fontSize, blink:cursorBlink})) {
@@ -295,9 +328,8 @@ export function Canvas({
 	const [connectFromId, setConnectFromId] = useState<string | null>(null);
 	const draftCable = useRef<SVGPathElement>(null);
 	const [connectMode, setConnectMode] = useState(false);
-	const [customOpen, setCustomOpen] = useState(false);
-	const [customCmd, setCustomCmd] = useState("");
-	const [createMenu, setCreateMenu] = useState<"terminal" | "note" | null>(null);
+	const [customOpen, setCustomOpen] = useState<boolean | TerminalBounds>(false);
+	const [createMenu, setCreateMenu] = useState<"note" | null>(null);
 	const [mobilePortal, setMobilePortal] = useState(false);
 	const [devices, setDevices] = useState<Awaited<ReturnType<typeof window.orquestra.androidDevices>> | null>(null);
 	const [deviceStatus, setDeviceStatus] = useState("");
@@ -450,6 +482,24 @@ export function Canvas({
 		width: number;
 		height: number;
 	} | null>(null);
+	const [placement, setPlacement] = useState<"note" | "terminal" | null>(null);
+	const [draftBox, setDraftBox] = useState<{
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+	} | null>(null);
+	useEffect(() => {
+		if (!placement) return;
+		const onKey = (ev: KeyboardEvent) => {
+			if (ev.key === "Escape") {
+				setPlacement(null);
+				setDraftBox(null);
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [placement]);
 	const [contextMenu, setContextMenu] = useState<{
 		x: number;
 		y: number;
@@ -560,26 +610,164 @@ export function Canvas({
 		return false;
 	};
 
-	const { viewport } = workspace;
+	const [controls,setControls] = useState(false);
+	const [duplicate,setDuplicate] = useState<TerminalNode>();
+	const [focusId,setFocusId] = useState<string|null>(null);
+	const focused = visibleNodes.some(n=>n.id===focusId) ? focusId : null;
+	const [guide,setGuide] = useState<{x?:number;y?:number}>({});
+	const [edge,setEdge] = useState<Edge|null>(null);
+	const edgeRef = useRef<Edge|null>(null);
+	const movingTerminal = useRef(false);
+	const history = useRef<{past:Layout[];future:Layout[]}>({past:[],future:[]});
+	const moved = useRef(false);
+	const assisted = prefs.mode === "assist";
+	const limits:[number,number] = workspace.viewport.limits ?? [MIN_ZOOM,MAX_ZOOM];
+	const viewport = focused ? {x:0,y:0,zoom:1} : workspace.viewport;
+	const navigationCards = visibleNodes.filter(node => !isHiddenInStack(node));
+	const dragEnd = useRef<(() => void) | null>(null);
+	const pointerDown = useRef(false);
+	useEffect(() => {
+		const begin = () => { pointerDown.current = true; moved.current = false; };
+		const track = (e:PointerEvent) => {
+			if (!movingTerminal.current || !stageRef.current) return;
+			const r = stageRef.current.getBoundingClientRect();
+			const next = e.clientX < r.left + 30 ? "left" : e.clientX > r.right - 30 ? "right" :
+				e.clientY < r.top + 8 ? "top" : e.clientY > r.bottom - 35 ? "bottom" : null;
+			if (edgeRef.current !== next) { edgeRef.current=next; setEdge(next); }
+		};
+		const finish = () => {
+			pointerDown.current = false;
+			const resolve = dragEnd.current;
+			dragEnd.current = null;
+			resolve?.();
+			if (moved.current) setGuide({});
+			movingTerminal.current = false;
+			edgeRef.current = null;
+			setEdge(null);
+		};
+		window.addEventListener("pointermove", track);
+		window.addEventListener("pointerdown", begin, true);
+		window.addEventListener("pointerup", finish);
+		window.addEventListener("pointercancel", finish);
+		return () => {
+			dragEnd.current = null;
+			window.removeEventListener("pointermove", track);
+			window.removeEventListener("pointerdown", begin, true);
+			window.removeEventListener("pointerup", finish);
+			window.removeEventListener("pointercancel", finish);
+		};
+	}, [workspace.id, workspace.activeFloorId]);
 	const selectedNode = visibleNodes.find((n) => n.id === selectedNodeId) ?? null;
+	function rememberMove() {
+		history.current.past = [...history.current.past.slice(-39),snapshot(visibleNodes)];
+		history.current.future = [];
+	}
+	function travel(redo:boolean) {
+		const {past,future} = history.current;
+		const target = (redo?future:past).pop();
+		if (!target) return;
+		(redo?past:future).push(snapshot(visibleNodes));
+		if (prefs.mode==="grid") update({mode:"assist"});
+		onLayout(target);
+
+	}
+	function applyGrid() {
+		const boxes = tile(navigationCards,stageSize,workspace.viewport);
+		if (!boxes.size) return;
+		rememberMove();
+		onLayout(boxes);
+	}
+	function changeMode(mode:Mode) {
+		update({mode});
+		setFocusId(null);
+		if (mode==="grid") applyGrid();
+	}
+	function focus(id:string) {
+		setControls(false);
+		setOverview(false);
+		setSelectedMultiIds([]);
+		setFocusId(focused===id ? null : id);
+		onSelectNode(id);
+	}
+	function moveBar(event:React.PointerEvent, top:boolean) {
+		event.stopPropagation();
+		event.preventDefault();
+		const el=event.currentTarget.closest<HTMLElement>(top?".hud-top-center":".hud-bottom-right");
+		const parent=stageRef.current?.getBoundingClientRect();
+		if (!el || !parent) return;
+		const start=el.getBoundingClientRect();
+		const x=top?prefs.topX:prefs.bottomX, y=top?prefs.topY:prefs.bottomY;
+		const scale = start.width / (el.offsetWidth || 1) || 1;
+		const move=(e:PointerEvent)=>{
+			const dx=Math.max(parent.left-start.left,Math.min(parent.right-start.right,e.clientX-event.clientX));
+			const dy=Math.max(parent.top-start.top,Math.min(parent.bottom-start.bottom,e.clientY-event.clientY));
+			el.style.translate=(x+dx/scale)+"px "+(y+dy/scale)+"px";
+		};
+		const end=()=>{
+			window.removeEventListener("pointermove",move);
+			window.removeEventListener("pointerup",end);
+			window.removeEventListener("pointercancel",end);
+			const [px,py]=el.style.translate.split(" ").map(parseFloat);
+			if(Number.isFinite(px)) update(top?{topX:px,topY:py||0}:{bottomX:px,bottomY:py||0});
+		};
+		window.addEventListener("pointermove",move);
+		window.addEventListener("pointerup",end);
+		window.addEventListener("pointercancel",end);
+	}
+	function finishSplit(node:TerminalNode, side:Edge) {
+		const opposite = ({left:"right",right:"left",top:"bottom",bottom:"top"} as const)[side];
+		const box=splitBox(side,stageSize,viewport);
+		const other=splitBox(opposite,stageSize,viewport);
+		if (box.width<MIN_NODE_WIDTH || box.height<MIN_NODE_HEIGHT) {
+			onNotify?.({kind:"info",message:"Reduza o zoom para dividir esta área."});
+			return false;
+		}
+		const peer = navigationCards.filter(n=>n.kind==="terminal" && n.id!==node.id && !n.positionLocked)
+			.sort((a,b)=>b.zIndex-a.zIndex)[0];
+		const remaining = navigationCards.filter(n=>n.id!==node.id && n!==peer);
+		const placed = remaining.filter(n=>n.positionLocked).map(n=>({...n}));
+		const changes:Layout=new Map();
+		for (const [id,rect] of [[node.id,box],[peer?.id,other]] as const) {
+			if(!id) continue;
+			const pos=clearCardPosition(rect,placed);
+			if(pos.x!==rect.x || pos.y!==rect.y) return false;
+			changes.set(id,rect);
+		}
+		const occupied:TerminalBounds[]=[...placed,...changes.values()];
+		for (const n of remaining) {
+			if(n.positionLocked)continue;
+			const pos=clearCardPosition(n,occupied);
+			const rect={...pos,width:n.width,height:n.height};
+			occupied.push(rect);
+			if(pos.x!==n.x || pos.y!==n.y) changes.set(n.id,rect);
+		}
+		onLayout(changes);
+		return true;
+	}
+	useEffect(()=>{
+		history.current={past:[],future:[]};
+		setFocusId(null);
+		setControls(false);
+	},[workspace.id,workspace.activeFloorId]);
 	const previousCards = useRef<{floor: string; ids: Set<string>} | null>(null);
 	useEffect(() => {
 		const floor = workspace.id + ":" + workspace.activeFloorId;
 		const previous = previousCards.current;
-		previousCards.current = {floor, ids: visibleNodeIds};
-		if (!selectedNode || previous?.floor !== floor || previous.ids.has(selectedNode.id)) return;
 		if (!stageSize.width || !stageSize.height) return;
+		previousCards.current = {floor, ids: visibleNodeIds};
+		if (prefs.mode==="grid" && (previous?.floor!==floor || previous.ids.size!==visibleNodeIds.size)) {
+			setFocusId(null);
+			applyGrid();
+			return;
+		}
+		if (!selectedNode || previous?.floor !== floor || previous.ids.has(selectedNode.id)) return;
+		setFocusId(null);
 		const {width,height,x,y} = selectedNode;
 		const left = x * viewport.zoom + viewport.x;
 		const top = y * viewport.zoom + viewport.y;
-		if (left >= 16 && top >= 104 && left + width * viewport.zoom <= stageSize.width - 16 &&
-			top + height * viewport.zoom <= stageSize.height - 68) return;
-		const zoom = Math.max(.25,Math.min(viewport.zoom,(stageSize.width-64)/width,(stageSize.height-196)/height));
-		onChangeViewport({
-			x: Math.round(stageSize.width/2 - (x+width/2)*zoom),
-			y: Math.round(stageSize.height/2 + 16 - (y+height/2)*zoom),
-			zoom
-		});
+		if (left >= 0 && top >= 0 && left + width * viewport.zoom <= stageSize.width - 16 &&
+			top + height * viewport.zoom <= stageSize.height - 16) return;
+		onChangeViewport(focusCard(selectedNode, stageSize, viewport.zoom));
 	}, [workspace.id,workspace.activeFloorId,visibleNodeIds,selectedNode,stageSize,viewport,onChangeViewport]);
 	const notes = visibleNodes.filter((n): n is NoteNode => n.kind === "note");
 	const confirmCloseNode = confirmCloseId
@@ -599,10 +787,17 @@ export function Canvas({
 	}, []);
 
 	useEffect(() => {
-		const key = `${workspace.id}:${workspace.activeFloorId}`;
+		const key = `${workspace.id}:${workspace.activeFloorId}:${stageSize.width}x${stageSize.height}`;
 		if (centeredWorkspaceRef.current === key) return;
 		if (stageSize.width < 200 || stageSize.height < 200) return;
 		centeredWorkspaceRef.current = key;
+		const firstVisible = selectedNode ?? navigationCards[0];
+		if (focused || prefs.mode === "free") return;
+		if (firstVisible && (keepCardsInReach(viewport, navigationCards, stageSize) !== viewport ||
+			viewport.zoom === limits[0] || viewport.zoom === limits[1])) {
+			onChangeViewport(focusCard(firstVisible, stageSize, viewport.zoom));
+			return;
+		}
 		if (
 			visibleNodes.length === 1 &&
 			viewport.x === 160 &&
@@ -633,6 +828,76 @@ export function Canvas({
 		onChangeViewport,
 	]);
 
+	const focusCardById = useCallback((id: string) => {
+		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		setFocusId(id);
+		onSelectNode(id);
+	}, [onSelectNode]);
+	const focusedIndex = focused ? navigationCards.findIndex(node => node.id === focused) : -1;
+	const stepFocused = useCallback((step: number) => {
+		if (navigationCards.length < 2) return;
+		const base = focusedIndex < 0 ? 0 : focusedIndex;
+		const next = navigationCards[(base + step + navigationCards.length) % navigationCards.length];
+		if (!next) return;
+		focusCardById(next.id);
+	}, [focusedIndex, navigationCards, focusCardById]);
+	const focusedNavRef = useRef({
+		focused,
+		navigationCards,
+		stepFocused,
+		focusCardById,
+	});
+	focusedNavRef.current = {
+		focused,
+		navigationCards,
+		stepFocused,
+		focusCardById,
+	};
+	const hasFocus = focused !== null;
+
+	useEffect(() => {
+		if (!hasFocus) return;
+		const directions: Record<string, Direction> = {
+			ArrowLeft: "left",
+			ArrowRight: "right",
+			ArrowUp: "up",
+			ArrowDown: "down",
+		};
+		const onFocusedKeyDown = (e: KeyboardEvent) => {
+			if (document.querySelector("dialog[open], .modal-backdrop")) return;
+			const {
+				focused: currentFocusedId,
+				navigationCards: cards,
+				stepFocused: step,
+				focusCardById: focusCard,
+			} = focusedNavRef.current;
+			// Ctrl+Tab / Ctrl+Shift+Tab alterna o cartão focado mesmo dentro de terminal, composer ou nota.
+			if (e.key === "Tab" && e.ctrlKey && !e.altKey && !e.metaKey) {
+				if (cards.length < 2) return;
+				e.preventDefault();
+				e.stopPropagation();
+				step(e.shiftKey ? -1 : 1);
+				return;
+			}
+			const dir = directions[e.key];
+			if (!dir || e.ctrlKey || e.metaKey || e.shiftKey) return;
+			const target = e.target as HTMLElement | null;
+			const tag = target?.tagName;
+			const inEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+				!!target?.closest("[contenteditable=true], [role=menu]");
+			if (inEditable && !e.altKey) return;
+			const current = cards.find(n => n.id === currentFocusedId);
+			if (!current || cards.length < 2) return;
+			const next = neighborCard(current, cards, dir);
+			if (!next) return;
+			e.preventDefault();
+			e.stopPropagation();
+			focusCard(next.id);
+		};
+		window.addEventListener("keydown", onFocusedKeyDown, true);
+		return () => window.removeEventListener("keydown", onFocusedKeyDown, true);
+	}, [hasFocus]);
+
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (document.querySelector("dialog[open], .modal-backdrop")) {
@@ -643,6 +908,10 @@ export function Canvas({
 					openSettings();
 					return;
 				}
+			if (focused) {
+				if (e.key==="Escape") setFocusId(null);
+				return;
+			}
 			if (e.ctrlKey && e.shiftKey && selectedNode?.kind === "terminal") {
 				if (e.code === "KeyJ" || e.code === "KeyP") {
 					e.preventDefault();
@@ -666,7 +935,7 @@ export function Canvas({
 				if (editorMenuOpen) setEditorMenuOpen(false);
 				if (portalMenuOpen) setPortalMenuOpen(false);
 				if (colorMenuOpen) setColorMenuOpen(false);
-				if (customOpen) setCustomOpen(false);
+				if (customOpen) {setDuplicate(undefined);setCustomOpen(false);}
 				if (portalOpen) setPortalOpen(false);
 				if (confirmCloseId) setConfirmCloseId(null);
 				if (confirmBatchDelete) setConfirmBatchDelete(false);
@@ -691,6 +960,11 @@ export function Canvas({
 					e.preventDefault();
 					requestCloseNode(selectedNodeId);
 				}
+			}
+			if (!drawMode && !inInput && (e.ctrlKey || e.metaKey) && !e.altKey && ["z","y"].includes(e.key.toLowerCase())) {
+				e.preventDefault();
+				travel(e.shiftKey || e.key.toLowerCase()==="y");
+				return;
 			}
 			if (drawMode && !inInput && (e.ctrlKey || e.metaKey) && !e.altKey) {
 				const k = e.key.toLowerCase();
@@ -735,11 +1009,11 @@ export function Canvas({
 			}
 			if (e.ctrlKey && e.key === "0") {
 				e.preventDefault();
-				onChangeViewport({ ...viewport, zoom: 1 });
+				onChangeViewport(zoomAtPoint(viewport, 1, { x: stageSize.width / 2, y: stageSize.height / 2 }));
 			}
 			if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "f") {
 				e.preventDefault();
-				onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height));
+				frameCards();
 			}
 		};
 		const onKeyUp = (e: KeyboardEvent) => {
@@ -770,6 +1044,7 @@ export function Canvas({
 		onChangeViewport,
 		selectedNodeId,
 		selectedMultiIds.length,
+		focused, prefs,
 		stageSize.height,
 		stageSize.width,
 		viewport,
@@ -863,9 +1138,72 @@ export function Canvas({
 	};
 
 	const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+		if (focused) return;
 		if ((e.target as Element).closest(".hud-top-center, .hud-top-left, .hud-top-right, .hud-bottom-right, .modal-backdrop")) return;
 		if (overview) {setOverview(false);return;}
 		if (contextMenu) setContextMenu(null);
+
+		// Modo de criar cartão clicando/arrastando no canvas (Espaço+arraste continua fazendo pan)
+		if (placement && e.button === 0 && !spaceHeld) {
+			const rect = stageRef.current?.getBoundingClientRect();
+			if (!rect) return;
+			e.preventDefault();
+			const startW = screenToWorld(viewport, {
+				x: e.clientX - rect.left,
+				y: e.clientY - rect.top,
+			});
+			let latestBox = { x: startW.x, y: startW.y, width: 0, height: 0 };
+			setDraftBox(latestBox);
+
+			const onMove = (ev: PointerEvent) => {
+				const curW = screenToWorld(viewport, {
+					x: ev.clientX - rect.left,
+					y: ev.clientY - rect.top,
+				});
+				latestBox = {
+					x: Math.min(startW.x, curW.x),
+					y: Math.min(startW.y, curW.y),
+					width: Math.abs(curW.x - startW.x),
+					height: Math.abs(curW.y - startW.y),
+				};
+				setDraftBox(latestBox);
+			};
+
+			const cancel = (ev: KeyboardEvent) => {
+				if (ev.key === "Escape") finish(true);
+			};
+			const onUp = (ev: PointerEvent) => {
+				if (ev.type === "pointerup") onMove(ev);
+				finish(ev.type === "pointercancel");
+			};
+			const finish = (cancelled: boolean) => {
+				window.removeEventListener("keydown", cancel);
+				window.removeEventListener("pointermove", onMove);
+				window.removeEventListener("pointerup", onUp);
+				window.removeEventListener("pointercancel", onUp);
+				setDraftBox(null);
+				setPlacement(null);
+				if (cancelled) return;
+				const dragged = latestBox.width >= 32 || latestBox.height >= 32;
+				const width = dragged
+					? Math.max(MIN_NODE_WIDTH, Math.round(latestBox.width))
+					: placement === "terminal" ? DEFAULT_NODE_WIDTH : DEFAULT_NOTE_WIDTH;
+				const height = dragged
+					? Math.max(MIN_NODE_HEIGHT, Math.round(latestBox.height))
+					: placement === "terminal" ? DEFAULT_NODE_HEIGHT : DEFAULT_NOTE_HEIGHT;
+				const x = dragged ? Math.round(latestBox.x) : Math.round(startW.x - width / 2);
+				const y = dragged ? Math.round(latestBox.y) : Math.round(startW.y - height / 2);
+				const bounds = { x, y, width, height };
+				if (placement === "terminal") setCustomOpen(bounds);
+				else onAddNote(stageSize, bounds);
+			};
+
+			window.addEventListener("keydown", cancel);
+			window.addEventListener("pointermove", onMove);
+			window.addEventListener("pointerup", onUp);
+			window.addEventListener("pointercancel", onUp);
+			return;
+		}
 
 		// Modo desenho livre (caneta, marca-texto, formas e borracha por traço) — Espaço+arraste continua fazendo pan
 		if (drawMode && e.button === 0 && !spaceHeld) {
@@ -1090,14 +1428,29 @@ export function Canvas({
 	};
 
 	const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-		if (overview) return;
-		if (!e.ctrlKey) return;
+		if (overview || focused) return;
+		const targetEl = e.target instanceof Element ? e.target : null;
+		if (e.ctrlKey || e.metaKey) {
+			e.preventDefault();
+			const rect = stageRef.current?.getBoundingClientRect();
+			if (!rect) return;
+			const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+			if (targetEl?.closest(".modal-backdrop, .orq-panel, .hud-submenu") || !e.deltaY) return;
+			const step = Math.min(zoomDelta / 100, Math.abs(e.deltaY) * 0.002);
+			onChangeViewport(zoomAtPoint(viewport, viewport.zoom - Math.sign(e.deltaY) * step, anchor));
+			return;
+		}
+		// Permite rolar conteúdo interno de cards, menus e diálogos sem mover a câmera
+		if (targetEl?.closest(".canvas-card, .hud-submenu, .orq-panel, .modal-backdrop, .context-menu, .floor-options")) {
+			return;
+		}
+		if (e.deltaX === 0 && e.deltaY === 0) return;
 		e.preventDefault();
-		const rect = stageRef.current?.getBoundingClientRect();
-		if (!rect) return;
-		const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-		const factor = (1 + zoomDelta / 100) ** (e.deltaY < 0 ? 1 : -1);
-		onChangeViewport(zoomAtPoint(viewport, viewport.zoom * factor, anchor));
+		onChangeViewport({
+			...viewport,
+			x: Math.round(viewport.x - e.deltaX),
+			y: Math.round(viewport.y - e.deltaY),
+		});
 	};
 
 	const zoomStep = (delta: number) => {
@@ -1106,12 +1459,53 @@ export function Canvas({
 	};
 
 	const centerCard = (node: CanvasNode) => {
-		onChangeViewport({
-			x: Math.round(stageSize.width / 2 - (node.x + node.width / 2) * viewport.zoom),
-			y: Math.round(stageSize.height / 2 - (node.y + node.height / 2) * viewport.zoom + 24),
-			zoom: viewport.zoom,
-		});
+		onChangeViewport(focusCard(node, stageSize, viewport.zoom));
 	};
+	const cardIndex = navigationCards.findIndex(node => node.id === selectedNodeId);
+	const visitCard = (step: number) => {
+		const count = navigationCards.length;
+		const index = cardIndex < 0 ? (step > 0 ? 0 : count - 1) : (cardIndex + step + count) % count;
+		const node = navigationCards[index];
+		if (!node) return;
+		setSelectedMultiIds([]);
+		onSelectNode(node.id);
+		onChangeViewport(focusCard(node, stageSize));
+	};
+
+	function frameCards() {
+		const fitted = fitNodesInViewport(navigationCards, stageSize.width, stageSize.height);
+		const clipped = navigationCards.some(card =>
+			card.x * fitted.zoom + fitted.x < 12 || card.y * fitted.zoom + fitted.y < CANVAS_TOP ||
+			(card.x + card.width) * fitted.zoom + fitted.x > stageSize.width - 12 ||
+			(card.y + card.height) * fitted.zoom + fitted.y > stageSize.height - CANVAS_BOTTOM);
+		const target = selectedNode ?? navigationCards[0];
+		onChangeViewport(clipped && target ? focusCard(target, stageSize) : fitted);
+	}
+
+	function separateCards() {
+		setCanvasMenuOpen(false);
+		rememberMove();
+		const placed: CanvasNode[] = navigationCards.filter(n=>n.positionLocked);
+		const moved: CanvasNode[] = [];
+		for (const card of navigationCards) {
+			if (card.positionLocked) continue;
+			const pos = clearCardPosition(card, placed);
+			placed.push({...card, ...pos});
+			if (pos.x === card.x && pos.y === card.y) continue;
+			moved.push(card);
+			onUpdateNode(card.id, pos);
+		}
+		const target = placed.find(card => card.id === selectedNodeId) ?? placed[0];
+		if (target) onChangeViewport(focusCard(target, stageSize));
+		onNotify?.({
+			kind:"info",
+			message:moved.length ? "Cartões separados sem alterar os tamanhos." : "Os cartões já estão separados.",
+			action:moved.length ? {label:"Desfazer", onAction:() => {
+				for (const {id,x,y} of moved) onUpdateNode(id, {x,y});
+				onChangeViewport(viewport);
+			}} : undefined,
+		});
+	}
 
 	const computeBandRect = (band: Band) => {
 		const members = visibleNodes.filter((n) => band.memberIds.includes(n.id));
@@ -1178,6 +1572,7 @@ export function Canvas({
 		});
 	};
 
+	const availableProfiles = [...presets, ...DEFAULT_TERMINAL_PRESETS.filter(item => !presets.some(saved => saved.id === item.id))];
 	const quickStartPresets = presets.filter((p) => p.quickStart !== false);
 	const nodeMap = new Map(visibleNodes.map((n) => [n.id, n]));
 	const linked = visibleEdges.filter(edge => edge.fromId === selectedNodeId || edge.toId === selectedNodeId);
@@ -1220,9 +1615,9 @@ export function Canvas({
 			id="canvas-main"
 			tabIndex={-1}
 			ref={stageRef}
-			aria-label="Canvas de trabalho" data-grid={grid}
+			aria-label="Canvas de trabalho" data-grid={grid} data-compact={stageSize.width < 820 * prefs.scale/100} data-tone={prefs.tone} data-hide={prefs.hide} data-focused={!!focused}
 			style={grid ? {backgroundPosition:`${viewport.x}px ${viewport.y}px`,backgroundSize:`${(viewport.zoom < .45 ? 64 : 32)*viewport.zoom}px ${(viewport.zoom < .45 ? 64 : 32)*viewport.zoom}px`} : undefined}
-			className={`canvas-stage ${panning ? "panning" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""}`}
+			className={`canvas-stage ${panning ? "panning" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""} ${placement ? "place-card-mode" : ""}`}
 			onPointerDown={handleStagePointerDown}
 			onPointerMove={connectMode && connectFromId ? e => {
 				const from = nodeMap.get(connectFromId);
@@ -1272,7 +1667,7 @@ export function Canvas({
 			}}
 		>
 			{/* Topo esquerdo */}
-			<div className="hud-top-left" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+			<div className="hud-top-left">
 				<div className="hud-pill">
 					<button
 						type="button"
@@ -1347,6 +1742,34 @@ export function Canvas({
 			</div>
 
 			<div className="hud-top-right">
+					{focused && navigationCards.length > 1 && (
+						<div className="focus-switcher" role="group" aria-label="Trocar cartão focado">
+							<button
+								type="button"
+								className="focus-nav-btn"
+								aria-label="Cartão anterior"
+								title="Cartão anterior (Alt+← ou Ctrl+Shift+Tab)"
+								onClick={() => stepFocused(-1)}
+							>
+								<ChevronLeft size={16} aria-hidden="true" />
+							</button>
+							<span className="focus-nav-label" title="Alt+Setas ou Ctrl+Tab para trocar de cartão enquanto escreve">
+								{focusedIndex + 1} / {navigationCards.length}
+								<kbd className="focus-nav-kbd">Alt+Setas</kbd>
+							</span>
+							<button
+								type="button"
+								className="focus-nav-btn"
+								aria-label="Próximo cartão"
+								title="Próximo cartão (Alt+→ ou Ctrl+Tab)"
+								onClick={() => stepFocused(1)}
+							>
+								<ChevronRight size={16} aria-hidden="true" />
+							</button>
+						</div>
+					)}
+					{focused ? <button className="exit-focus" title="Sair do foco (Esc) · Alt+Setas ou Ctrl+Tab para trocar de cartão enquanto escreve" onClick={()=>setFocusId(null)}>Sair do foco · Esc</button> :
+					<button type="button" className="icon-btn" aria-label="Organizar canvas" title="Organizar canvas" onClick={()=>setControls(true)}><PanelsTopLeft size={18}/></button>}
 				<div className="hud-menu-anchor">
 					<button type="button" className="icon-btn" title="Ações do canvas" aria-label="Ações do canvas"
 						aria-haspopup="menu" aria-expanded={canvasMenuOpen && extraActions}
@@ -1363,6 +1786,7 @@ export function Canvas({
 								<button type="button" role="menuitem" className="hud-submenu-item" onClick={() => {
 									setCanvasMenuOpen(false);
 									onSetDrawMode(false);
+									setPlacement(null);
 									setConnectMode(v => !v);
 									setConnectFromId(null);
 								}}><Link2 size={13} aria-hidden="true"/>{connectMode ? "Cancelar conexão" : "Conectar cards"}</button>
@@ -1372,12 +1796,15 @@ export function Canvas({
 									className="hud-submenu-item"
 									onClick={() => {
 										setCanvasMenuOpen(false);
-										onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height));
+										frameCards();
 									}}
 								>
 									<Maximize2 size={13} aria-hidden="true" />
 									<span>Enquadrar tudo</span>
 									<span className="hud-submenu-shortcut">Ctrl+Shift+F</span>
+								</button>
+								<button type="button" role="menuitem" className="hud-submenu-item" onClick={separateCards}>
+									<LayoutGrid size={15}/> Separar cartões sobrepostos
 								</button>
 								<button
 									type="button"
@@ -1385,7 +1812,7 @@ export function Canvas({
 									className="hud-submenu-item"
 									onClick={() => {
 										setCanvasMenuOpen(false);
-										onChangeViewport({ ...viewport, zoom: 1 });
+										onChangeViewport(zoomAtPoint(viewport, 1, { x: stageSize.width / 2, y: stageSize.height / 2 }));
 									}}
 								>
 									<span>Zoom 100%</span>
@@ -1561,11 +1988,12 @@ export function Canvas({
 					<button type="button" className="btn" onClick={()=>setPage("Atalhos")}>Personalizar atalhos</button>
 				</>}
 				{page === "Canvas" && <>
+				<button type="button" className="btn" onClick={()=>{settings.current?.close();setControls(true);}}>Organização, zoom e aparência</button>
 				<div className="settings-label">Navegação</div>
 				<label><input type="checkbox" checked={focusHover} onChange={() => setFocusHover(v => !v)}/> Selecionar card ao passar o mouse</label>
 				<p>Arraste no fundo para selecionar cards. Para mover a câmera, segure Espaço ao arrastar ou use o botão do meio.</p>
 				<label><input type="checkbox" checked={rightPan} onChange={() => setRightPan(v => !v)}/> Mover a câmera com o botão direito</label>
-				<label>Passo do zoom <input type="range" aria-valuetext={zoomDelta+"%"} min="5" max="40" step="5" value={zoomDelta} onChange={e => setZoomDelta(Number(e.target.value))}/>{zoomDelta}%</label>
+				<label>Passo do zoom <input type="range" aria-valuetext={zoomDelta+"%"} min="5" max="15" step="5" value={zoomDelta} onChange={e => setZoomDelta(Number(e.target.value))}/>{zoomDelta}%</label>
 				<div className="settings-label">Visualização</div>
 				<label><input type="checkbox" checked={grid} onChange={e=>{setGrid(e.target.checked);localStorage.setItem("orquestra.grid",String(e.target.checked));}}/> Exibir grade de pontos</label>
 				<label><input type="checkbox" checked={showComposer} onChange={() => setShowComposer(v => !v)}/> Mostrar campo de mensagem flutuante</label>
@@ -1580,7 +2008,15 @@ export function Canvas({
 					{page === "Dados" && <><Storage/><Backups/></>}
 					{page === "Git" && <Providers/>}
 					{page === "Dispositivos" && <Devices onCreate={remote=>{onCreateDevice(remote);settings.current?.close();}}/>}
-					{page === "Agentes" && <Agents workspace={workspace} onOpenPresets={()=>{settings.current?.close();onOpenPresets();}}/>}
+					{page === "Agentes" && <>
+						<label className="primary-cli-setting">CLI principal
+							<ChoiceField className="orq-input" value={primaryCli?.id ?? ""} onChange={event => onPrimaryCliChange(event.target.value)}>
+								<option value="">Sem preferência</option>
+								{availableProfiles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+							</ChoiceField>
+						</label>
+						<Agents workspace={workspace} onOpenPresets={()=>{settings.current?.close();onOpenPresets();}}/>
+					</>}
 					{["Sistema","Notificações","Git","Ambientes","Atualizações","Sobre"].includes(page) && <Desktop key={page} page={page}/>}
 				</Suspense>
 				{page === "CLI" && <>
@@ -1642,7 +2078,6 @@ export function Canvas({
 								className="hud-submenu-item"
 								onClick={() => {
 									settings.current?.close();
-									setCustomCmd("");
 									setCustomOpen(true);
 								}}
 							>
@@ -1699,50 +2134,56 @@ export function Canvas({
 			</dialog>
 
 			{/* Topo central — Barra Dupla 1:1 Maestri */}
-			<div className="hud-top-center">
+			<div className="hud-top-center" style={{translate:prefs.topX+"px "+prefs.topY+"px"}}>
 				<div className="hud-pill" role="toolbar" aria-label="Ferramentas do canvas">
+					<GripVertical className="bar-grip" aria-label="Mover ferramentas" onPointerDown={e=>moveBar(e,true)}/>
 					<button
 						type="button"
-						className={`icon-btn ${!connectMode && !drawMode ? "active" : ""}`}
+						className={`icon-btn ${!connectMode && !drawMode && !placement ? "active" : ""}`}
 						title="Selecionar e mover"
-						aria-label="Selecionar" aria-pressed={!connectMode && !drawMode}
+						aria-label="Selecionar" aria-pressed={!connectMode && !drawMode && !placement}
 						onClick={() => {
 							setConnectMode(false);
 							setConnectFromId(null);
+							setPlacement(null);
 							onSetDrawMode(false);
 						}}
 					>
 						<MousePointer2 size={15} />
 					</button>
-					{(["terminal", "note"] as const).map(kind => (
-						<div key={kind} className="hud-menu-anchor">
-							<button type="button" className={`icon-btn ${createMenu === kind ? "active" : ""}`}
-								title={kind === "terminal" ? "Novo terminal ou agente" : "Nova nota ou importação"}
-								aria-label={kind === "terminal" ? "Novo Terminal" : "Nova Nota"}
-								aria-haspopup="menu" aria-expanded={createMenu === kind}
-								onClick={() => setCreateMenu(current => current === kind ? null : kind)}>
-								{kind === "terminal" ? <TerminalIcon size={15}/> : <StickyNote size={15}/>}
-							</button>
-							{createMenu === kind && (
-								<div className="hud-submenu" role="menu" aria-label={kind === "terminal" ? "Terminais e agentes" : "Notas"}
-									onClick={e => { if ((e.target as Element).closest("button")) setCreateMenu(null); }}>
-									{kind === "terminal" ? <>
-										<div className="hud-submenu-header">Terminais e agentes</div>
-										{presets.map(preset => <button type="button" role="menuitem" className="hud-submenu-item" key={preset.id} onClick={() => onAddTerminal(preset.id, stageSize)}>
-											{renderPresetIcon(preset)} {preset.label}
-										</button>)}
-										<div className="hud-submenu-divider"/>
-										<button type="button" role="menuitem" className="hud-submenu-item" onClick={() => {setCustomCmd(""); setCustomOpen(true);}}><Plus size={14}/> Comando personalizado…</button>
-										<button type="button" role="menuitem" className="hud-submenu-item" onClick={onOpenPresets}><SlidersHorizontal size={14}/> Presets e papéis</button>
-									</> : <>
-										<button type="button" role="menuitem" className="hud-submenu-item" onClick={() => onAddNote(stageSize)}><StickyNote size={14}/> Nota Markdown</button>
-										{onImportNoteFile && <button type="button" role="menuitem" className="hud-submenu-item" onClick={onImportNoteFile}><Paperclip size={14}/> Vincular arquivo…</button>}
-										<button type="button" role="menuitem" className="hud-submenu-item" onClick={() => onAddText(stageSize)}><Type size={14}/> Texto livre</button>
-									</>}
-								</div>
-							)}
-						</div>
-					))}
+					<div className="hud-menu-anchor">
+						<button type="button" className={`icon-btn ${placement === "terminal" ? "active" : ""}`}
+							title="Novo terminal · clique ou arraste no canvas" aria-label="Novo Terminal"
+							aria-pressed={placement === "terminal"}
+							onClick={event => {
+								setCreateMenu(null);
+								setConnectMode(false);
+								setConnectFromId(null);
+								onSetDrawMode(false);
+								if (event.detail === 0) {
+									setPlacement(null);
+									setCustomOpen(true);
+								} else setPlacement(v => v === "terminal" ? null : "terminal");
+							}}>
+							<TerminalIcon size={16}/>
+						</button>
+					</div>
+					<button
+						type="button"
+						className={`icon-btn ${placement === "note" ? "active" : ""}`}
+						title="Adicionar nota (clique ou arraste no canvas)"
+						aria-label="Nova Nota"
+						aria-pressed={placement === "note"}
+						onClick={() => {
+							setCreateMenu(null);
+							setConnectMode(false);
+							setConnectFromId(null);
+							onSetDrawMode(false);
+							setPlacement(v => v === "note" ? null : "note");
+						}}
+					>
+						<StickyNote size={15} />
+					</button>
 					{onImportNoteFile && (
 						<button
 							type="button"
@@ -1831,7 +2272,7 @@ export function Canvas({
 						aria-label="Adicionar texto"
 						onClick={() => onAddText(stageSize)}
 					>
-						<span style={{fontWeight:600,fontSize:13}}>Aa</span>
+						<span style={{fontWeight:600,fontSize: "var(--ui-label)"}}>Aa</span>
 					</button>
 					<button
 						type="button"
@@ -1841,6 +2282,7 @@ export function Canvas({
 						onClick={() => {
 							setConnectMode(false);
 							setConnectFromId(null);
+							setPlacement(null);
 							onSetDrawMode(!drawMode);
 						}}
 					>
@@ -1878,7 +2320,7 @@ export function Canvas({
 				)}
 
 				{/* Linha 2 — Barra contextual do card selecionado */}
-				{selectedNode && !overview && !drawMode && (
+				{selectedNode && !overview && !drawMode && !placement && (
 					<div className="hud-pill contextual" role="toolbar" aria-label="Ações do card selecionado">
 						{selectedNode.kind==="note" && <div ref={setNoteHost} className="note-tools"/>}
 						<div className="hud-menu-anchor">
@@ -2093,7 +2535,7 @@ export function Canvas({
 							<button
 								type="button"
 								className="btn accent"
-								style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+								style={{ height: 32, fontSize: "var(--ui-label)", padding: "0 9px" }}
 								onClick={() => {
 									onCreateBand(`Esquadrão ${visibleBands.length + 1}`, selectedMultiIds);
 									setSelectedMultiIds([]);
@@ -2104,7 +2546,7 @@ export function Canvas({
 							<button
 								type="button"
 								className="btn"
-								style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+								style={{ height: 32, fontSize: "var(--ui-label)", padding: "0 9px" }}
 								onClick={() => {
 									for (let i = 0; i < selectedMultiIds.length; i++) {
 										for (let j = i + 1; j < selectedMultiIds.length; j++) {
@@ -2125,7 +2567,7 @@ export function Canvas({
 										? "Empilhar notas ou portais selecionados em fichário"
 										: "Selecione ao menos 2 notas ou 2 portais para empilhar"
 								}
-								style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+								style={{ height: 32, fontSize: "var(--ui-label)", padding: "0 9px" }}
 								onClick={() => {
 									if (stackableNotes.length >= 2) {
 										const anchor = stackableNotes[0]!;
@@ -2167,7 +2609,7 @@ export function Canvas({
 							<button
 								type="button"
 								className="btn danger"
-								style={{ height: 24, fontSize: 11.5, padding: "0 9px" }}
+								style={{ height: 32, fontSize: "var(--ui-label)", padding: "0 9px" }}
 								onClick={() => setConfirmBatchDelete(true)}
 							>
 								Remover
@@ -2190,6 +2632,16 @@ export function Canvas({
 				left:viewport.x+marqueeBox.x*viewport.zoom,top:viewport.y+marqueeBox.y*viewport.zoom,
 				width:marqueeBox.width*viewport.zoom,height:marqueeBox.height*viewport.zoom
 			}}/>}
+			{draftBox && <div className={`note-draft-box ${placement === "terminal" ? "terminal-preview" : ""}`} style={{
+				left:viewport.x+draftBox.x*viewport.zoom,top:viewport.y+draftBox.y*viewport.zoom,
+				width:draftBox.width*viewport.zoom,height:draftBox.height*viewport.zoom
+			}}>
+				{placement === "terminal" && <span><TerminalIcon size={14}/>
+					{draftBox.width < 32 && draftBox.height < 32
+						? `${DEFAULT_NODE_WIDTH} × ${DEFAULT_NODE_HEIGHT}`
+						: `${Math.max(MIN_NODE_WIDTH, Math.round(draftBox.width))} × ${Math.max(MIN_NODE_HEIGHT, Math.round(draftBox.height))}`}
+				</span>}
+			</div>}
 			{overview && <div className="floor-shade" />}
 			{floorStack.map((floor, index) => {
 				// Só os planos próximos ficam visíveis. Não montar terminais nos demais andares.
@@ -2250,7 +2702,7 @@ export function Canvas({
 							<div className="band-header" style={{ borderColor: `${band.color}66` }}>
 								<Users size={12} style={{ color: band.color }} />
 								<span>{band.name}</span>
-								<span style={{ opacity: 0.6, fontSize: 10.5 }}>({band.memberIds.length})</span>
+								<span style={{ opacity: 0.6, fontSize: "var(--ui-label)" }}>({band.memberIds.length})</span>
 								<button
 									type="button"
 									className="card-mini-btn"
@@ -2327,16 +2779,23 @@ export function Canvas({
 					</svg>
 				)}
 
-					{visibleNodes.map((node) => {
-						if (isHiddenInStack(node)) return null;
+					{visibleNodes.map((original) => {
+						if (isHiddenInStack(original)) return null;
+						const node = focused===original.id ? {...original,x:0,y:44,width:Math.max(260,stageSize.width),height:Math.max(180,stageSize.height-44)} : original;
 						const isSelected = node.id === selectedNodeId || selectedMultiIds.includes(node.id);
 						const updateSnapped = (patch: Partial<CanvasNode>) => {
 							const isMoving = patch.x !== undefined || patch.y !== undefined;
+							const geometry = isMoving || patch.width!==undefined || patch.height!==undefined;
+							if (geometry && (focused || node.positionLocked || prefs.mode==="grid")) return;
+							if (geometry && pointerDown.current && !moved.current) {
+								moved.current = true;
+								rememberMove();
+							}
 							if (isMoving && selectedMultiIds.length >= 2 && selectedMultiIds.includes(node.id)) {
 								if (!groupDragRef.current || groupDragRef.current.anchorId !== node.id) {
 									const origins = new Map<string, { x: number; y: number }>();
 									for (const member of visibleNodes) {
-										if (selectedMultiIds.includes(member.id)) {
+										if (selectedMultiIds.includes(member.id) && !member.positionLocked) {
 											origins.set(member.id, { x: member.x, y: member.y });
 										}
 									}
@@ -2349,7 +2808,7 @@ export function Canvas({
 								}
 								const drag = groupDragRef.current;
 								const nonGroupNodes = visibleNodes.filter((n) => !selectedMultiIds.includes(n.id));
-								const snappedAnchor = snapNodePatch(node.id, patch, nonGroupNodes);
+								const snappedAnchor = assisted && prefs.snap ? snapNodePatch(node.id, patch, nonGroupNodes) : patch;
 								const nextAnchorX = snappedAnchor.x ?? node.x;
 								const nextAnchorY = snappedAnchor.y ?? node.y;
 								const dx = nextAnchorX - drag.startX;
@@ -2364,12 +2823,33 @@ export function Canvas({
 								}
 								return;
 							}
-							onUpdateNode(node.id, snapNodePatch(node.id, patch, visibleNodes));
+							const snapped = assisted && prefs.snap ? snapNodePatch(node.id, patch, visibleNodes) : patch;
+							if (assisted && isMoving && pointerDown.current) {
+								movingTerminal.current = node.kind==="terminal" && prefs.split;
+								if (prefs.guides) setGuide({x:snapped.x,y:snapped.y});
+							}
+							onUpdateNode(node.id, snapped);
+							if (assisted && pointerDown.current && geometry) {
+								const card = { ...node, ...snapped };
+								dragEnd.current = () => {
+									if (node.kind==="terminal" && edgeRef.current && finishSplit(node,edgeRef.current)) return;
+									const neighbors = navigationCards.filter(n => n.id !== card.id &&
+										!(card.stackName && n.stackName === card.stackName && n.kind === card.kind));
+									const pos = clearCardPosition(card, neighbors);
+									if (pos.x !== card.x || pos.y !== card.y) onUpdateNode(card.id, pos);
+									const left = pos.x * viewport.zoom + viewport.x;
+									const top = pos.y * viewport.zoom + viewport.y;
+									if (top < 0 || top > stageSize.height - 48 ||
+										left < 0 || left > stageSize.width - 120) {
+										onChangeViewport(focusCard({ ...card, ...pos }, stageSize, viewport.zoom));
+									}
+								};
+							}
 						};
 
 						if (node.kind === "text") {
 							return (
-								<div key={node.id} data-node-id={node.id}>
+								<div key={node.id} data-node-id={node.id} hidden={!!focused && focused!==node.id}>
 									<TextCard
 										node={node}
 										zoom={viewport.zoom}
@@ -2385,7 +2865,7 @@ export function Canvas({
 						if (node.kind === "note") {
 							const stackPeers = node.stackName ? noteStacks.get(node.stackName) : undefined;
 							return (
-								<div key={node.id} data-node-id={node.id}>
+								<div key={node.id} data-node-id={node.id} hidden={!!focused && focused!==node.id}>
 									<NoteCard fitSignal={fitNoteCounter[node.id] ?? 0} toolbar={selectedNodeId===node.id ? noteHost : null}
 										node={node}
 										zoom={viewport.zoom}
@@ -2415,7 +2895,7 @@ export function Canvas({
 						if (node.kind === "portal") {
 							const stackPeers = node.stackName ? portalStacks.get(node.stackName) : undefined;
 							return (
-								<div key={node.id} data-node-id={node.id}>
+								<div key={node.id} data-node-id={node.id} hidden={!!focused && focused!==node.id}>
 									<PortalCard
 										node={node}
 										zoom={viewport.zoom}
@@ -2450,7 +2930,7 @@ export function Canvas({
 						}
 						if (node.kind === "files") {
 							return (
-								<div key={node.id} data-node-id={node.id}>
+								<div key={node.id} data-node-id={node.id} hidden={!!focused && focused!==node.id}>
 									<FileTreeCard
 										node={node}
 										workspaceRootDir={activeDir}
@@ -2465,7 +2945,7 @@ export function Canvas({
 							);
 						}
 						return (
-							<div key={node.id} data-node-id={node.id}>
+							<div key={node.id} data-node-id={node.id} hidden={!!focused && focused!==node.id}>
 								<TerminalCard
 									node={node}
 									workspaceId={workspace.id}
@@ -2477,7 +2957,11 @@ export function Canvas({
 									zoom={viewport.zoom}
 									selected={isSelected}
 									connecting={connectMode}
-									showComposer={showComposer} fontSize={fontSize} cursorBlink={cursorBlink}
+									onFocusCard={()=>focus(node.id)}
+									showComposer={showComposer}
+									onToggleComposer={() => setShowComposer((v) => !v)}
+									fontSize={node.terminalFont ?? fontSize}
+									cursorBlink={cursorBlink}
 									restartSignal={restartCounter[node.id] ?? 0}
 									renameSignal={renameCounter[node.id] ?? 0}
 									onSelect={() => handleCardSelect(node.id)}
@@ -2513,19 +2997,19 @@ export function Canvas({
 							<button
 								type="button"
 								className="btn accent"
-								onClick={() => onAddTerminal("antigravity", stageSize)}
+								onClick={() => onAddTerminal(primaryCli?.id ?? "antigravity", stageSize)}
 							>
-								<Sparkles size={14} />
-								Antigravity
+								{primaryCli ? renderPresetIcon(primaryCli) : <Sparkles size={14} />}
+								{primaryCli?.label ?? "Antigravity"}
 							</button>
-							<button
+							{primaryCli?.id !== "shell" && <button
 								type="button"
 								className="btn"
 								onClick={() => onAddTerminal("shell", stageSize)}
 							>
 								<TerminalIcon size={14} />
 								Terminal
-							</button>
+							</button>}
 							<button type="button" className="btn" onClick={() => onAddNote(stageSize)}>
 								<StickyNote size={14} />
 								Nota
@@ -2610,11 +3094,10 @@ export function Canvas({
 								className="context-menu-item"
 								onClick={() => {
 									setContextMenu(null);
-									setCustomCmd("");
 									setCustomOpen(true);
 								}}
 							>
-								<TerminalIcon size={13} aria-hidden="true" /> Abrir comando customizado
+								<TerminalIcon size={13} aria-hidden="true" /> Novo terminal…
 							</button>
 							<button
 								type="button"
@@ -2671,7 +3154,7 @@ export function Canvas({
 								className="context-menu-item"
 								onClick={() => {
 									setContextMenu(null);
-									onChangeViewport(fitNodesInViewport(visibleNodes, stageSize.width, stageSize.height));
+									frameCards();
 								}}
 							>
 								<Maximize2 size={13} aria-hidden="true" /> Enquadrar tudo
@@ -2682,7 +3165,7 @@ export function Canvas({
 			)}
 
 			{/* Canto inferior direito 1:1 Maestri */}
-			<div className="hud-bottom-right">
+			<div className="hud-bottom-right" style={{translate:prefs.bottomX+"px "+prefs.bottomY+"px"}}>
 				{showMinimap && (
 					<div
 						className="minimap"
@@ -2691,8 +3174,9 @@ export function Canvas({
 					>
 						<button type="button" className="icon-btn map-close" aria-label="Fechar minimapa"
 							onClick={e=>{e.stopPropagation();setShowMinimap(false);}}><X size={12}/></button>
-						{visibleNodes.map((n) => (
-							<div
+						{navigationCards.map((n) => (
+							<button type="button" title={n.name} aria-label={"Ir para "+n.name}
+								onClick={e=>{e.stopPropagation();onSelectNode(n.id);centerCard(n);}}
 								key={n.id}
 								className={`minimap-node ${n.id === selectedNodeId ? "selected" : ""}`}
 								style={{
@@ -2702,7 +3186,7 @@ export function Canvas({
 									width: `${Math.max(3, ((n.width || DEFAULT_NODE_WIDTH) / minimapBounds.width) * 100)}%`,
 									height: `${Math.max(3, ((n.height || DEFAULT_NODE_HEIGHT) / minimapBounds.height) * 100)}%`,
 								}}
-							/>
+							>{n.name}</button>
 						))}
 						<div
 							className="minimap-viewport"
@@ -2717,6 +3201,7 @@ export function Canvas({
 				)}
 
 				<div className="hud-bottom-row">
+					<GripVertical className="bar-grip" aria-label="Mover navegação" onPointerDown={e=>moveBar(e,false)}/>
 					<div className="floor-picker">
 						{overview && (
 							<div
@@ -2817,7 +3302,6 @@ export function Canvas({
 								key={preset.id}
 								type="button"
 								className="agent-orb"
-								style={{ borderColor: preset.accent }}
 								title={`Abrir ${preset.label}`}
 								aria-label={`Abrir ${preset.label}`}
 								onClick={() => onAddTerminal(preset.id, stageSize)}
@@ -2837,12 +3321,19 @@ export function Canvas({
 						<MapIcon size={15} />
 					</button>
 
+					{navigationCards.length > 0 && !overview && <div className="hud-pill card-navigator" aria-label="Navegar pelos cartões">
+						<button type="button" className="icon-btn" aria-label="Cartão anterior" title="Cartão anterior" onClick={() => visitCard(-1)}><ChevronLeft size={18}/></button>
+						<button type="button" className="card-location" aria-label="Localizar cartão" title="Localizar cartão" onClick={() => visitCard(cardIndex < 0 ? 1 : 0)}>
+							{cardIndex < 0 ? <Maximize2 size={16}/> : cardIndex + 1} / {navigationCards.length}
+						</button>
+						<button type="button" className="icon-btn" aria-label="Próximo cartão" title="Próximo cartão" onClick={() => visitCard(1)}><ChevronRight size={18}/></button>
+					</div>}
 					<div className="hud-pill" aria-label="Controles de zoom">
 						<button
 							type="button"
 							className="icon-btn"
 							title="Reduzir zoom (Ctrl+-)"
-							aria-label="Reduzir zoom"
+							aria-label="Reduzir zoom" disabled={viewport.zoom <= limits[0]}
 							onClick={() => zoomStep(-zoomDelta / 100)}
 						>
 							<Minus size={14} />
@@ -2851,7 +3342,7 @@ export function Canvas({
 							type="button"
 							className="zoom-label"
 							title="Restaurar zoom 100% (Ctrl+0)"
-							onClick={() => onChangeViewport({ ...viewport, zoom: 1 })}
+							onClick={() => onChangeViewport(zoomAtPoint(viewport, 1, { x: stageSize.width / 2, y: stageSize.height / 2 }))}
 						>
 							{Math.round(viewport.zoom * 100)}%
 						</button>
@@ -2859,7 +3350,7 @@ export function Canvas({
 							type="button"
 							className="icon-btn"
 							title="Aumentar zoom (Ctrl++)"
-							aria-label="Aumentar zoom"
+							aria-label="Aumentar zoom" disabled={viewport.zoom >= limits[1]}
 							onClick={() => zoomStep(zoomDelta / 100)}
 						>
 							<Plus size={14} />
@@ -2868,54 +3359,25 @@ export function Canvas({
 				</div>
 			</div>
 
-			{/* Modal: Comando personalizado */}
-			<ModalDialog
-				open={customOpen}
-				size="sm"
-				title="Abrir terminal com comando"
-				subtitle={`Diretório: ${activeDir}`}
-				ariaLabel="Novo terminal com comando"
-				closeLabel="Fechar comando personalizado"
-				icon={<TerminalIcon size={17} />}
-				onRequestClose={() => setCustomOpen(false)}
-				onClose={() => setCustomOpen(false)}
-				autoFocusSelector="#custom-cmd-input"
-			>
-				<form
-					className="orq-form-card"
-					onSubmit={(e) => {
-						e.preventDefault();
-						onAddTerminal("custom", stageSize, customCmd.trim());
-						setCustomOpen(false);
-					}}
-				>
-					<div className="orq-field">
-						<label className="orq-field-label" htmlFor="custom-cmd-input">
-							Comando inicial
-						</label>
-						<input
-							id="custom-cmd-input"
-							name="customCommand"
-							type="text"
-							className="orq-input orq-input-mono"
-							spellCheck={false}
-							placeholder="ex.: agy, claude, npm run dev"
-							value={customCmd}
-							data-autofocus
-							onChange={(e) => setCustomCmd(e.target.value)}
-						/>
-						<span className="orq-field-hint">Deixe vazio para abrir o shell padrão.</span>
-					</div>
-					<div className="orq-form-actions">
-						<button type="button" className="btn" onClick={() => setCustomOpen(false)}>
-							Cancelar
-						</button>
-						<button type="submit" className="btn accent">
-							Abrir terminal
-						</button>
-					</div>
-				</form>
-			</ModalDialog>
+			{guide.x!==undefined && <div className="layout-guide" style={{left:viewport.x+guide.x*viewport.zoom,top:0,width:1,height:"100%"}}/>}
+			{guide.y!==undefined && <div className="layout-guide" style={{top:viewport.y+guide.y*viewport.zoom,left:0,height:1,width:"100%"}}/>}
+			{edge && (()=>{const box=splitBox(edge,stageSize,viewport);return <div className="split-preview" style={{
+				left:viewport.x+box.x*viewport.zoom,top:viewport.y+box.y*viewport.zoom,width:box.width*viewport.zoom,height:box.height*viewport.zoom
+			}}/>;})()}
+			{controls && <CanvasControls prefs={prefs} update={update} node={selectedNode} close={()=>setControls(false)}
+				mode={changeMode} focus={selectedNode?()=>focus(selectedNode.id):undefined}
+				limits={limits} limit={range=>onChangeViewport({...zoomAtPoint({...viewport,limits:range},viewport.zoom,{x:stageSize.width/2,y:stageSize.height/2}),limits:range})}
+				undo={history.current.past.length?()=>travel(false):undefined} redo={history.current.future.length?()=>travel(true):undefined}
+				lock={()=>selectedNode && onUpdateNode(selectedNode.id,{positionLocked:!selectedNode.positionLocked})}
+				duplicate={()=>{if(selectedNode?.kind==="terminal"){setControls(false);setDuplicate(selectedNode);setCustomOpen(true);}}}
+				layouts={()=>{setControls(false);onOpenPartituras();}}
+				group={selectedMultiIds.length>1 ? name=>{onCreateBand(name,selectedMultiIds);setControls(false);} : undefined}
+				grid={grid} toggleGrid={()=>{localStorage.setItem("orquestra.grid",String(!grid));setGrid(!grid);}}
+				font={selectedNode?.kind==="terminal"?selectedNode.terminalFont??fontSize:fontSize}
+				changeFont={value=>selectedNode?.kind==="terminal" && onUpdateNode(selectedNode.id,{terminalFont:value})}/>}
+			{customOpen && <NewTerminal duplicate={duplicate} primaryCli={primaryCli} presets={availableProfiles} directory={activeDir} remote={remoteSpace}
+				close={() => {setCustomOpen(false);setDuplicate(undefined);}}
+				create={(id, command, options) => onAddTerminal(id, stageSize, command, { ...options, bounds: customOpen === true ? undefined : customOpen })} />}
 
 			{/* Modal: Novo Portal Web */}
 			<ModalDialog
@@ -3052,4 +3514,111 @@ export function Canvas({
 			</ModalDialog>
 		</main>
 	);
+}
+
+function NewTerminal({ duplicate, primaryCli, presets, directory, remote, close, create }: {
+	duplicate?: TerminalNode;
+	primaryCli?: TerminalPreset;
+	presets: readonly TerminalPreset[];
+	directory: string;
+	remote: boolean;
+	close: () => void;
+	create: (id: string, command: string, options: import("../../../shared/types.ts").TerminalOptions) => void;
+}) {
+	const [tab, setTab] = useState("Detalhes");
+	const [name, setName] = useState(duplicate ? duplicate.name+" · cópia" : "");
+	const [command, setCommand] = useState(duplicate?.command ?? primaryCli?.command ?? "");
+	const [cwd, setCwd] = useState(duplicate?.cwd ?? "");
+	const [accent, setAccent] = useState(duplicate?.accent ?? primaryCli?.accent ?? "#60a5fa");
+	const [monitor, setMonitor] = useState(duplicate ? !!duplicate.monitorActivity : true);
+	const [maestro, setMaestro] = useState(duplicate ? !!duplicate.maestro : !!primaryCli?.maestro);
+	const [preset, setPreset] = useState<TerminalPreset | undefined>(duplicate ? presets.find(p=>p.id===duplicate.preset && p.command===duplicate.command) : primaryCli);
+	const [error, setError] = useState("");
+	function choose(item: TerminalPreset) {
+		setPreset(item);
+		setCommand(item.command || "");
+		setAccent(item.accent || "#60a5fa");
+		setMaestro(!!item.maestro);
+	}
+	return <ModalDialog open icon={<TerminalIcon size={18}/>} title="Novo Terminal" onRequestClose={close} onClose={close}
+		autoFocusSelector="#terminal-name" closeLabel="Fechar novo terminal"
+		footer={<>
+			<button type="button" className="btn" onClick={close}>Cancelar</button>
+			<button type="submit" form="new-terminal" className="btn accent">Criar terminal</button>
+		</>}>
+		<form id="new-terminal" onSubmit={event => {
+			event.preventDefault();
+			create(preset?.id ?? (command.trim() ? "custom" : "shell"), command.trim(), {
+				...(name.trim() && { name: name.trim() }), cwd: cwd.trim() || undefined,
+				accent, maestro, monitorActivity: monitor,
+				...(duplicate && command===duplicate.command ? {terminalFont:duplicate.terminalFont,account:duplicate.account,roleId:duplicate.roleId,chatMode:duplicate.chatMode} : {}),
+			});
+			close();
+		}}>
+			{tab !== "Agente" && <div className="nt-presets" role="group" aria-label="Início rápido">{presets.filter(item => item.quickStart !== false).map(item =>
+				<button key={item.id} type="button" aria-pressed={preset?.id === item.id}
+					onClick={() => choose(item)}>{renderPresetIcon(item)}{item.label}</button>)}</div>}
+			<div className="nt-tabs">{["Detalhes", "Aparência", "Agente"].map(label =>
+				<button key={label} type="button" aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}</div>
+			{tab === "Detalhes" && <>
+				<label>Nome do terminal<input id="terminal-name" className="orq-input" placeholder={preset?.label || "Nome do terminal"} value={name} onChange={e => setName(e.target.value)}/></label>
+				<label>Comando<input className="orq-input" placeholder="Ex. claude, codex ou deixe vazio para o shell" value={command}
+					onChange={e => { setCommand(e.target.value); setPreset(undefined); }}/></label>
+				<div className="nt-row">Executa em <span>{remote ? "Remoto" : "Local"} · padrão do espaço de trabalho</span></div>
+				<label htmlFor="terminal-dir">Diretório de trabalho</label>
+				<div className="nt-row"><input id="terminal-dir" className="orq-input" placeholder={directory} value={cwd} onChange={e => setCwd(e.target.value)}/>
+					{!remote && <button type="button" className="btn" onClick={async () => {
+						setError("");
+						try {
+							const path = await window.orquestra.pickDirectory(cwd || directory);
+							if (path) setCwd(path);
+						} catch { setError("Não foi possível abrir o seletor de pasta."); }
+					}}>Procurar…</button>}</div>
+				{error && <span role="alert">{error}</span>}
+				<label className="nt-row"><span>Monitorar atividade<small>Avisa quando a sessão do terminal termina.</small></span>
+					<input role="switch" type="checkbox" checked={monitor} onChange={e => setMonitor(e.target.checked)}/></label>
+				<label className="nt-row"><span>Maestro<small>Permite reger os demais terminais do canvas.</small></span>
+					<input role="switch" type="checkbox" checked={maestro} onChange={e => setMaestro(e.target.checked)}/></label>
+			</>}
+			{tab === "Aparência" && <>
+				<div className="nt-sample" aria-label="Prévia do terminal">
+					<div>
+						{!command && (!preset || preset.id === "shell")
+							? <TerminalIcon size={16} color={accent}/> : <Sparkles size={16} color={accent}/>}
+						<strong>{name.trim() || preset?.label || command.trim().split(/\s+/)[0] || "Terminal"}</strong>
+						<small>{remote ? "Remoto" : "Local"}</small>
+					</div>
+					<code><span>{(cwd.trim() || directory).split("/").filter(Boolean).pop() || "/"}</span>
+						<b>❯</b>{command.trim()}<i/>
+					</code>
+				</div>
+				<div className="nt-row">
+					<span>Cor de destaque</span>
+					<label className="nt-custom">
+						<i style={{backgroundColor:accent}}/>{accent.toUpperCase()}
+						<input aria-label="Cor personalizada" type="color" value={accent} onChange={e => setAccent(e.target.value)}/>
+					</label>
+				</div>
+				<div className="nt-colors" role="group" aria-label="Cores de destaque">
+					{Object.entries({Azul:"#60a5fa", Ciano:"#22d3ee", Verde:"#34d399", Amarelo:"#facc15",
+						Laranja:"#fb923c", Coral:"#fb7185", Rosa:"#f472b6", Violeta:"#a78bfa", Cinza:"#a3a3a3"}).map(([label, color]) =>
+						<button type="button" key={color} title={label} aria-label={label} aria-pressed={accent.toLowerCase() === color}
+							style={{backgroundColor:color}} onClick={() => setAccent(color)}>
+							{accent.toLowerCase() === color && <Check size={16} strokeWidth={3}/>}
+						</button>)}
+				</div>
+			</>}
+			{tab === "Agente" && <fieldset className="nt-profiles">
+				<legend>Perfil do terminal</legend>
+				{presets.map(item => <label key={item.id}>
+					{renderPresetIcon(item)}
+					<span><strong>{item.label}</strong><small>{item.description || item.command || "Shell padrão"}</small></span>
+					{item.command && <code>{item.command}</code>}
+					<input type="radio" name="terminal-profile" value={item.id} checked={preset?.id === item.id}
+						onChange={() => choose(item)}/>
+				</label>)}
+				<small>A CLI escolhida precisa estar instalada no ambiente de execução.</small>
+			</fieldset>}
+		</form>
+	</ModalDialog>;
 }

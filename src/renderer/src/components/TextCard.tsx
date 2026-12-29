@@ -113,7 +113,7 @@ export function TextCard({
 					>
 						<Minus size={11} aria-hidden="true" />
 					</button>
-					<span style={{ fontSize: 11, color: "var(--text-secondary)", fontVariantNumeric: "tabular-nums" }}>{fontSize}px</span>
+					<span style={{ fontSize: "var(--ui-label)", color: "var(--text-secondary)", fontVariantNumeric: "tabular-nums" }}>{fontSize}px</span>
 					<button
 						type="button"
 						className="card-mini-btn"

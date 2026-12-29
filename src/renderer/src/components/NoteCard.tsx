@@ -23,7 +23,24 @@ import {
 } from "lucide-react";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { DEFAULT_NOTE_WIDTH, MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
+import { getNotePrefKeys } from "../../../shared/preferences.ts";
 import type { NoteNode } from "../../../shared/types.ts";
+
+function readNoteStorage(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+
+function writeNoteStorage(key: string, value: string): void {
+	try {
+		localStorage.setItem(key, value);
+	} catch {
+		// Ignora falha de quota ou acesso ao localStorage sem interromper a UI.
+	}
+}
 
 const NOTE_PALETTE = [
 	{ hex: "#facc15", bg: "#fff9c4", label: "Amarelo" },
@@ -282,6 +299,13 @@ export function NoteCard({
 	onUpdate,
 }: NoteCardProps) {
 	const paper = useRef<HTMLElement>(null);
+	const lastRename = useRef(renameSignal);
+	const [renaming, setRenaming] = useState(false);
+	useEffect(() => {
+		if (lastRename.current === renameSignal) return;
+		lastRename.current = renameSignal;
+		setRenaming(true);
+	}, [renameSignal]);
 	const lastFit = useRef(fitSignal);
 	const fit = () => {
 		const card = paper.current;
@@ -291,7 +315,8 @@ export function NoteCard({
 		const height = card.style.height;
 		card.style.width = DEFAULT_NOTE_WIDTH + "px";
 		card.style.height = "1px";
-		const measured = body.scrollHeight + 24;
+		const header = card.querySelector<HTMLElement>(".note-grip");
+		const measured = body.scrollHeight + (header?.offsetHeight ?? 0) + 2;
 		card.style.width = width;
 		card.style.height = height;
 		onUpdate({width:DEFAULT_NOTE_WIDTH, height:Math.max(MIN_NODE_HEIGHT, Math.min(measured,1600))});
@@ -301,23 +326,26 @@ export function NoteCard({
 		lastFit.current=fitSignal;
 		fit();
 	},[fitSignal]);
-	const previousRename = useRef(renameSignal);
-	const cancelRenameRef = useRef(false);
-	const [editingTitle, setEditingTitle] = useState(false);
-	const [titleDraft, setTitleDraft] = useState(node.name);
+	const [previewKey, sizeKey, familyKey, monoKey] = getNotePrefKeys(node.id);
 	const [preview, setPreview] = useState(() => {
-		const saved = localStorage.getItem("note-preview:" + node.id);
+		const saved = readNoteStorage(previewKey);
 		return saved === null ? /^#{1,3}\s|^[-*] \[.\] |\*\*.+\*\*/m.test(node.content) : saved === "true";
 	});
 	const switchPreview = (next: boolean) => {
 		setPreview(next);
-		localStorage.setItem("note-preview:" + node.id, String(next));
+		writeNoteStorage(previewKey, String(next));
 	};
 
-	useEffect(()=>{
-		if (!selected && !preview && localStorage.getItem("note-preview:"+node.id)===null &&
-			/^#{1,3}\s|^[-*] \[.\] |\*\*.+\*\*/m.test(node.content)) setPreview(true);
-	},[selected,preview,node.content,node.id]);
+	useEffect(() => {
+		if (
+			!selected &&
+			!preview &&
+			readNoteStorage(previewKey) === null &&
+			/^#{1,3}\s|^[-*] \[.\] |\*\*.+\*\*/m.test(node.content)
+		) {
+			setPreview(true);
+		}
+	}, [selected, preview, node.content, previewKey]);
 
 	const [syncStatus, setSyncStatus] = useState<"idle" | "saving" | "ok" | "error">("idle");
 	const lastSyncedRef = useRef<string>(node.content);
@@ -340,18 +368,10 @@ export function NoteCard({
 		return () => window.clearTimeout(timer);
 	}, [node.content, node.linkedFilePath, onSyncLinkedFile]);
 
-	useEffect(() => {
-		if (renameSignal > previousRename.current) {
-			previousRename.current = renameSignal;
-			setTitleDraft(node.name);
-			setEditingTitle(true);
-		}
-	}, [renameSignal, node.name]);
-
 	const palette = notePalette(node);
 
 	const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-		if (e.button !== 0 || editingTitle) return;
+		if (e.button !== 0) return;
 		if ((e.target as HTMLElement).closest("button, input")) return;
 		e.stopPropagation();
 		onSelect();
@@ -425,9 +445,12 @@ export function NoteCard({
 
 	const editor = useRef<HTMLTextAreaElement>(null);
 	const imageInput = useRef<HTMLInputElement>(null);
-	const [size, setSize] = useState(Number(localStorage.getItem("note-size:" + node.id)) || 14);
-	const [font,setFont] = useState(()=>localStorage.getItem("note-family:"+node.id) ??
-		(localStorage.getItem("note-mono:"+node.id)==="false" ? "Adwaita Sans" : ""));
+	const [size, setSize] = useState(() => Number(readNoteStorage(sizeKey)) || 20);
+	const [font, setFont] = useState(
+		() =>
+			readNoteStorage(familyKey) ??
+			(readNoteStorage(monoKey) === "true" ? "" : "Adwaita Sans"),
+	);
 	const [imageError, setImageError] = useState("");
 	const latest = useRef(node);
 	latest.current = node;
@@ -483,9 +506,9 @@ export function NoteCard({
 		});
 	};
 	const changeSize = (delta: number) => {
-		const next = Math.min(24, Math.max(12, size + delta));
+		const next = Math.min(36, Math.max(12, size + delta));
 		setSize(next);
-		localStorage.setItem("note-size:" + node.id, String(next));
+		writeNoteStorage(sizeKey, String(next));
 	};
 	const tools =
 		toolbar &&
@@ -514,15 +537,15 @@ export function NoteCard({
 								title="Diminuir tamanho da letra" aria-label="Diminuir tamanho da letra"
 								onClick={() => changeSize(-2)}><Minus size={14} /></button>
 							<span className="note-font-size-badge" role="status" aria-live="polite">{size}</span>
-							<button type="button" className="icon-btn" role="menuitem" disabled={size >= 24}
+							<button type="button" className="icon-btn" role="menuitem" disabled={size >= 36}
 								title="Aumentar tamanho da letra" aria-label="Aumentar tamanho da letra"
 								onClick={() => changeSize(2)}><Plus size={14} /></button>
 						</div>
 					)}
 				</NoteMenu>
-				<NoteFonts font={font} change={name=>{
+				<NoteFonts font={font} change={name => {
 					setFont(name);
-					localStorage.setItem("note-family:"+node.id,name);
+					writeNoteStorage(familyKey, name);
 				}}/>
 				<span className="toolbar-divider" />
 				{(
@@ -609,7 +632,8 @@ export function NoteCard({
 					height: node.height,
 					zIndex: node.zIndex,
 					background: palette.bg,
-					fontSize: size,
+					// Compensa a redução até 40% de zoom sem ampliar o texto na visão geral extrema.
+					fontSize: size / Math.min(1, Math.max(0.4, zoom / 0.85)),
 					fontFamily: fontStyle(font),
 					color:ink(palette.bg),
 					borderColor: selected ? undefined : `${palette.hex}44`,
@@ -624,40 +648,23 @@ export function NoteCard({
 						background={(peer) => notePalette(peer).bg} foreground={peer=>ink(notePalette(peer).bg)} />
 				)}
 
-				<div className="card-header note-grip" onPointerDown={handleHeaderPointerDown}
-					title={node.name} onDoubleClick={() => {
-						cancelRenameRef.current = false;
-						setTitleDraft(node.name);
-						setEditingTitle(true);
-					}}>
-					{editingTitle && <input type="text" aria-label={`Renomear nota ${node.name}`}
-						className="inline-title-input" value={titleDraft} autoFocus spellCheck={false}
-						onPointerDown={(e) => e.stopPropagation()}
-						onFocus={(e) => {
-							cancelRenameRef.current = false;
-							e.currentTarget.select();
+				<div className="card-header note-grip" onPointerDown={handleHeaderPointerDown}>
+					{renaming && <input className="inline-title-input" autoFocus aria-label="Nome da nota"
+						spellCheck={false} defaultValue={node.name}
+						onFocus={event => event.currentTarget.select()}
+						onPointerDown={event => event.stopPropagation()}
+						onKeyDown={event => {
+							event.stopPropagation();
+							if (event.key === "Escape") setRenaming(false);
+							if (event.key === "Enter") event.currentTarget.blur();
 						}}
-						onChange={e=>setTitleDraft(e.target.value)}
-						onBlur={()=>{
-							if (!cancelRenameRef.current && titleDraft.trim()) {
-								onUpdate({name:titleDraft.trim(),pinnedName:true});
-							}
-							cancelRenameRef.current = false;
-							setEditingTitle(false);
-						}}
-						onKeyDown={e=>{
-							e.stopPropagation();
-							if(e.key==="Enter") {
-								e.preventDefault();
-								e.currentTarget.blur();
-							}
-							if(e.key==="Escape") {
-								e.preventDefault();
-								cancelRenameRef.current = true;
-								setEditingTitle(false);
-							}
+						onBlur={event => {
+							const name = event.currentTarget.value.trim();
+							if (name && name !== node.name) onUpdate({name, pinnedName:true});
+							setRenaming(false);
 						}}/>}
-					{!editingTitle && node.linkedFilePath && <span title={node.linkedFilePath} className="note-link-status">
+					{!renaming && node.pinnedName && <strong className="note-pinned-title">{node.name}</strong>}
+					{node.linkedFilePath && <span title={node.linkedFilePath} className="note-link-status">
 						<FileText size={11}/>{syncStatus==="saving"?"Salvando…":syncStatus==="error"?"Erro ao salvar":""}
 					</span>}
 					{node.locked && <Lock size={12} aria-label="Conteúdo bloqueado"/>}

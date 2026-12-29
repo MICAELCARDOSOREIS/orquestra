@@ -1,3 +1,4 @@
+import { ChoiceField } from "./ChoiceField.tsx";
 import {
 	CheckCircle2,
 	ExternalLink,
@@ -227,7 +228,7 @@ export function Providers() {
 						<label htmlFor="providers-host-select" className="providers-label">
 							Host do remoto Git
 						</label>
-						<select
+						<ChoiceField
 							id="providers-host-select"
 							className="providers-select"
 							value={selectedHost}
@@ -239,7 +240,7 @@ export function Providers() {
 									{host}
 								</option>
 							))}
-						</select>
+						</ChoiceField>
 					</div>
 
 					<div className="providers-section">

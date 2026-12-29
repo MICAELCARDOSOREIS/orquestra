@@ -14,7 +14,7 @@
 }
 
 .orq-shortcuts-summary {
-	font-size: 12px;
+	font-size:var(--ui-label);
 	color: var(--text-secondary);
 	margin: 0;
 }
@@ -36,7 +36,7 @@
 	border: 1px solid var(--border-strong);
 	background: var(--bg-pill);
 	color: var(--text-primary);
-	font-size: 12px;
+	font-size:var(--ui-label);
 	transition: background 120ms ease, border-color 120ms ease;
 }
 
@@ -57,7 +57,7 @@
 
 .orq-shortcuts-group-title {
 	margin: 4px 0 6px;
-	font-size: 11px;
+	font-size:var(--ui-label);
 	font-weight: 600;
 	letter-spacing: 0.05em;
 	text-transform: uppercase;
@@ -98,12 +98,12 @@
 }
 
 .orq-shortcut-label {
-	font-size: 13px;
+	font-size:var(--ui-text);
 	color: var(--text-primary);
 }
 
 .orq-shortcut-conflict-note {
-	font-size: 11px;
+	font-size:var(--ui-label);
 	color: #fbbf24;
 	display: inline-flex;
 	align-items: center;
@@ -185,7 +185,7 @@
 
 .orq-shortcuts-hint {
 	margin: 2px 0 0;
-	font-size: 11.5px;
+	font-size:var(--ui-label);
 	color: var(--text-muted);
 }
 

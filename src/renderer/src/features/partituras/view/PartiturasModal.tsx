@@ -1,3 +1,4 @@
+import { ChoiceField } from "../../../components/ChoiceField.tsx";
 import { LayoutFiles } from "./LayoutFiles.tsx";
 import "./Partituras.css";
 import {
@@ -485,7 +486,7 @@ export function PartiturasModal({
 						<label className="orq-field-label" htmlFor="partitura-scope-select">
 							Escopo
 						</label>
-						<select
+						<ChoiceField
 							id="partitura-scope-select"
 							className="orq-select"
 							value={scope}
@@ -493,7 +494,7 @@ export function PartiturasModal({
 						>
 							<option value="global">Global (disponível em todos os workspaces)</option>
 							<option value="workspace">Apenas neste workspace</option>
-						</select>
+						</ChoiceField>
 					</div>
 
 					<div className="orq-checkbox-list">

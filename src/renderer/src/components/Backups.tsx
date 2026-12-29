@@ -1,3 +1,4 @@
+import { ChoiceField } from "./ChoiceField.tsx";
 import { useCallback, useEffect, useState } from "react";
 import {
 	AlertTriangle,
@@ -405,7 +406,7 @@ export function Backups() {
 
 						<label className="backups-field">
 							Intervalo
-							<select
+							<ChoiceField
 								className="backups-select"
 								value={info.settings.intervalMinutes}
 								disabled={busy || !info.settings.autoEnabled}
@@ -418,12 +419,12 @@ export function Backups() {
 								<option value={60}>1 hora</option>
 								<option value={120}>2 horas</option>
 								<option value={360}>6 horas</option>
-							</select>
+							</ChoiceField>
 						</label>
 
 						<label className="backups-field">
 							Manter últimos
-							<select
+							<ChoiceField
 								className="backups-select"
 								value={info.settings.maxAutoBackups}
 								disabled={busy || !info.settings.autoEnabled}
@@ -434,7 +435,7 @@ export function Backups() {
 								<option value={10}>10</option>
 								<option value={20}>20</option>
 								<option value={50}>50</option>
-							</select>
+							</ChoiceField>
 						</label>
 					</div>
 				</div>

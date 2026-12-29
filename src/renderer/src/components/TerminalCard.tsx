@@ -1,3 +1,4 @@
+import { ChoiceField } from "./ChoiceField.tsx";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import {
@@ -9,6 +10,7 @@ import {
 	FileText,
 	Folder,
 	Lock,
+	Maximize2,
 	MessageSquareText,
 	MoreHorizontal,
 	Paperclip,
@@ -43,6 +45,7 @@ import { handleRovingKeyDown, plural } from "../shared/ui-format.ts";
 import "./TerminalCard.css";
 
 interface TerminalCardProps {
+	onFocusCard: () => void;
 	node: TerminalNode;
 	workspaceId: string;
 	workspaceRootDir: string;
@@ -60,6 +63,7 @@ interface TerminalCardProps {
 	renameSignal: number;
 	onSelect: () => void;
 	onUpdate: (patch: Partial<TerminalNode>) => void;
+	onToggleComposer?: () => void;
 	onAnswerChatQuestion?: (messageId: string, selectedLabel: string) => void;
 	onAppendChatMessage?: (thread: ChatThreadColor, text: string, attachments?: string[]) => void;
 	onReleaseFocus: () => void;
@@ -114,6 +118,7 @@ function renderChatInline(text: string): ReactNode[] {
 }
 
 export function TerminalCard({
+	onFocusCard,
 	node,
 	workspaceId,
 	workspaceRootDir,
@@ -131,6 +136,7 @@ export function TerminalCard({
 	renameSignal,
 	onSelect,
 	onUpdate,
+	onToggleComposer,
 	onAnswerChatQuestion,
 	onAppendChatMessage,
 	onReleaseFocus,
@@ -198,9 +204,18 @@ export function TerminalCard({
 		});
 	}, []);
 
+	const [busy,setBusy] = useState(false);
+	const idleTimer = useRef<number | undefined>(undefined);
+	useEffect(()=>()=>window.clearTimeout(idleTimer.current),[]);
 	const handleIncomingPtyData = useCallback(
 		(data: string) => {
 			writeToTerminal(data);
+			if (idleTimer.current === undefined) setBusy(true);
+			window.clearTimeout(idleTimer.current);
+			idleTimer.current = window.setTimeout(()=>{
+				idleTimer.current = undefined;
+				setBusy(false);
+			},2500);
 		},
 		[writeToTerminal],
 	);
@@ -221,6 +236,14 @@ export function TerminalCard({
 		onData: handleIncomingPtyData,
 	});
 	const onReleaseFocusRef = useRef(onReleaseFocus);
+	const previousStatus = useRef(session.status.kind);
+	useEffect(() => {
+		if (node.monitorActivity && previousStatus.current === "running" && session.status.kind === "exited") {
+			void window.orquestra.notify(node.name, `Sessão encerrada (código ${session.status.exitCode ?? 0}).`).catch(console.error);
+		}
+		previousStatus.current = session.status.kind;
+	}, [session.status, node.monitorActivity, node.name]);
+
 	const sessionRef = useRef(session);
 	onReleaseFocusRef.current = onReleaseFocus;
 	sessionRef.current = session;
@@ -584,23 +607,44 @@ export function TerminalCard({
 		if (!term) return;
 		term.options.fontSize = fontSize;
 		term.options.cursorBlink = cursorBlink;
-		if (!node.chatMode) fitRef.current?.fit();
-	}, [fontSize, cursorBlink, node.chatMode]);
-
-	useEffect(() => {
+		const host = hostRef.current;
 		const fit = fitRef.current;
-		const term = termRef.current;
-		if (!fit || !term || node.chatMode) return;
-		const timer = window.setTimeout(() => {
+		if (!node.chatMode && fit && host && host.clientWidth >= 10 && host.clientHeight >= 10) {
 			try {
 				fit.fit();
-				session.resize(term.cols, term.rows);
+				sessionRef.current.resize(term.cols, term.rows);
 			} catch {
 				// ignora durante unmount
 			}
-		}, 40);
-		return () => window.clearTimeout(timer);
-	}, [node.width, node.height, node.id, node.chatMode, fontSize, session.resize]);
+		}
+	}, [fontSize, cursorBlink, node.chatMode]);
+
+	useEffect(() => {
+		const host = hostRef.current;
+		if (!host) return;
+		let raf = 0;
+		const refit = () => {
+			window.cancelAnimationFrame(raf);
+			raf = window.requestAnimationFrame(() => {
+				const fit = fitRef.current;
+				const term = termRef.current;
+				if (!fit || !term || node.chatMode) return;
+				if (host.clientWidth < 10 || host.clientHeight < 10) return;
+				try {
+					fit.fit();
+					sessionRef.current.resize(term.cols, term.rows);
+				} catch {
+					// ignora durante unmount
+				}
+			});
+		};
+		const observer = new ResizeObserver(refit);
+		observer.observe(host);
+		return () => {
+			window.cancelAnimationFrame(raf);
+			observer.disconnect();
+		};
+	}, [node.id, node.chatMode, restartSignal, localRestart]);
 
 	const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
 		if (e.button !== 0 || editingTitle) return;
@@ -721,11 +765,11 @@ export function TerminalCard({
 		pop.showPopover();
 		const position = () => {
 			const rect = wrap.getBoundingClientRect();
-			const maxWidth = Math.min(590, Math.max(220, rect.width));
+			const maxWidth = Math.min(720, Math.max(220, rect.width - 20));
 			pop.style.width = `${Math.round(maxWidth)}px`;
 			const popH = pop.offsetHeight || 40;
-			const left = Math.max(8, Math.min(rect.left, window.innerWidth - maxWidth - 8));
-			const top = Math.max(8, rect.top - popH - 8);
+			const left = Math.max(8, Math.min(rect.left + 10, window.innerWidth - maxWidth - 8));
+			const top = Math.max(8, rect.top - popH - 6);
 			pop.style.left = `${Math.round(left)}px`;
 			pop.style.top = `${Math.round(top)}px`;
 		};
@@ -766,9 +810,8 @@ export function TerminalCard({
 			<div
 				className="card-header"
 				onPointerDown={handleHeaderPointerDown}
-				onDoubleClick={() => {
-					setTitleDraft(node.name);
-					setEditingTitle(true);
+				onDoubleClick={event => {
+					if (!(event.target as Element).closest("input,button,select,.terminal-header-actions")) onFocusCard();
 				}}
 			>
 				<div className="card-title-group">
@@ -813,15 +856,17 @@ export function TerminalCard({
 							}}
 						/>
 					) : (
-						<span className="card-title" title="Clique duplo para renomear">
+						<span className="card-title" title="Clique duplo para ampliar ou restaurar · F2 para renomear">
 							{node.name}
 						</span>
 					)}
 				</div>
 
+				{session.status.kind === "running" && <span className="pty-activity" data-busy={busy}
+					title="Atividade estimada pela saída do terminal nos últimos 2,5 segundos">{busy ? "Em atividade" : "Aguardando"}</span>}
 				<div className="terminal-header-actions" onPointerDown={(e) => e.stopPropagation()}>
 					{availableRoles.length > 0 && (
-						<select
+						<ChoiceField
 							className="role-pill-select"
 							title="Papel (Role) atribuído a este agente"
 							aria-label="Selecionar papel do agente"
@@ -837,7 +882,7 @@ export function TerminalCard({
 									{r.name}
 								</option>
 							))}
-						</select>
+						</ChoiceField>
 					)}
 
 					<button
@@ -989,7 +1034,17 @@ export function TerminalCard({
 						{node.chatMode ? <TerminalIcon size={12} /> : <MessageSquareText size={12} />}
 					</button>
 
-					{session.status.kind === "exited" && <span className="card-status-chip">encerrado</span>}
+					{session.status.kind === "exited" && <span className="card-status-chip">{session.status.exitCode ? "Erro" : "Concluído"}</span>}
+
+					<button
+						type="button"
+						className="card-mini-btn"
+						aria-label="Ampliar ou restaurar terminal"
+						title="Ampliar ou restaurar terminal (clique duplo no cabeçalho)"
+						onClick={() => onFocusCard()}
+					>
+						<Maximize2 size={12} aria-hidden="true" />
+					</button>
 
 					<div className="terminal-menu-anchor" ref={actionsAnchorRef}>
 						<button
@@ -1186,10 +1241,11 @@ export function TerminalCard({
 			>
 				{/* O xterm fica montado para manter a sessão PTY viva mesmo em Modo Chat */}
 				<div
-					ref={hostRef}
-					className="terminal-xterm-host"
-					style={{ display: node.chatMode ? "none" : "block" }}
-				/>
+					className="terminal-xterm-stage"
+					style={{ display: node.chatMode ? "none" : "flex" }}
+				>
+					<div ref={hostRef} className="terminal-xterm-host" />
+				</div>
 
 				{node.chatMode && (
 					<div className="chat-mode-wrap" onPointerDown={(e) => e.stopPropagation()}>
@@ -1400,7 +1456,7 @@ export function TerminalCard({
 						)}
 
 						{attachedFiles.length > 0 && (
-							<div className="mentions-popover" style={{ gap: 6 }}>
+							<div className="composer-attachments">
 								{attachedFiles.map((f) => (
 									<span key={f} className="chat-attachment-chip">
 										<FileText size={10} />
@@ -1575,7 +1631,7 @@ export function TerminalCard({
 								className="composer-textarea"
 								aria-label={`Enviar mensagem para ${node.name}`}
 								placeholder={`Mensagem para ${node.name} · @ para mencionar`}
-								title="Shift + Enter para nova linha"
+								title="Shift + Enter para nova linha · Ctrl+Shift+P para ocultar"
 								value={prompt}
 								onChange={(e) => {
 									const val = e.target.value;
@@ -1664,7 +1720,21 @@ export function TerminalCard({
 					<Folder size={11} aria-hidden="true" />
 					{effectiveCwd.replace(/^\/home\/[^/]+/, "~")}
 				</span>
-				<Rows2 size={11} style={{ opacity: 0.5 }} aria-hidden="true" />
+				{onToggleComposer ? (
+					<button
+						type="button"
+						className="terminal-footer-toggle"
+						aria-pressed={showComposer}
+						aria-label={showComposer ? "Ocultar campo de mensagem" : "Mostrar campo de mensagem"}
+						title="Mostrar/ocultar campo de mensagem (Ctrl+Shift+P)"
+						onPointerDown={(e) => e.stopPropagation()}
+						onClick={onToggleComposer}
+					>
+						<Rows2 size={12} aria-hidden="true" />
+					</button>
+				) : (
+					<Rows2 size={11} style={{ opacity: 0.5 }} aria-hidden="true" />
+				)}
 			</div>
 
 			<div

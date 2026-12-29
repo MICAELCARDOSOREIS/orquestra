@@ -1,3 +1,4 @@
+import { ChoiceField } from "./ChoiceField.tsx";
 import {
 	Command,
 	ArrowDown,
@@ -7,10 +8,11 @@ import {
 	Check,
 	ChevronDown,
 	ChevronRight,
+	CircleDashed,
 	Copy,
 	Folder,
 	FolderOpen,
-	GitBranch,
+	Layers,
 	MoreHorizontal,
 	Pencil,
 	Pin,
@@ -506,31 +508,41 @@ export function Sidebar({
 
 				{showFloors && (
 					<div className="workspace-floors">
-						{ws.floors.map((floor) => {
-							const activeFloor = floor.id === ws.activeFloorId;
-							return (
-								<button
-									key={floor.id}
-									type="button"
-									aria-current={activeFloor ? "true" : undefined}
-									className={`workspace-floor-btn ${activeFloor ? "active" : ""}`}
-									onClick={() => onSelectFloor(ws.id, floor.id)}
-								>
-									<span
-										className="workspace-floor-dot"
-										style={{ background: FLOOR_DOT[floor.statusState] }}
-									/>
-									<GitBranch size={11} style={{ opacity: 0.7, flexShrink: 0 }} />
-									<span className="workspace-floor-name">
-										{floor.isGround ? "Térreo" : floor.name}
-										{floor.unloaded ? " (adormecido)" : ""}
-									</span>
-									{floor.statusText && (
-										<span className="workspace-floor-status">{floor.statusText}</span>
-									)}
-								</button>
-							);
-						})}
+						{[...ws.floors]
+							.sort((a, b) => Number(a.isGround) - Number(b.isGround))
+							.map((floor, idx, arr) => {
+								const activeFloor = floor.id === ws.activeFloorId;
+								const hasNext = idx < arr.length - 1;
+								const isIdle = floor.statusState === "idle";
+								return (
+									<button
+										key={floor.id}
+										type="button"
+										aria-current={activeFloor ? "true" : undefined}
+										className={`workspace-floor-btn ${activeFloor ? "active" : ""} ${hasNext ? "has-connector" : ""}`}
+										onClick={() => onSelectFloor(ws.id, floor.id)}
+									>
+										<span className="workspace-floor-icon" aria-hidden="true">
+											{floor.isGround ? (
+												<Layers size={14} strokeWidth={1.8} />
+											) : (
+												<CircleDashed
+													size={14}
+													strokeWidth={1.9}
+													style={isIdle ? undefined : { color: FLOOR_DOT[floor.statusState] }}
+												/>
+											)}
+										</span>
+										<span className="workspace-floor-name">
+											{floor.isGround ? "Térreo" : floor.name}
+											{floor.unloaded ? " (adormecido)" : ""}
+										</span>
+										{floor.statusText && (
+											<span className="workspace-floor-status">{floor.statusText}</span>
+										)}
+									</button>
+								);
+							})}
 					</div>
 				)}
 			</div>
@@ -691,11 +703,37 @@ export function Sidebar({
 					</>
 				)}
 
-				<div className="sidebar-section-label">Espaços de trabalho</div>
+				<div className="sidebar-section-header">
+					<span className="sidebar-section-label">Espaços de trabalho</span>
+					<span className="sidebar-section-count" aria-hidden="true">
+						{filtered.length}
+					</span>
+				</div>
 
 				{filtered.length === 0 ? (
-					<div className="sidebar-empty">
-						{query.trim() ? "Nenhum workspace encontrado." : "Nenhum workspace neste espaço."}
+					<div className="sidebar-empty-card">
+						<Folder size={18} className="sidebar-empty-icon" aria-hidden="true" />
+						<p className="sidebar-empty-text">
+							{query.trim() ? "Nenhum workspace encontrado." : "Nenhum workspace neste espaço."}
+						</p>
+						{query.trim() ? (
+							<button
+								type="button"
+								className="sidebar-empty-action"
+								onClick={() => setQuery("")}
+							>
+								Limpar filtro
+							</button>
+						) : (
+							<button
+								type="button"
+								className="sidebar-empty-action"
+								onClick={onOpenNewWorkspace}
+							>
+								<Plus size={13} aria-hidden="true" />
+								<span>Novo workspace</span>
+							</button>
+						)}
 					</div>
 				) : (
 					<>
@@ -741,7 +779,7 @@ export function Sidebar({
 								id="space-edit-name"
 								type="text"
 								className="orq-input"
-								style={{ width: "100%", minHeight: 30, height: 30, fontSize: 12 }}
+								style={{ width: "100%", minHeight: 30, height: 30, fontSize: "var(--ui-label)" }}
 								value={spaceNameDraft}
 								autoFocus
 								spellCheck={false}
@@ -764,7 +802,7 @@ export function Sidebar({
 							<label htmlFor="space-edit-mode" className="orq-field-label">
 								Modo de execução
 							</label>
-							<select
+							<ChoiceField
 								id="space-edit-mode"
 								className="orq-select orq-select-compact"
 								style={{ width: "100%" }}
@@ -780,7 +818,7 @@ export function Sidebar({
 								<option value="podman">Container Podman</option>
 								<option value="tmux">tmux local</option>
 								<option value="sandbox">Docker efêmero</option>
-							</select>
+							</ChoiceField>
 							{remoteKindDraft !== "local" && (
 								<>
 									<input
@@ -796,7 +834,7 @@ export function Sidebar({
 										}
 										className="orq-input orq-input-mono"
 										spellCheck={false}
-										style={{ minHeight: 30, fontSize: 11.5 }}
+										style={{ minHeight: 30, fontSize: "var(--ui-label)" }}
 										placeholder={
 											remoteKindDraft === "ssh" ? "usuario@servidor" : remoteKindDraft === "tmux" ? "prefixo da sessão" : remoteKindDraft === "sandbox" ? "imagem local (ex. alpine:3)" : "nome-ou-id-container"
 										}
@@ -809,7 +847,7 @@ export function Sidebar({
 												type="number"
 												aria-label="Porta SSH"
 												className="orq-input orq-input-mono"
-												style={{ width: 72, minHeight: 30, fontSize: 11.5 }}
+												style={{ width: 72, minHeight: 30, fontSize: "var(--ui-label)" }}
 												placeholder="22"
 												value={remotePortDraft}
 												onChange={(e) => setRemotePortDraft(e.target.value)}
@@ -820,7 +858,7 @@ export function Sidebar({
 											aria-label="Diretório remoto"
 											className="orq-input orq-input-mono"
 											spellCheck={false}
-											style={{ flex: 1, minHeight: 30, fontSize: 11.5 }}
+											style={{ flex: 1, minHeight: 30, fontSize: "var(--ui-label)" }}
 											placeholder="/caminho/remoto"
 											value={remoteDirDraft}
 											onChange={(e) => setRemoteDirDraft(e.target.value)}
@@ -830,7 +868,7 @@ export function Sidebar({
 										<button
 											type="button"
 											className="btn"
-											style={{ height: 28, fontSize: 11.5 }}
+											style={{ height: 28, fontSize: "var(--ui-label)" }}
 											onClick={() => {
 												const port = Number(remotePortDraft);
 												const cfg: RemoteSpaceConfig = {
@@ -856,7 +894,7 @@ export function Sidebar({
 										<div
 											role={remoteTestMsg.ok ? "status" : "alert"}
 											style={{
-												fontSize: 11,
+												fontSize: "var(--ui-label)",
 												color: remoteTestMsg.ok ? "#6ee7b7" : "#fca5a5",
 											}}
 										>
@@ -908,7 +946,7 @@ export function Sidebar({
 								<button
 									type="button"
 									className="btn"
-									style={{ height: 28, fontSize: 11.5, padding: "0 12px" }}
+									style={{ height: 28, fontSize: "var(--ui-label)", padding: "0 12px" }}
 									onClick={() => {
 										const port = Number(remotePortDraft);
 										const remotePatch: RemoteSpaceConfig | null =
@@ -938,7 +976,7 @@ export function Sidebar({
 								</button>
 							</div>
 							{confirmDeleteSpace && onDeleteSpace && (
-								<div className="orq-confirm-bar" role="region" aria-label="Confirmar exclusão do espaço" style={{ padding: "7px 8px", fontSize: 11 }}>
+								<div className="orq-confirm-bar" role="region" aria-label="Confirmar exclusão do espaço" style={{ padding: "7px 8px", fontSize: "var(--ui-label)" }}>
 									<span>Excluir espaço e mover seus workspaces?</span>
 									<div className="orq-confirm-actions">
 										<button
@@ -968,12 +1006,16 @@ export function Sidebar({
 				)}
 
 				{spaces.length >= 1 && (
-					<div style={{ display: "flex", alignItems: "center", gap: 2, paddingRight: 6 }}>
+					<div className="spaces-row">
 					<div
 						className="spaces-bar"
-						style={{ flex: 1, minWidth: 0 }}
 						role="tablist"
 						aria-label="Espaços"
+						onWheel={(e) => {
+							if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+								e.currentTarget.scrollLeft += e.deltaY;
+							}
+						}}
 						onKeyDown={(e) =>
 							handleRovingKeyDown(e, '[role="tab"]', {
 								onSelect: (el) => {
@@ -1040,10 +1082,10 @@ export function Sidebar({
 					<button type="button" className="icon-btn" onClick={onCommands} title="Paleta de comandos" aria-label="Abrir paleta de comandos">
 					<Command size={15}/>
 				</button>
-					<div className="hud-menu-anchor">
+					<div className="hud-menu-anchor sidebar-sessions-anchor">
 						<button
 							type="button"
-							className={`icon-btn ${telemetryOpen ? "active" : ""}`}
+							className={`icon-btn sidebar-sessions-btn ${totalLivePtys > 0 ? "has-live" : ""} ${telemetryOpen ? "active" : ""}`}
 							title={`${plural(totalLivePtys, "PTY ativo", "PTYs ativos")} em memória`}
 							aria-label="Uso de recursos e terminais"
 							aria-expanded={telemetryOpen}
@@ -1054,7 +1096,7 @@ export function Sidebar({
 								closeContextMenu(false);
 							}}
 						>
-							<BarChart2 size={15} aria-hidden="true" />
+							<BarChart2 size={14} aria-hidden="true" />
 							<span>{totalLivePtys} {totalLivePtys === 1 ? "sessão ativa" : "sessões ativas"}</span>
 						</button>
 						{telemetryOpen && (

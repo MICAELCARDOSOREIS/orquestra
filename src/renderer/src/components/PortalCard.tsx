@@ -1,3 +1,4 @@
+import { ChoiceField } from "./ChoiceField.tsx";
 import {
 	AlertTriangle,
 	ArrowLeft,
@@ -1022,7 +1023,7 @@ export function PortalCard({
 						<RotateCw size={12} />
 					</button>
 
-					<select
+					<ChoiceField
 						className="portal-ua-select"
 						aria-label="User-Agent do portal"
 						value={resolvedUa.id}
@@ -1039,7 +1040,7 @@ export function PortalCard({
 							</option>
 						))}
 						{resolvedUa.id === "custom" && <option value="custom">Personalizado</option>}
-					</select>
+					</ChoiceField>
 
 					<span
 						className={`portal-viewport-badge ${resolvedUa.isMobile ? "is-mobile" : ""}`}

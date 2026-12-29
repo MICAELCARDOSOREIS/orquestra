@@ -194,7 +194,7 @@ export function DrawTools({
 			>
 				<Minus size={13} aria-hidden="true" />
 			</button>
-			<output style={{ fontSize: 12, minWidth: 32, textAlign: "center" }}>{width} pt</output>
+			<output style={{ fontSize: "var(--ui-label)", minWidth: 32, textAlign: "center" }}>{width} pt</output>
 			<button
 				type="button"
 				className="icon-btn"

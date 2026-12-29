@@ -1,3 +1,4 @@
+import { ChoiceField } from "../../../components/ChoiceField.tsx";
 import {
 	Activity,
 	AlertTriangle,
@@ -907,7 +908,7 @@ export function PresetsModal({
 								<label className="orq-field-label" htmlFor="role-scope-select">
 									Escopo
 								</label>
-								<select
+								<ChoiceField
 									id="role-scope-select"
 									className="orq-select"
 									value={roleScope}
@@ -915,7 +916,7 @@ export function PresetsModal({
 								>
 									<option value="global">Global</option>
 									<option value="workspace">Workspace atual</option>
-								</select>
+								</ChoiceField>
 							</div>
 						</div>
 

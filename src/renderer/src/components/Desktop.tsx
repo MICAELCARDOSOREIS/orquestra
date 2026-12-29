@@ -88,7 +88,7 @@ export function Desktop({ page }: { page: string }) {
 						borderTop: "1px solid var(--border-subtle)",
 					}}
 				>
-					<span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+					<span style={{ fontSize: "var(--ui-label)", color: "var(--text-secondary)" }}>
 						Versões das CLIs locais (<code>git</code>, <code>gh</code>, <code>glab</code>)
 					</span>
 					<button

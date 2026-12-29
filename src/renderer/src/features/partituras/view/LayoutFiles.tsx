@@ -1,3 +1,4 @@
+import { ChoiceField } from "../../../components/ChoiceField.tsx";
 import { ArrowDownToLine, ArrowUpFromLine, Ellipsis, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Partitura } from "../../../../../shared/types.ts";
@@ -98,18 +99,18 @@ export function LayoutFiles({ items, importScope, onImportScopeChange, onImport 
 						{importScope === "global" ? "no escopo global" : "neste workspace"}?
 					</strong>
 					<ul>{pending.names.map((name, i) => <li key={i}>{name}</li>)}</ul>
-					<label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, marginBottom: 6 }}>
+					<label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 15, marginBottom: 6 }}>
 						<span>Escopo:</span>
-						<select
+						<ChoiceField
 							aria-label="Escopo ao importar"
 							className="orq-select"
-							style={{ height: 26, fontSize: 12, padding: "0 8px", flex: 1 }}
+							style={{ minHeight: 40, fontSize: 16, flex: 1 }}
 							value={importScope}
 							onChange={(e) => onImportScopeChange(e.target.value as ImportScope)}
 						>
 							<option value="workspace">Deste workspace</option>
 							<option value="global">Global</option>
-						</select>
+						</ChoiceField>
 					</label>
 					<p>O canvas não será alterado. Nomes repetidos recebem um número.</p>
 					<div className="orq-form-actions">
