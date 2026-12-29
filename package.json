@@ -16,6 +16,7 @@
     "check:architecture": "node scripts/check-architecture.mjs",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test \"test/*.test.ts\" \"src/renderer/src/features/**/tests/*.test.ts\"",
     "smoke:e2e": "node scripts/smoke-e2e.mjs",
+    "test:ui": "node scripts/test-ui.cjs",
     "check": "npm run check:architecture && npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {

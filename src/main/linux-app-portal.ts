@@ -7,13 +7,14 @@
  * - Nunca usa `shell: true` e restringe todas as portas a `127.0.0.1` com token efêmero.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile as execFileCb, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import type {
 	LinuxAppConfig,
 	LinuxAppDependencyStatus,
@@ -21,6 +22,9 @@ import type {
 	LinuxAppSessionInfo,
 	LinuxAppStartResult,
 } from "../shared/types.ts";
+
+const execFile = promisify(execFileCb);
+const CLI_TOOL_TIMEOUT_MS = 10_000;
 
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 720;
@@ -70,6 +74,111 @@ export function detectWayvncKeyboardLayout(
 		return "br";
 	}
 	return undefined;
+}
+
+const WTYPE_MODIFIER_MAP: Record<string, string> = {
+	ctrl: "ctrl",
+	control: "ctrl",
+	alt: "alt",
+	shift: "shift",
+	super: "logo",
+	meta: "logo",
+	logo: "logo",
+};
+
+const WTYPE_KEY_MAP: Record<string, string> = {
+	enter: "Return",
+	return: "Return",
+	esc: "Escape",
+	escape: "Escape",
+	tab: "Tab",
+	space: "space",
+	backspace: "BackSpace",
+	delete: "Delete",
+	del: "Delete",
+	up: "Up",
+	down: "Down",
+	left: "Left",
+	right: "Right",
+	home: "Home",
+	end: "End",
+	pageup: "Prior",
+	pagedown: "Next",
+	f1: "F1",
+	f2: "F2",
+	f3: "F3",
+	f4: "F4",
+	f5: "F5",
+	f6: "F6",
+	f7: "F7",
+	f8: "F8",
+	f9: "F9",
+	f10: "F10",
+	f11: "F11",
+	f12: "F12",
+};
+
+/**
+ * Converte uma especificação de tecla ou atalho (ex.: `enter`, `ctrl+shift+t`)
+ * em argumentos seguros para `wtype`, sem uso de shell.
+ */
+export function buildWtypeKeyArgs(spec: string): string[] {
+	if (typeof spec !== "string" || /[\0\r\n]/.test(spec)) {
+		throw new Error("Especificação de tecla contém caracteres de controle inválidos.");
+	}
+	const trimmed = spec.trim();
+	if (!trimmed) {
+		throw new Error("Informe uma tecla ou atalho válido.");
+	}
+
+	const rawParts = trimmed.split("+").map((part) => part.trim());
+	if (rawParts.some((part) => !part || /\s/.test(part))) {
+		throw new Error(`Especificação de tecla inválida: "${spec}".`);
+	}
+
+	const keyRaw = rawParts[rawParts.length - 1]!;
+	const modRaws = rawParts.slice(0, -1);
+
+	const modifiers: string[] = [];
+	for (const modRaw of modRaws) {
+		const mod = WTYPE_MODIFIER_MAP[modRaw.toLowerCase()];
+		if (!mod) {
+			throw new Error(`Modificador de tecla desconhecido: "${modRaw}".`);
+		}
+		if (!modifiers.includes(mod)) {
+			modifiers.push(mod);
+		}
+	}
+
+	if (modRaws.length === 0 && WTYPE_MODIFIER_MAP[keyRaw.toLowerCase()]) {
+		throw new Error(`Informe uma tecla principal além do modificador "${keyRaw}".`);
+	}
+
+	const mappedKey = WTYPE_KEY_MAP[keyRaw.toLowerCase()] ?? keyRaw;
+	const args: string[] = [];
+	for (const mod of modifiers) {
+		args.push("-M", mod);
+	}
+	args.push("-k", mappedKey);
+	for (let i = modifiers.length - 1; i >= 0; i--) {
+		args.push("-m", modifiers[i]!);
+	}
+	return args;
+}
+
+function formatCliToolError(tool: string, err: unknown): string {
+	const errObj = err as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
+	if (errObj?.code === "ENOENT") {
+		return `Utilitário "${tool}" não encontrado no sistema.`;
+	}
+	if (errObj?.killed) {
+		return `Tempo esgotado ao executar "${tool}".`;
+	}
+	const stderr = typeof errObj?.stderr === "string" ? errObj.stderr.trim() : "";
+	if (stderr) {
+		return `Falha ao executar "${tool}": ${stderr}`;
+	}
+	return err instanceof Error ? err.message : String(err);
 }
 
 export interface StderrCollector {
@@ -706,24 +815,36 @@ export class LinuxAppPortalManager {
 		return Array.from(this.#sessions.values(), (s) => ({ ...s.info }));
 	}
 
+	#getActiveSession(nodeId: string): ManagedLinuxSession | null {
+		const session = this.#sessions.get(nodeId);
+		if (!session || session.info.state !== "running" || !session.info.waylandDisplay) {
+			return null;
+		}
+		return session;
+	}
+
+	#buildToolEnv(session: ManagedLinuxSession): NodeJS.ProcessEnv {
+		return buildHeadlessEnv({
+			baseEnv: process.env,
+			runtimeDir: session.runtimeDir,
+			waylandDisplay: session.info.waylandDisplay,
+			display: session.info.display,
+			renderer: session.info.renderer ?? "gles2",
+			isCompositor: false,
+		});
+	}
+
 	/**
 	 * Dispara o atalho `Super+m` dentro do `labwc` isolado para maximizar a janela ativa.
 	 * `Maximize` é idempotente — seguro repetir após apps lentos (ex.: Spotify/Godot/Blender) terminarem de mapear.
 	 */
 	maximize(nodeId: string): boolean {
-		const session = this.#sessions.get(nodeId);
-		if (!session || session.info.state !== "running" || !session.info.waylandDisplay) return false;
+		const session = this.#getActiveSession(nodeId);
+		if (!session) return false;
 		try {
 			const proc = spawn("wtype", ["-M", "logo", "-k", "m", "-m", "logo"], {
 				stdio: "ignore",
-				env: buildHeadlessEnv({
-					baseEnv: process.env,
-					runtimeDir: session.runtimeDir,
-					waylandDisplay: session.info.waylandDisplay,
-					display: session.info.display,
-					renderer: session.info.renderer ?? "gles2",
-					isCompositor: false,
-				}),
+				env: this.#buildToolEnv(session),
 			});
 			proc.on("error", () => {
 				// wtype opcional
@@ -732,6 +853,115 @@ export class LinuxAppPortalManager {
 			return true;
 		} catch {
 			return false;
+		}
+	}
+
+	/**
+	 * Captura a tela do compositor Wayland isolado usando `grim` sem shell.
+	 */
+	async screenshot(
+		nodeId: string,
+		outPath?: string,
+	): Promise<{ ok: boolean; path?: string; bytes?: number; error?: string }> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+
+		let targetPath: string;
+		if (outPath === undefined) {
+			targetPath = path.join(
+				os.tmpdir(),
+				`orq-app-shot-${crypto.randomBytes(6).toString("hex")}.png`,
+			);
+		} else {
+			if (/[\0\r\n]/.test(outPath) || !outPath.trim()) {
+				return { ok: false, error: "Caminho de saída inválido para a captura de tela." };
+			}
+			targetPath = path.resolve(outPath);
+			try {
+				fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+			} catch (err) {
+				return {
+					ok: false,
+					error: `Não foi possível preparar o diretório da captura: ${err instanceof Error ? err.message : String(err)}`,
+				};
+			}
+		}
+
+		try {
+			await execFile("grim", [targetPath], {
+				timeout: CLI_TOOL_TIMEOUT_MS,
+				env: this.#buildToolEnv(session),
+			});
+			try {
+				fs.chmodSync(targetPath, 0o600);
+			} catch {
+				// melhor esforço
+			}
+			const stat = fs.statSync(targetPath);
+			return { ok: true, path: targetPath, bytes: stat.size };
+		} catch (err) {
+			return { ok: false, error: formatCliToolError("grim", err) };
+		}
+	}
+
+	/**
+	 * Digita texto na sessão Wayland isolada via `wtype -- <text>` sem shell.
+	 */
+	async typeText(nodeId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+		if (typeof text !== "string" || text.length === 0 || text.includes("\0")) {
+			return {
+				ok: false,
+				error: "Informe um texto não vazio e sem caracteres nulos para digitação.",
+			};
+		}
+		try {
+			await execFile("wtype", ["--", text], {
+				timeout: CLI_TOOL_TIMEOUT_MS,
+				env: this.#buildToolEnv(session),
+			});
+			return { ok: true };
+		} catch (err) {
+			return { ok: false, error: formatCliToolError("wtype", err) };
+		}
+	}
+
+	/**
+	 * Envia uma tecla ou atalho validado via `wtype` para a sessão Wayland isolada.
+	 */
+	async sendKey(nodeId: string, key: string): Promise<{ ok: boolean; error?: string }> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+		let args: string[];
+		try {
+			args = buildWtypeKeyArgs(key);
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+		try {
+			await execFile("wtype", args, {
+				timeout: CLI_TOOL_TIMEOUT_MS,
+				env: this.#buildToolEnv(session),
+			});
+			return { ok: true };
+		} catch (err) {
+			return { ok: false, error: formatCliToolError("wtype", err) };
 		}
 	}
 

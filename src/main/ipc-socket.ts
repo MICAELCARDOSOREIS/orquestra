@@ -72,6 +72,7 @@ import {
 	getFloorPrChecks,
 	landFloorWorktree,
 } from "./git-floors.ts";
+import type { LinuxAppPortalManager } from "./linux-app-portal.ts";
 import type { PtyManager } from "./pty-manager.ts";
 import { computeNextFireAt, parseHumanDuration, type RoutineScheduler } from "./routines.ts";
 import { createGroundFloor } from "./store.ts";
@@ -267,6 +268,18 @@ export interface IpcSocketServerDeps {
 	setProxyAuth?: (partition: string, username: string, password: string) => void;
 	clearProxyAuth?: (partition: string) => void;
 	routineScheduler?: Pick<RoutineScheduler, "runNow">;
+	linuxAppManager?: Pick<
+		LinuxAppPortalManager,
+		| "check"
+		| "start"
+		| "stop"
+		| "maximize"
+		| "getStatus"
+		| "list"
+		| "screenshot"
+		| "typeText"
+		| "sendKey"
+	>;
 	notify?: (title: string, body: string) => void | Promise<void>;
 	floorNotifyHandledByPreferences?: () => boolean;
 	androidOptions?: AndroidPortalOptions;
@@ -968,6 +981,8 @@ export class IpcSocketServer {
 					return await this.#handleNote(id, subaction, params, callerNodeId);
 				case "portal":
 					return await this.#handlePortal(id, subaction, params, callerNodeId);
+				case "app":
+					return await this.#handleLinuxApp(id, subaction, params, callerNodeId);
 				case "space":
 					return await this.#handleSpace(id, subaction, params);
 				case "workspace":
@@ -990,6 +1005,192 @@ export class IpcSocketServer {
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			return { id, ok: false, error: message };
+		}
+	}
+
+	async #handleLinuxApp(
+		id: string | undefined,
+		subaction: string | undefined,
+		params: Record<string, unknown>,
+		callerNodeId?: string,
+	): Promise<IpcResponse> {
+		const mgr = this.#deps.linuxAppManager;
+		if (!mgr) {
+			return { id, ok: false, error: "Portal de apps Linux indisponível nesta instância." };
+		}
+		const sub = (subaction ?? "list").toLowerCase();
+
+		if (sub === "check") {
+			return { id, ok: true, data: mgr.check() };
+		}
+
+		const state = await this.#deps.getState();
+		const workspaceRef = asString(params.workspaceId) ?? asString(params.workspace);
+
+		if (sub === "list") {
+			const ws = workspaceRef ? resolveWorkspace(state, workspaceRef, callerNodeId) : undefined;
+			const activeSessions = new Map(mgr.list().map((s) => [s.nodeId, s]));
+			const pools = ws ? [ws] : state.workspaces;
+			const apps = pools.flatMap((w) =>
+				w.nodes
+					.filter((n): n is PortalNode => n.kind === "portal" && Boolean(n.linuxApp))
+					.map((n) => ({
+						nodeId: n.id,
+						name: n.name,
+						workspaceId: w.id,
+						workspaceName: w.name,
+						command: n.linuxApp!.command,
+						status: activeSessions.get(n.id) ?? null,
+					})),
+			);
+			return { id, ok: true, data: { apps, running: mgr.list() } };
+		}
+
+		const resolveAppPortal = (targetRef: string | undefined) => {
+			if (!targetRef) return null;
+			const ws = resolveWorkspace(state, workspaceRef, callerNodeId);
+			const pools = ws
+				? [ws, ...state.workspaces.filter((w) => w.id !== ws.id)]
+				: state.workspaces;
+			for (const w of pools) {
+				const found = w.nodes.find(
+					(n): n is PortalNode =>
+						n.kind === "portal" &&
+						Boolean(n.linuxApp) &&
+						(n.id === targetRef || n.name.toLowerCase() === targetRef.toLowerCase()),
+				);
+				if (found) return { workspace: w, node: found };
+			}
+			return null;
+		};
+
+		if (sub === "start") {
+			const rawCommand = asRawString(params.command)?.trim();
+			const targetRef = asString(params.target);
+			const existing = targetRef ? resolveAppPortal(targetRef) : null;
+			if (!rawCommand && !existing) {
+				return {
+					id,
+					ok: false,
+					error: "Informe o comando para iniciar (ex.: `orquestra app start spotify`).",
+				};
+			}
+			const width = Math.max(
+				320,
+				Math.min(3840, Math.round(asNumber(params.width) ?? existing?.node.linuxApp?.width ?? 1280)),
+			);
+			const height = Math.max(
+				240,
+				Math.min(2160, Math.round(asNumber(params.height) ?? existing?.node.linuxApp?.height ?? 720)),
+			);
+			let nodeId: string;
+			let name: string;
+			const command = rawCommand ?? existing!.node.linuxApp!.command;
+			const config = { command, width, height };
+
+			if (existing) {
+				nodeId = existing.node.id;
+				name = asString(params.name) ?? existing.node.name;
+				await this.#commitMutation((draft) => {
+					const ws = draft.workspaces.find((w) => w.id === existing.workspace.id);
+					const node = ws?.nodes.find((n): n is PortalNode => n.id === nodeId && n.kind === "portal");
+					if (node) {
+						node.name = name;
+						node.unloaded = false;
+						node.linuxApp = config;
+					}
+				});
+			} else {
+				const ws = resolveWorkspace(state, workspaceRef, callerNodeId);
+				if (!ws) return { id, ok: false, error: "Workspace não encontrado." };
+				nodeId = makeId("portal");
+				name = asString(params.name) ?? command.split(/\s+/)[0] ?? "App Linux";
+				const pos = findFreePosition(
+					ws.nodes.filter((n) => !n.floorId || n.floorId === ws.activeFloorId),
+					DEFAULT_PORTAL_WIDTH,
+					DEFAULT_PORTAL_HEIGHT,
+					ws.viewport,
+					1280,
+					720,
+				);
+				const maxZ = ws.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
+				await this.#commitMutation((draft) => {
+					const targetWs = draft.workspaces.find((w) => w.id === ws.id);
+					if (!targetWs) return;
+					targetWs.nodes.push({
+						id: nodeId,
+						kind: "portal",
+						floorId: targetWs.activeFloorId,
+						name,
+						url: "about:blank",
+						partition: `persist:orquestra-portal-${nodeId}`,
+						linuxApp: config,
+						x: pos.x,
+						y: pos.y,
+						width: DEFAULT_PORTAL_WIDTH,
+						height: DEFAULT_PORTAL_HEIGHT,
+						zIndex: maxZ + 1,
+						accent: "#a78bfa",
+					});
+				});
+			}
+
+			const result = await mgr.start(nodeId, config);
+			return result.ok
+				? { id, ok: true, data: { nodeId, name, session: result.session } }
+				: { id, ok: false, error: result.error ?? "Falha ao iniciar app Linux." };
+		}
+
+		const targetRef = asString(params.target);
+		const resolved = resolveAppPortal(targetRef);
+		const nodeId = resolved?.node.id ?? targetRef;
+		if (!nodeId) {
+			return { id, ok: false, error: "Informe o nome ou ID do card de app Linux." };
+		}
+
+		switch (sub) {
+			case "stop": {
+				const stopped = await mgr.stop(nodeId);
+				return { id, ok: true, data: { nodeId, stopped } };
+			}
+			case "maximize": {
+				const ok = mgr.maximize(nodeId);
+				return ok
+					? { id, ok: true, data: { nodeId, maximized: true } }
+					: { id, ok: false, error: "Sessão Linux não está em execução." };
+			}
+			case "status": {
+				return { id, ok: true, data: mgr.getStatus(nodeId) };
+			}
+			case "screenshot": {
+				const outPath = asString(params.out);
+				const shot = await mgr.screenshot(nodeId, outPath);
+				return shot.ok
+					? { id, ok: true, data: shot }
+					: { id, ok: false, error: shot.error ?? "Falha ao capturar tela." };
+			}
+			case "type": {
+				const text = asRawString(params.text);
+				if (!text) return { id, ok: false, error: "Informe o texto para digitar." };
+				const res = await mgr.typeText(nodeId, text);
+				return res.ok
+					? { id, ok: true, data: { nodeId, typed: true } }
+					: { id, ok: false, error: res.error ?? "Falha ao digitar texto." };
+			}
+			case "key": {
+				const key = asString(params.key);
+				if (!key) return { id, ok: false, error: "Informe a tecla (ex.: enter, esc, ctrl+l)." };
+				const res = await mgr.sendKey(nodeId, key);
+				return res.ok
+					? { id, ok: true, data: { nodeId, key } }
+					: { id, ok: false, error: res.error ?? "Falha ao enviar tecla." };
+			}
+			default:
+				return {
+					id,
+					ok: false,
+					error: `Subação 'app ${sub}' desconhecida. Use: check, list, start, stop, status, maximize, screenshot, type ou key.`,
+				};
 		}
 	}
 

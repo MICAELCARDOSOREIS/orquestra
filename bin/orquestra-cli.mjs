@@ -100,6 +100,13 @@ Comandos disponíveis:
           check|uncheck|text|html|evaluate|wait|screenshot|back|forward|reload|info|resize|ua|logs-start|logs> <alvo> [args...]
       Gerencia portais web, emuladores Android (adb) e automação integrada via browser.
 
+  app check | list | status <alvo>
+  app start [--name <nome>] [--width <n>] [--height <n>] [--] <comando...>
+  app stop <alvo> | maximize <alvo>
+  app screenshot <alvo> [--out <arquivo.png>]
+  app type <alvo> [--] <texto> | key <alvo> <tecla>
+      Lança e controla apps Linux embutidos (Wayland/Xwayland isolado via labwc/wayvnc/grim/wtype).
+
   space list | test <alvo>
   space create <nome> [--color <cor>] [--icon <icone>]
                [--ssh <host> [--port <n>] [--key <arq>] | --docker <cont> | --podman <cont> | --tmux <pref> | --sandbox <img:tag>] [--dir <caminho>]
@@ -168,6 +175,7 @@ Comandos disponíveis:
 
 const COMMAND_HELP = {
 	list: `Uso: orquestra list [--floor <id>] [--workspace <ref>] [--json]\nLista você, cards conectados (incluindo membros de band), árvore de notas e conexões.`,
+	app: `Uso:\n  orquestra app check | list | status <alvo>\n  orquestra app start [--name <nome>] [--width <n>] [--height <n>] [--] <comando...>\n  orquestra app stop <alvo> | maximize <alvo>\n  orquestra app screenshot <alvo> [--out <arquivo.png>]\n  orquestra app type <alvo> [--] <texto>\n  orquestra app key <alvo> <tecla>\nUse \`--\` antes do comando quando ele tiver flags próprias (ex.: \`orquestra app start --name ok -- zenity --info --text="OK"\`).`,
 	ask: `Uso:\n  orquestra ask <alvo> <prompt> [--raw] [--no-wait] [--timeout <ms>]\n  orquestra ask --batch '{"A": "prompt", "B": "prompt"}' [--timeout <ms>]\nEnvia prompt a terminais conectados (suporta "Nome @ Workspace" e "Nome @ Space > Workspace").\nO timeout do socket acompanha automaticamente --timeout + margem.`,
 	check: `Uso: orquestra check <alvo> [--lines <n>] [--json]\nLê a saída atual do terminal alvo sem enviar entrada.`,
 	say: `Uso:\n  orquestra say [mensagem] [--thread <cor>] [--progress] [--file [caminho]] [--attach <arquivo>...]\n  orquestra say --question <texto> --option <A> [--detail <nota>] [--recommended] --option <B>\n  cat resposta.md | orquestra say\nEnvia mensagem no chat do terminal. --file limitado a 256 KB; --question exige ao menos 2 --option.`,
@@ -282,6 +290,7 @@ const VALUE_FLAGS = new Set([
 	"--commands",
 	"--note-text",
 	"--chat-history",
+	"--out",
 ]);
 
 const OPTIONAL_TOGGLE_FLAGS = new Set(["--maestro", "--chat", "--quick-start"]);
@@ -297,6 +306,10 @@ function parseArgv(argv) {
 
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
+		if (arg === "--") {
+			positionals.push(...argv.slice(i + 1));
+			break;
+		}
 		if (arg === "--weekly") {
 			const next = argv[++i] ?? "";
 			const atIdx = next.indexOf("@");
@@ -722,6 +735,65 @@ function buildRequest(positionals, flags) {
 							}
 						: {}),
 				},
+			};
+		}
+
+		case "app": {
+			if (sub === "check" || sub === "list") {
+				return { action: "app", subaction: sub, params: baseParams };
+			}
+			if (sub === "start") {
+				const command = rest.join(" ").trim();
+				return {
+					action: "app",
+					subaction: "start",
+					params: {
+						...baseParams,
+						...(command ? { command } : {}),
+						...(typeof flags.name === "string" ? { name: flags.name } : {}),
+						...(typeof flags.target === "string" ? { target: flags.target } : {}),
+						...(toNum(flags.width) !== undefined ? { width: toNum(flags.width) } : {}),
+						...(toNum(flags.height) !== undefined ? { height: toNum(flags.height) } : {}),
+					},
+				};
+			}
+			if (sub === "screenshot") {
+				return {
+					action: "app",
+					subaction: "screenshot",
+					params: {
+						...baseParams,
+						target: rest[0],
+						...(typeof flags.out === "string" ? { out: flags.out } : {}),
+					},
+				};
+			}
+			if (sub === "type") {
+				return {
+					action: "app",
+					subaction: "type",
+					params: {
+						...baseParams,
+						target: rest[0],
+						text: rest.slice(1).join(" "),
+					},
+				};
+			}
+			if (sub === "key") {
+				return {
+					action: "app",
+					subaction: "key",
+					params: {
+						...baseParams,
+						target: rest[0],
+						key: rest[1],
+					},
+				};
+			}
+			return {
+				action: "app",
+				subaction: sub ?? "list",
+				params: { ...baseParams, ...(rest[0] ? { target: rest[0] } : {}) },
 			};
 		}
 

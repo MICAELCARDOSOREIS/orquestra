@@ -704,6 +704,7 @@ void app.whenReady().then(async () => {
 		mutateState: (fn) => mutateState(fn, true),
 		ptyManager,
 		routineScheduler,
+		linuxAppManager,
 		notify: sendNotification,
 		floorNotifyHandledByPreferences: () => system.notifiesFloors,
 		ensurePtyStarted,
