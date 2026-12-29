@@ -47,6 +47,8 @@ const errors = [];
 			if (process.env.ORQUESTRA_CAPTURAS)
 				await p.screenshot({ path: path.join(process.env.ORQUESTRA_CAPTURAS, "orq-" + name + ".png") });
 		};
+		await p.locator('.cli-welcome input[value="shell"]').check();
+		await p.locator('.cli-welcome button[type="submit"]').click();
 		await p.waitForSelector(".canvas-stage");
 		await p.locator(".xterm").first().waitFor();
 		await snap("principal");
@@ -128,6 +130,19 @@ const errors = [];
 		]) {
 			await choose(name);
 			if (["Agentes", "Git", "Dispositivos"].includes(name)) await snap(name);
+			if (name === "Agentes") {
+				const cli = p.locator(".primary-cli-setting select");
+				await cli.click();
+				await p.locator(".choice-list:popover-open").waitFor();
+				await cli.press("Home");
+				await cli.press("Escape");
+				await p.locator(".choice-list:popover-open").waitFor({state:"hidden"});
+				assert.equal(await cli.inputValue(), "shell");
+				await cli.press("Space");
+				await cli.press("End");
+				await cli.press("Enter");
+				assert.equal(await cli.inputValue(), "shell");
+			}
 			if (["Git", "Ambientes"].includes(name)) {
 				await p.getByText("Verificar agora", { exact: true }).click();
 				await p.waitForTimeout(400);
@@ -178,9 +193,18 @@ const errors = [];
 		await p.getByLabel("Árvore de processos do PTY").first().waitFor();
 		await p.keyboard.press("Escape");
 		console.log("controles OK");
-		await click("Novo Terminal");
+		await p.getByRole("button", { name: "Novo Terminal", exact: true }).first().press("Enter");
 		await snap("inicio");
-		console.log(await p.locator(".hud-submenu").innerText());
+		await p.waitForSelector("#terminal-name:focus");
+		await p.locator(".nt-tabs").getByText("Agente").click();
+		const profiles = p.locator(".nt-profiles");
+		for (const id of ["antigravity", "shell", "claude", "codex", "opencode"]) {
+			await profiles.locator(`input[value="${id}"]`).waitFor();
+		}
+		await profiles.locator('input[value="codex"]').check();
+		await snap("perfis");
+		await p.locator(".nt-tabs").getByText("Detalhes").click();
+		assert.equal(await p.locator("#new-terminal input").nth(1).inputValue(), "codex");
 		await p.keyboard.press("Escape");
 		await click("Novo Portal");
 		await p.getByText("Dispositivos Android").click();
@@ -207,7 +231,9 @@ const errors = [];
 		console.log("portais OK");
 		console.log("nota");
 		await click("Nova Nota");
-		await p.getByText("Nota Markdown", { exact: true }).first().click();
+		await p.waitForSelector(".canvas-stage.place-card-mode");
+		const noteStage = await p.locator(".canvas-stage").boundingBox();
+		await p.mouse.click(noteStage.x + noteStage.width / 2, noteStage.y + noteStage.height / 2);
 		await p.locator(".canvas-card").first().waitFor();
 		const note = p.locator(".note-textarea").last();
 		await note.fill("Plano de trabalho");
@@ -311,14 +337,21 @@ const errors = [];
 		await actions.click();
 		await snap("side");
 		await p.keyboard.press("Escape");
+		const stageBounds = await p.locator(".canvas-stage").boundingBox();
 		await click("Novo Terminal");
-		await p
-			.locator(".hud-submenu-item:visible")
-			.filter({ hasText: /Terminal|Shell/i })
-			.first()
-			.click();
+		await p.waitForSelector(".canvas-stage.place-card-mode");
+		await p.mouse.move(stageBounds.x + 85, stageBounds.y + 140);
+		await p.mouse.down();
+		await p.mouse.move(stageBounds.x + 565, stageBounds.y + 450, { steps: 8 });
+		await p.waitForSelector(".terminal-preview");
+		await p.mouse.up();
+		await p.locator("#terminal-name").fill("Teste local");
+		await p.locator('#new-terminal [role=switch]').first().click();
+		await p.locator('button[form="new-terminal"]').click();
+		await p.getByText("Teste local", {exact:true}).first().waitFor();
 		await p.keyboard.press("Control+Shift+f");
-		await p.getByLabel("Mais ações do terminal").first().click();
+		await click("Localizar cartão");
+		await p.locator(".terminal-card.selected").getByLabel("Mais ações do terminal").click();
 		await snap("term");
 		await p.keyboard.press("Escape");
 		await click("Menu novo espaço");

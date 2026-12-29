@@ -47,6 +47,8 @@ async function run() {
 		const snap = async name => {
 			if(process.env.ORQUESTRA_CAPTURAS) await p.screenshot({path:path.join(process.env.ORQUESTRA_CAPTURAS,"orq-"+name+".png")});
 		};
+		await p.locator('.cli-welcome input[value="shell"]').check();
+		await p.locator('.cli-welcome button[type="submit"]').click();
 		await p.locator(".xterm").first().waitFor();
 		await app.evaluate(({dialog}, {source,dir})=>{
 			dialog.showOpenDialog = async (...args) => ({
@@ -61,6 +63,7 @@ async function run() {
 		await button("Editar card");
 		await snap("menu-nota");
 		await text("Mover arquivo para…");
+		await p.getByText("Vínculo do arquivo atualizado.", {exact:true}).first().waitFor();
 		await p.waitForFunction(async dest => (await window.orquestra.loadState()).workspaces.some(w=>w.nodes.some(n=>n.linkedFilePath===dest)),destination);
 		assert.equal(fs.existsSync(source),false);
 		assert.equal(fs.readFileSync(destination,"utf8"),"Nota de teste");
@@ -87,7 +90,11 @@ async function run() {
 		await p.locator(".md-h1").waitFor();
 		await button("Editar card");
 		await text("Ajustar ao conteúdo");
-		await p.waitForFunction(()=>document.querySelector(".paper-note")?.clientHeight < 420);
+		// A altura depende da fonte e do zoom. O ajuste deve mostrar todo o Markdown.
+		await p.waitForFunction(() => {
+			const body = document.querySelector(".paper-note .note-markdown-preview");
+			return body && body.scrollHeight <= body.clientHeight + 1;
+		});
 		assert.equal(await p.locator(".paper-note").first().evaluate(n=>n.clientWidth),560);
 		await snap("nota-100");
 		const heading = await p.locator(".md-h2").first().boundingBox();
