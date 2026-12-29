@@ -1,5 +1,6 @@
 import {
 	Copy,
+	Maximize2,
 	Pause,
 	Play,
 	RotateCw,
@@ -329,6 +330,18 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 						>
 							<Play size={12} aria-hidden="true" />
 							<span>Iniciar</span>
+						</button>
+					)}
+
+					{viewState === "running" && (
+						<button
+							type="button"
+							className="linux-app-btn icon"
+							onClick={() => void window.orquestra.linuxAppMaximize(nodeId)}
+							title="Maximizar janela do app dentro da tela"
+							aria-label="Maximizar janela do app"
+						>
+							<Maximize2 size={12} aria-hidden="true" />
 						</button>
 					)}
 

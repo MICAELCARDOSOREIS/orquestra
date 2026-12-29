@@ -61,6 +61,7 @@ const api: OrquestraApi = {
 	linuxAppCheck: () => ipcRenderer.invoke("linux-app:check"),
 	linuxAppStart: (nodeId, config) => ipcRenderer.invoke("linux-app:start", { nodeId, config }),
 	linuxAppStop: (nodeId) => ipcRenderer.invoke("linux-app:stop", nodeId),
+	linuxAppMaximize: (nodeId) => ipcRenderer.invoke("linux-app:maximize", nodeId),
 	linuxAppStatus: (nodeId) => ipcRenderer.invoke("linux-app:status", nodeId),
 	linuxAppList: () => ipcRenderer.invoke("linux-app:list"),
 	testRemoteSpace: (remote) => ipcRenderer.invoke("space:test-remote", remote),

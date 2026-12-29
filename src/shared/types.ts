@@ -575,6 +575,7 @@ export interface OrquestraApi {
 	linuxAppCheck(): Promise<LinuxAppDependencyStatus>;
 	linuxAppStart(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult>;
 	linuxAppStop(nodeId: string): Promise<boolean>;
+	linuxAppMaximize(nodeId: string): Promise<boolean>;
 	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
 	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
 	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;

@@ -492,6 +492,7 @@ interface ManagedLinuxSession {
 	vnc?: ChildProcess;
 	app?: ChildProcess;
 	bridge?: WsTcpBridge;
+	maximizeTimers: NodeJS.Timeout[];
 }
 
 export class LinuxAppPortalManager {
@@ -508,6 +509,35 @@ export class LinuxAppPortalManager {
 
 	list(): LinuxAppSessionInfo[] {
 		return Array.from(this.#sessions.values(), (s) => ({ ...s.info }));
+	}
+
+	/**
+	 * Dispara o atalho `Super+m` dentro do `labwc` isolado para maximizar a janela ativa.
+	 * `Maximize` é idempotente — seguro repetir após apps lentos (ex.: Spotify/Godot/Blender) terminarem de mapear.
+	 */
+	maximize(nodeId: string): boolean {
+		const session = this.#sessions.get(nodeId);
+		if (!session || session.info.state !== "running" || !session.info.waylandDisplay) return false;
+		try {
+			const proc = spawn("wtype", ["-M", "logo", "-k", "m", "-m", "logo"], {
+				stdio: "ignore",
+				env: buildHeadlessEnv({
+					baseEnv: process.env,
+					runtimeDir: session.runtimeDir,
+					waylandDisplay: session.info.waylandDisplay,
+					display: session.info.display,
+					renderer: session.info.renderer ?? "gles2",
+					isCompositor: false,
+				}),
+			});
+			proc.on("error", () => {
+				// wtype opcional
+			});
+			proc.unref();
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	async start(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult> {
@@ -540,6 +570,7 @@ export class LinuxAppPortalManager {
 		const renderer: "gles2" | "pixman" = deps.gpu ? "gles2" : "pixman";
 		const session: ManagedLinuxSession = {
 			runtimeDir,
+			maximizeTimers: [],
 			info: {
 				nodeId,
 				state: "running",
@@ -561,13 +592,16 @@ export class LinuxAppPortalManager {
 <labwc_config>
   <core><decoration>client</decoration><gap>0</gap></core>
   <placement><policy>center</policy></placement>
+  <keyboard>
+    <default />
+    <keybind key="W-m">
+      <action name="UnMaximize" />
+      <action name="Maximize" />
+    </keybind>
+    <keybind key="W-f"><action name="ToggleFullscreen" /></keybind>
+  </keyboard>
   <windowRules>
     <windowRule identifier="*" type="normal" serverDecoration="no" />
-    <windowRule identifier="*" type="normal" matchOnce="false">
-      <action name="MoveTo" x="0" y="0" />
-      <action name="ResizeTo" width="${width}" height="${height}" />
-      <action name="ToggleFullscreen" />
-    </windowRule>
   </windowRules>
 </labwc_config>\n`,
 				{ mode: 0o600 },
@@ -640,6 +674,18 @@ export class LinuxAppPortalManager {
 			session.info.pid = appProc.pid;
 			session.info.wsUrl = bridge.url;
 
+			// Apps CEF/Wayland lentos (ex.: Spotify, Blender, Godot) ignoram Maximize no mapa inicial.
+			// Reenvia Super+m (idempotente) após estabilizarem na tela.
+			for (const delay of [1500, 3800, 6500]) {
+				const timer = setTimeout(() => {
+					if (this.#sessions.get(nodeId) === session && session.info.state === "running") {
+						this.maximize(nodeId);
+					}
+				}, delay);
+				timer.unref();
+				session.maximizeTimers.push(timer);
+			}
+
 			appProc.once("error", (err) => {
 				if (this.#sessions.get(nodeId) !== session) return;
 				session.info.state = "error";
@@ -671,6 +717,8 @@ export class LinuxAppPortalManager {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return false;
 		this.#sessions.delete(nodeId);
+		for (const timer of session.maximizeTimers) clearTimeout(timer);
+		session.maximizeTimers.length = 0;
 		killProcessGroup(session.app);
 		killProcessGroup(session.vnc);
 		killProcessGroup(session.compositor);

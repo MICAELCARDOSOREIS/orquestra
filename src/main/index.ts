@@ -1082,6 +1082,11 @@ void app.whenReady().then(async () => {
 		if (typeof nodeId !== "string" || !nodeId.trim()) return false;
 		return linuxAppManager.stop(nodeId);
 	});
+	ipcMain.handle("linux-app:maximize", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) return false;
+		return linuxAppManager.maximize(nodeId);
+	});
 	ipcMain.handle("linux-app:status", (ev, nodeId: string) => {
 		assertAuthorizedSender(ev);
 		if (typeof nodeId !== "string" || !nodeId.trim()) return null;
