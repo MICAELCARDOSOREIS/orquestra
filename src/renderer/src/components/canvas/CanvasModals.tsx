@@ -1,0 +1,604 @@
+import { useState } from "react";
+import {
+	AppWindow,
+	Check,
+	Globe,
+	Smartphone,
+	Sparkles,
+	Terminal as TerminalIcon,
+} from "lucide-react";
+import type {
+	CanvasNode,
+	LinuxAppConfig,
+	LinuxAppDependencyStatus,
+	TerminalNode,
+	TerminalOptions,
+	TerminalPreset,
+} from "../../../../shared/types.ts";
+import { ModalDialog } from "../ModalDialog.tsx";
+import { plural } from "../../shared/ui-format.ts";
+import { renderPresetIcon } from "./canvas-helpers.tsx";
+
+interface LinuxAppModalProps {
+	open: boolean;
+	linuxAppCmd: string;
+	linuxAppName: string;
+	linuxAppDeps: LinuxAppDependencyStatus | null;
+	stageSize: { width: number; height: number };
+	onChangeCmd: (cmd: string) => void;
+	onChangeName: (name: string) => void;
+	onClose: () => void;
+	onAddPortal: (
+		url: string,
+		container: { width: number; height: number },
+		mode?: "mobile" | "android" | "linux",
+		simulatorId?: string,
+		linuxApp?: LinuxAppConfig,
+		portalName?: string,
+	) => void;
+}
+
+export function LinuxAppModal({
+	open,
+	linuxAppCmd,
+	linuxAppName,
+	linuxAppDeps,
+	stageSize,
+	onChangeCmd,
+	onChangeName,
+	onClose,
+	onAddPortal,
+}: LinuxAppModalProps) {
+	return (
+		<ModalDialog
+			open={open}
+			size="md"
+			title="Abrir app Linux dentro do Orquestra"
+			ariaLabel="Abrir app Linux embutido"
+			closeLabel="Fechar app Linux"
+			icon={<AppWindow size={17} />}
+			onRequestClose={onClose}
+			onClose={onClose}
+			autoFocusSelector="#linux-app-cmd-modal"
+		>
+			<form
+				className="orq-form-card"
+				onSubmit={(e) => {
+					e.preventDefault();
+					const cmd = linuxAppCmd.trim();
+					if (!cmd) return;
+					const presetMatch = linuxAppDeps?.presets.find((p) => p.command === cmd);
+					onAddPortal(
+						"about:blank",
+						stageSize,
+						"linux",
+						undefined,
+						{
+							command: cmd,
+							preset: presetMatch?.label,
+							width: 1280,
+							height: 720,
+						},
+						linuxAppName.trim() || presetMatch?.label || cmd.split(/\s+/)[0],
+					);
+					onChangeName("");
+					onClose();
+				}}
+			>
+				{linuxAppDeps && !linuxAppDeps.ok && (
+					<div className="orq-alert orq-alert-warning" role="status">
+						<span className="orq-alert-text">
+							Para abrir apps sem janela externa no Niri, instale:{" "}
+							<code>{linuxAppDeps.installCommand ?? "sudo pacman -S labwc wayvnc"}</code>
+						</span>
+					</div>
+				)}
+				{linuxAppDeps && linuxAppDeps.presets.length > 0 && (
+					<div className="orq-field">
+						<span className="orq-field-label">Atalhos rápidos</span>
+						<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+							{linuxAppDeps.presets.map((preset) => (
+								<button
+									key={preset.id}
+									type="button"
+									className={`btn ${linuxAppCmd === preset.command ? "accent" : ""}`}
+									onClick={() => {
+										onChangeCmd(preset.command);
+										onChangeName(preset.label);
+									}}
+									title={
+										preset.installed
+											? `Detectado: ${preset.command}`
+											: `Não encontrado no PATH (${preset.command})`
+									}
+								>
+									{preset.label}
+									{!preset.installed ? " · não instalado" : ""}
+								</button>
+							))}
+						</div>
+					</div>
+				)}
+				<div className="orq-field">
+					<label className="orq-field-label" htmlFor="linux-app-cmd-modal">
+						Comando ou aplicativo
+					</label>
+					<input
+						id="linux-app-cmd-modal"
+						type="text"
+						className="orq-input orq-input-mono"
+						spellCheck={false}
+						placeholder="spotify, blender, godot, firefox…"
+						value={linuxAppCmd}
+						data-autofocus
+						onChange={(e) => onChangeCmd(e.target.value)}
+					/>
+					<span className="orq-field-hint">
+						Abre em sessão Wayland/Xwayland isolada (sem janela externa no Niri), mantendo o áudio
+						no sistema.
+					</span>
+				</div>
+				<div className="orq-field">
+					<label className="orq-field-label" htmlFor="linux-app-name-modal">
+						Nome do card (opcional)
+					</label>
+					<input
+						id="linux-app-name-modal"
+						type="text"
+						className="orq-input"
+						placeholder="Ex.: Spotify, Blender cena 1…"
+						value={linuxAppName}
+						onChange={(e) => onChangeName(e.target.value)}
+					/>
+				</div>
+				<div className="orq-form-actions">
+					<button type="button" className="btn" onClick={onClose}>
+						Cancelar
+					</button>
+					<button type="submit" className="btn accent" disabled={!linuxAppCmd.trim()}>
+						Abrir dentro do Orquestra
+					</button>
+				</div>
+			</form>
+		</ModalDialog>
+	);
+}
+
+interface PortalWebModalProps {
+	open: boolean;
+	mobilePortal: boolean;
+	portalUrl: string;
+	stageSize: { width: number; height: number };
+	onChangeUrl: (url: string) => void;
+	onClose: () => void;
+	onAddPortal: (
+		url: string,
+		container: { width: number; height: number },
+		mode?: "mobile" | "android" | "linux",
+	) => void;
+}
+
+export function PortalWebModal({
+	open,
+	mobilePortal,
+	portalUrl,
+	stageSize,
+	onChangeUrl,
+	onClose,
+	onAddPortal,
+}: PortalWebModalProps) {
+	return (
+		<ModalDialog
+			open={open}
+			size="sm"
+			title={mobilePortal ? "Portal móvel · 390 × 844" : "Abrir portal web"}
+			ariaLabel="Novo portal web"
+			closeLabel="Fechar novo portal"
+			icon={mobilePortal ? <Smartphone size={17} /> : <Globe size={17} />}
+			onRequestClose={onClose}
+			onClose={onClose}
+			autoFocusSelector="#portal-url-modal"
+		>
+			<form
+				className="orq-form-card"
+				onSubmit={(e) => {
+					e.preventDefault();
+					onAddPortal(
+						portalUrl.trim() || "https://example.com",
+						stageSize,
+						mobilePortal ? "mobile" : undefined,
+					);
+					onClose();
+				}}
+			>
+				<div className="orq-field">
+					<label className="orq-field-label" htmlFor="portal-url-modal">
+						URL
+					</label>
+					<input
+						id="portal-url-modal"
+						name="portalUrl"
+						type="text"
+						inputMode="url"
+						className="orq-input orq-input-mono"
+						spellCheck={false}
+						placeholder="http://localhost:3000 ou https://..."
+						value={portalUrl}
+						data-autofocus
+						onChange={(e) => onChangeUrl(e.target.value)}
+					/>
+				</div>
+				<div className="orq-form-actions">
+					<button type="button" className="btn" onClick={onClose}>
+						Cancelar
+					</button>
+					<button type="submit" className="btn accent">
+						Abrir portal
+					</button>
+				</div>
+			</form>
+		</ModalDialog>
+	);
+}
+
+interface ConfirmCloseCardModalProps {
+	node: CanvasNode | null;
+	onCancel: () => void;
+	onConfirm: (id: string) => void;
+}
+
+export function ConfirmCloseCardModal({
+	node,
+	onCancel,
+	onConfirm,
+}: ConfirmCloseCardModalProps) {
+	return (
+		<ModalDialog
+			open={Boolean(node)}
+			size="sm"
+			title={node ? `Fechar “${node.name}”?` : ""}
+			ariaLabel="Confirmar remoção do card"
+			closeLabel="Cancelar remoção"
+			onRequestClose={onCancel}
+			onClose={onCancel}
+			autoFocusSelector="button[data-cancel-close]"
+		>
+			{node && (
+				<>
+					<p style={{ color: "var(--text-secondary)", margin: 0, lineHeight: 1.55 }}>
+						{node.kind === "terminal"
+							? "A sessão PTY deste terminal será encerrada imediatamente."
+							: "Este portal será fechado e desconectado dos cabos no canvas."}
+					</p>
+					<div className="orq-form-actions">
+						<button type="button" className="btn" data-cancel-close onClick={onCancel}>
+							Cancelar
+						</button>
+						<button
+							type="button"
+							className="btn danger"
+							onClick={() => onConfirm(node.id)}
+						>
+							Remover card
+						</button>
+					</div>
+				</>
+			)}
+		</ModalDialog>
+	);
+}
+
+interface ConfirmBatchDeleteModalProps {
+	open: boolean;
+	count: number;
+	onCancel: () => void;
+	onConfirm: () => void;
+}
+
+export function ConfirmBatchDeleteModal({
+	open,
+	count,
+	onCancel,
+	onConfirm,
+}: ConfirmBatchDeleteModalProps) {
+	return (
+		<ModalDialog
+			open={open}
+			size="sm"
+			title={`Remover ${plural(count, "card", "cards")}?`}
+			ariaLabel="Confirmar remoção em lote"
+			closeLabel="Cancelar remoção em lote"
+			onRequestClose={onCancel}
+			onClose={onCancel}
+			autoFocusSelector="button[data-cancel-batch]"
+		>
+			<p style={{ color: "var(--text-secondary)", margin: 0, lineHeight: 1.55 }}>
+				Todos os {plural(count, "card selecionado", "cards selecionados")} serão fechados e
+				desconectados. Sessões PTY abertas serão encerradas.
+			</p>
+			<div className="orq-form-actions">
+				<button type="button" className="btn" data-cancel-batch onClick={onCancel}>
+					Cancelar
+				</button>
+				<button type="button" className="btn danger" onClick={onConfirm}>
+					Remover {plural(count, "card", "cards")}
+				</button>
+			</div>
+		</ModalDialog>
+	);
+}
+
+export function NewTerminal({
+	duplicate,
+	primaryCli,
+	presets,
+	directory,
+	remote,
+	close,
+	create,
+}: {
+	duplicate?: TerminalNode;
+	primaryCli?: TerminalPreset;
+	presets: readonly TerminalPreset[];
+	directory: string;
+	remote: boolean;
+	close: () => void;
+	create: (id: string, command: string, options: TerminalOptions) => void;
+}) {
+	const [tab, setTab] = useState("Detalhes");
+	const [name, setName] = useState(duplicate ? duplicate.name + " · cópia" : "");
+	const [command, setCommand] = useState(duplicate?.command ?? primaryCli?.command ?? "");
+	const [cwd, setCwd] = useState(duplicate?.cwd ?? "");
+	const [accent, setAccent] = useState(duplicate?.accent ?? primaryCli?.accent ?? "#60a5fa");
+	const [monitor, setMonitor] = useState(duplicate ? !!duplicate.monitorActivity : true);
+	const [maestro, setMaestro] = useState(duplicate ? !!duplicate.maestro : !!primaryCli?.maestro);
+	const [preset, setPreset] = useState<TerminalPreset | undefined>(
+		duplicate
+			? presets.find((p) => p.id === duplicate.preset && p.command === duplicate.command)
+			: primaryCli,
+	);
+	const [error, setError] = useState("");
+	function choose(item: TerminalPreset) {
+		setPreset(item);
+		setCommand(item.command || "");
+		setAccent(item.accent || "#60a5fa");
+		setMaestro(!!item.maestro);
+	}
+	return (
+		<ModalDialog
+			open
+			icon={<TerminalIcon size={18} />}
+			title="Novo Terminal"
+			onRequestClose={close}
+			onClose={close}
+			autoFocusSelector="#terminal-name"
+			closeLabel="Fechar novo terminal"
+			footer={
+				<>
+					<button type="button" className="btn" onClick={close}>
+						Cancelar
+					</button>
+					<button type="submit" form="new-terminal" className="btn accent">
+						Criar terminal
+					</button>
+				</>
+			}
+		>
+			<form
+				id="new-terminal"
+				onSubmit={(event) => {
+					event.preventDefault();
+					create(preset?.id ?? (command.trim() ? "custom" : "shell"), command.trim(), {
+						...(name.trim() && { name: name.trim() }),
+						cwd: cwd.trim() || undefined,
+						accent,
+						maestro,
+						monitorActivity: monitor,
+						...(duplicate && command === duplicate.command
+							? {
+									terminalFont: duplicate.terminalFont,
+									account: duplicate.account,
+									roleId: duplicate.roleId,
+									chatMode: duplicate.chatMode,
+								}
+							: {}),
+					});
+					close();
+				}}
+			>
+				{tab !== "Agente" && (
+					<div className="nt-presets" role="group" aria-label="Início rápido">
+						{presets
+							.filter((item) => item.quickStart !== false)
+							.map((item) => (
+								<button
+									key={item.id}
+									type="button"
+									aria-pressed={preset?.id === item.id}
+									onClick={() => choose(item)}
+								>
+									{renderPresetIcon(item)}
+									{item.label}
+								</button>
+							))}
+					</div>
+				)}
+				<div className="nt-tabs">
+					{["Detalhes", "Aparência", "Agente"].map((label) => (
+						<button
+							key={label}
+							type="button"
+							aria-pressed={tab === label}
+							onClick={() => setTab(label)}
+						>
+							{label}
+						</button>
+					))}
+				</div>
+				{tab === "Detalhes" && (
+					<>
+						<label>
+							Nome do terminal
+							<input
+								id="terminal-name"
+								className="orq-input"
+								placeholder={preset?.label || "Nome do terminal"}
+								value={name}
+								onChange={(e) => setName(e.target.value)}
+							/>
+						</label>
+						<label>
+							Comando
+							<input
+								className="orq-input"
+								placeholder="Ex. claude, codex ou deixe vazio para o shell"
+								value={command}
+								onChange={(e) => {
+									setCommand(e.target.value);
+									setPreset(undefined);
+								}}
+							/>
+						</label>
+						<div className="nt-row">
+							Executa em <span>{remote ? "Remoto" : "Local"} · padrão do espaço de trabalho</span>
+						</div>
+						<label htmlFor="terminal-dir">Diretório de trabalho</label>
+						<div className="nt-row">
+							<input
+								id="terminal-dir"
+								className="orq-input"
+								placeholder={directory}
+								value={cwd}
+								onChange={(e) => setCwd(e.target.value)}
+							/>
+							{!remote && (
+								<button
+									type="button"
+									className="btn"
+									onClick={async () => {
+										setError("");
+										try {
+											const path = await window.orquestra.pickDirectory(cwd || directory);
+											if (path) setCwd(path);
+										} catch {
+											setError("Não foi possível abrir o seletor de pasta.");
+										}
+									}}
+								>
+									Procurar…
+								</button>
+							)}
+						</div>
+						{error && <span role="alert">{error}</span>}
+						<label className="nt-row">
+							<span>
+								Monitorar atividade<small>Avisa quando a sessão do terminal termina.</small>
+							</span>
+							<input
+								role="switch"
+								type="checkbox"
+								checked={monitor}
+								onChange={(e) => setMonitor(e.target.checked)}
+							/>
+						</label>
+						<label className="nt-row">
+							<span>
+								Maestro<small>Permite reger os demais terminais do canvas.</small>
+							</span>
+							<input
+								role="switch"
+								type="checkbox"
+								checked={maestro}
+								onChange={(e) => setMaestro(e.target.checked)}
+							/>
+						</label>
+					</>
+				)}
+				{tab === "Aparência" && (
+					<>
+						<div className="nt-sample" aria-label="Prévia do terminal">
+							<div>
+								{!command && (!preset || preset.id === "shell") ? (
+									<TerminalIcon size={16} color={accent} />
+								) : (
+									<Sparkles size={16} color={accent} />
+								)}
+								<strong>
+									{name.trim() || preset?.label || command.trim().split(/\s+/)[0] || "Terminal"}
+								</strong>
+								<small>{remote ? "Remoto" : "Local"}</small>
+							</div>
+							<code>
+								<span>{(cwd.trim() || directory).split("/").filter(Boolean).pop() || "/"}</span>
+								<b>❯</b>
+								{command.trim()}
+								<i />
+							</code>
+						</div>
+						<div className="nt-row">
+							<span>Cor de destaque</span>
+							<label className="nt-custom">
+								<i style={{ backgroundColor: accent }} />
+								{accent.toUpperCase()}
+								<input
+									aria-label="Cor personalizada"
+									type="color"
+									value={accent}
+									onChange={(e) => setAccent(e.target.value)}
+								/>
+							</label>
+						</div>
+						<div className="nt-colors" role="group" aria-label="Cores de destaque">
+							{Object.entries({
+								Azul: "#60a5fa",
+								Ciano: "#22d3ee",
+								Verde: "#34d399",
+								Amarelo: "#facc15",
+								Laranja: "#fb923c",
+								Coral: "#fb7185",
+								Rosa: "#f472b6",
+								Violeta: "#a78bfa",
+								Cinza: "#a3a3a3",
+							}).map(([label, color]) => (
+								<button
+									type="button"
+									key={color}
+									title={label}
+									aria-label={label}
+									aria-pressed={accent.toLowerCase() === color}
+									style={{ backgroundColor: color }}
+									onClick={() => setAccent(color)}
+								>
+									{accent.toLowerCase() === color && <Check size={16} strokeWidth={3} />}
+								</button>
+							))}
+						</div>
+					</>
+				)}
+				{tab === "Agente" && (
+					<fieldset className="nt-profiles">
+						<legend>Perfil do terminal</legend>
+						{presets.map((item) => (
+							<label key={item.id}>
+								{renderPresetIcon(item)}
+								<span>
+									<strong>{item.label}</strong>
+									<small>{item.description || item.command || "Shell padrão"}</small>
+								</span>
+								{item.command && <code>{item.command}</code>}
+								<input
+									type="radio"
+									name="terminal-profile"
+									value={item.id}
+									checked={preset?.id === item.id}
+									onChange={() => choose(item)}
+								/>
+							</label>
+						))}
+						<small>A CLI escolhida precisa estar instalada no ambiente de execução.</small>
+					</fieldset>
+				)}
+			</form>
+		</ModalDialog>
+	);
+}

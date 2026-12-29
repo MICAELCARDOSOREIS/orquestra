@@ -7,6 +7,7 @@ Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP 
 - **Idioma:** português obrigatório em documentação, specs, ADRs, UI e commits.
 - **Git:** nunca commitar direto em `main`; desenvolver em `develop` (ou feature branch a partir de `develop`), usando apenas a identidade de Micael (`MICAEL CARDOSO REIS`), sem `Co-Authored-By` de IA.
 - **Hardware (11 GiB RAM):** manter consumo enxuto no Electron — limitar scrollback de terminais (`5000` linhas), não criar processos/renderers extras sem necessidade e preservar suporte a *unload* de workspaces inativos.
+- **Limite de tamanho por arquivo:** máximo de **1500 linhas** em `src/` e `bin/` (`.ts`, `.tsx`, `.mjs`, `.js`, `.css`), validado automaticamente por `npm run check:architecture`.
 - **Frontend UX:** seguir `reference/Padrão de Frontend — UX e Animação.md` (Limiar de Doherty, `prefers-reduced-motion: reduce`, foco acessível por teclado, estados completos de erro/vazio/encerrado).
 - **Segurança Electron:** `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` no renderer; toda ponte entre UI e sistema passa exclusivamente pelo `preload` tipado.
 

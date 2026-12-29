@@ -1,0 +1,609 @@
+/* ===== Sistema unificado de modais, formulários, submenus e acessibilidade ===== */
+
+/* Reset nativo de <dialog> mantendo compatibilidade com .modal-backdrop */
+dialog.orq-dialog-host {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: 20px;
+	border: 0;
+	background: transparent;
+	color: var(--text-primary);
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+
+dialog.orq-dialog-host:not([open]) {
+	display: none;
+}
+
+dialog.orq-dialog-host::backdrop {
+	background: rgba(0, 0, 0, 0.68);
+	backdrop-filter: blur(4px);
+}
+
+/* Cartão principal do modal (estética sóbria, sem neon e sem caixa-dentro-de-caixa) */
+.orq-modal {
+	--modal-surface: #1b1b1e;
+	--modal-surface-elevated: #222226;
+	--modal-surface-inset: #151518;
+	--modal-input-bg: #131316;
+	--modal-border: rgba(255, 255, 255, 0.08);
+	--modal-border-strong: rgba(255, 255, 255, 0.14);
+	--modal-input-border: rgba(255, 255, 255, 0.14);
+	--modal-focus: rgba(255, 255, 255, 0.48);
+
+	width: 100%;
+	max-height: min(86vh, 780px);
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--modal-surface);
+	color: var(--text-primary);
+	border: 1px solid var(--modal-border-strong);
+	border-radius: 13px;
+	box-shadow:
+		0 24px 72px rgba(0, 0, 0, 0.72),
+		0 4px 16px rgba(0, 0, 0, 0.4),
+		inset 0 1px 0 rgba(255, 255, 255, 0.06);
+	overflow: hidden;
+	color-scheme: dark;
+	font-variant-numeric: tabular-nums;
+}
+
+.orq-modal-sm {
+	max-width: 440px;
+}
+
+.orq-modal-md {
+	max-width: 660px;
+}
+
+.orq-modal-lg {
+	max-width: 740px;
+}
+
+.orq-modal-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 15px 14px 13px 18px;
+	background: var(--modal-surface);
+	border-bottom: 1px solid var(--modal-border);
+	flex-shrink: 0;
+}
+
+.orq-modal-title-wrap {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	flex: 1;
+}
+
+.orq-modal-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	border-radius: 6px;
+	background: transparent;
+	border: 0;
+	color: var(--text-secondary);
+	flex-shrink: 0;
+}
+
+.orq-modal-heading {
+	min-width: 0;
+}
+
+.orq-modal-title {
+	margin: 0;
+	font-size: 0.94rem;
+	font-weight: 600;
+	line-height: 1.25;
+	letter-spacing: -0.015em;
+	color: #f4f4f5;
+}
+
+.orq-modal-subtitle {
+	margin: 2px 0 0;
+	font-size: 0.76rem;
+	line-height: 1.4;
+	color: #9a9da6;
+	overflow-wrap: break-word;
+}
+
+.orq-modal-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.orq-modal-close {
+	width: 28px;
+	height: 28px;
+	border-radius: 7px;
+	color: #9a9da6;
+}
+
+.orq-modal-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scroll-padding-block: 16px;
+	padding: 16px 18px 18px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	scrollbar-width: thin;
+	scrollbar-color: #4c4c52 transparent;
+}
+
+.orq-modal-footer {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	padding: 12px 18px;
+	background: var(--modal-surface-inset);
+	border-top: 1px solid var(--modal-border);
+	flex-shrink: 0;
+}
+
+/* Barra de ferramentas / abas dentro de modais */
+.orq-modal-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.orq-tabs {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex-wrap: wrap;
+	padding: 2px;
+	border-radius: 8px;
+	background: #141417;
+	border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.orq-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 28px;
+	padding: 0 10px;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: #9a9da6;
+	font-size: 0.77rem;
+	font-weight: 500;
+	white-space: nowrap;
+	transition-property: background-color, color, border-color;
+	transition-duration: 120ms;
+	transition-timing-function: ease-out;
+}
+
+.orq-tab[aria-selected="true"] {
+	background: rgba(255, 255, 255, 0.1);
+	border-color: rgba(255, 255, 255, 0.08);
+	color: #f5f5f5;
+	font-weight: 600;
+}
+
+.orq-tab-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+/* Alertas e avisos */
+.orq-alert {
+	display: flex;
+	align-items: flex-start;
+	gap: 9px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	font-size: 0.8rem;
+	line-height: 1.45;
+	border: 1px solid transparent;
+}
+
+.orq-alert > svg {
+	flex-shrink: 0;
+	margin-top: 2px;
+}
+
+.orq-alert-text {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: break-word;
+}
+
+.orq-alert-error {
+	background: rgba(248, 113, 113, 0.14);
+	border-color: rgba(248, 113, 113, 0.48);
+	color: #fecaca;
+}
+
+.orq-alert-info {
+	background: rgba(59, 130, 246, 0.14);
+	border-color: rgba(96, 165, 250, 0.45);
+	color: #dbeafe;
+}
+
+.orq-alert-warn {
+	background: rgba(245, 158, 11, 0.14);
+	border-color: rgba(251, 191, 36, 0.45);
+	color: #fde68a;
+}
+
+.orq-alert-dismiss {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: inherit;
+	flex-shrink: 0;
+}
+
+/* Formulários e campos */
+.orq-form-card {
+	padding: 14px;
+	border-radius: 9px;
+	background: var(--modal-surface-inset);
+	border: 1px solid var(--modal-border);
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.orq-modal-body > .orq-form-card:only-child {
+	padding: 2px 0 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+
+.orq-form-card.is-accent {
+	border-color: var(--modal-border-strong);
+}
+
+.orq-form-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.orq-form-title {
+	margin: 0;
+	font-size: 0.88rem;
+	font-weight: 600;
+	line-height: 1.3;
+	color: var(--text-primary);
+}
+
+.orq-form-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+}
+
+.orq-form-grid-3 {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(110px, 140px) minmax(0, 1fr);
+	gap: 12px;
+}
+
+.orq-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 0;
+}
+
+.orq-field-label {
+	font-size: 0.78rem;
+	font-weight: 500;
+	line-height: 1.35;
+	color: #d4d4d4;
+}
+
+.orq-field-hint {
+	font-size: 0.74rem;
+	line-height: 1.4;
+	color: var(--text-secondary);
+}
+
+.orq-field-error {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 0.75rem;
+	line-height: 1.4;
+	color: #fca5a5;
+}
+
+.orq-input,
+.orq-select,
+.orq-textarea {
+	width: 100%;
+	min-height: 34px;
+	padding: 6px 10px;
+	border-radius: 7px;
+	border: 1px solid var(--modal-input-border, rgba(255, 255, 255, 0.14));
+	background-color: var(--modal-input-bg, #131316);
+	color: var(--text-primary);
+	color-scheme: dark;
+	font-family: inherit;
+	font-size: 0.82rem;
+	line-height: 1.4;
+	transition-property: border-color, background-color, box-shadow;
+	transition-duration: 130ms;
+	transition-timing-function: ease-out;
+}
+
+.orq-input:hover:not(:focus),
+.orq-select:hover:not(:focus),
+.orq-textarea:hover:not(:focus) {
+	border-color: rgba(255, 255, 255, 0.22);
+}
+
+.orq-select option,
+.orq-select optgroup,
+select option,
+select optgroup {
+	background-color: #202024;
+	color: #ececec;
+}
+
+.orq-input::placeholder,
+.orq-textarea::placeholder {
+	color: #7c7f88;
+}
+
+.orq-input:focus-visible,
+.orq-select:focus-visible,
+.orq-textarea:focus-visible,
+.app-shell .orq-modal :is(.orq-input, .orq-select, .orq-textarea):focus-visible {
+	outline: none;
+	border-color: var(--modal-focus, rgba(255, 255, 255, 0.48));
+	box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
+}
+
+.orq-input[aria-invalid="true"],
+.orq-select[aria-invalid="true"],
+.orq-textarea[aria-invalid="true"] {
+	border-color: #f87171;
+	background: rgba(127, 29, 29, 0.16);
+}
+
+.orq-input-mono,
+.orq-textarea-mono {
+	font-family: var(--font-mono);
+	font-size: 0.79rem;
+}
+
+.orq-textarea {
+	min-height: 92px;
+	resize: vertical;
+	padding: 9px 11px;
+}
+
+.orq-select {
+	appearance: none;
+	padding-right: 30px;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23d4d4d4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 9px center;
+	cursor: pointer;
+}
+
+.orq-select-compact {
+	width: auto;
+	min-width: 126px;
+	min-height: 32px;
+	padding: 4px 28px 4px 10px;
+	font-size: 0.76rem;
+}
+
+/* Fieldset de opções mutuamente exclusivas (ex.: modo de criação de floor) */
+.orq-fieldset {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.orq-legend {
+	padding: 0;
+	margin-bottom: 2px;
+	font-size: 0.78rem;
+	font-weight: 500;
+	color: #d4d4d4;
+}
+
+.orq-radio-cards {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 8px;
+}
+
+.orq-radio-card {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 10px 11px;
+	border-radius: 10px;
+	border: 1px solid var(--modal-input-border);
+	background: var(--modal-surface-inset);
+	color: var(--text-primary);
+	cursor: pointer;
+	transition-property: border-color, background-color;
+	transition-duration: 130ms;
+	transition-timing-function: ease-out;
+}
+
+.orq-radio-card input[type="radio"] {
+	position: absolute;
+	opacity: 0;
+	width: 1px;
+	height: 1px;
+}
+
+.orq-radio-card.selected {
+	background: rgba(255, 255, 255, 0.09);
+	border-color: rgba(255, 255, 255, 0.34);
+	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.orq-radio-card:has(input:focus-visible) {
+	outline: 2px solid var(--modal-focus);
+	outline-offset: 2px;
+}
+
+.orq-radio-card-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 0.79rem;
+	font-weight: 600;
+	color: var(--text-primary);
+}
+
+.orq-radio-card-desc {
+	font-size: 0.71rem;
+	line-height: 1.38;
+	color: var(--text-secondary);
+}
+
+.orq-checkbox-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.orq-checkbox-row-wrap {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+}
+
+.orq-checkbox-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 28px;
+	font-size: 0.8rem;
+	line-height: 1.35;
+	color: #dedede;
+	cursor: pointer;
+}
+
+.orq-checkbox-label input[type="checkbox"] {
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	accent-color: var(--accent);
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+/* Botões e ações do modal */
+.orq-form-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	padding-top: 4px;
+	flex-wrap: wrap;
+}
+
+.orq-modal .btn,
+.orq-modal .icon-btn {
+	transition-property: background-color, border-color, color, scale, opacity;
+	transition-duration: 140ms;
+	transition-timing-function: ease-out;
+}
+
+.orq-modal .btn {
+	min-height: 32px;
+	padding: 0 13px;
+	border-radius: 7px;
+	border-color: rgba(255, 255, 255, 0.11);
+	background: rgba(255, 255, 255, 0.05);
+	color: #e4e4e7;
+	font-size: 0.79rem;
+	font-weight: 500;
+}
+
+.orq-modal .btn.btn-sm {
+	min-height: 28px;
+	height: 28px;
+	padding: 0 10px;
+	font-size: 0.75rem;
+}
+
+.orq-modal .btn.accent {
+	background: #f2f2f4;
+	border-color: #f2f2f4;
+	color: #111113;
+	font-weight: 600;
+}
+
+.orq-modal .btn.danger {
+	background: #b91c1c;
+	border-color: rgba(248, 113, 113, 0.35);
+	color: #ffffff;
+}
+
+.orq-modal .btn.danger-subtle {
+	background: rgba(248, 113, 113, 0.12);
+	border-color: rgba(248, 113, 113, 0.28);
+	color: #fca5a5;
+}
+
+.orq-modal .btn[aria-disabled="true"] {
+	opacity: 0.72;
+	cursor: progress;
+}
+
+.orq-modal .icon-btn {
+	width: 32px;
+	height: 32px;
+	border-radius: 8px;
+	border: 1px solid transparent;
+	color: #cfcfcf;
+}
+
+.orq-modal .icon-btn.danger {
+	color: #fca5a5;
+}
+
