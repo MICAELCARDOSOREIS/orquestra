@@ -19,6 +19,13 @@ import {
 	parseLinuxAppCommand,
 	startWsTcpBridge,
 } from "../src/main/linux-app-portal.ts";
+import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "../src/main/linux-app-profiles.ts";
+import {
+	buildRfbClickSequence,
+	buildRfbScrollSequence,
+	encodeRfbPointerEvent,
+	sendRfbPointerEvents,
+} from "../src/main/linux-app-rfb.ts";
 import { createDefaultState, WorkspaceStore } from "../src/main/store.ts";
 
 const execFile = promisify(execFileCb);
@@ -325,6 +332,22 @@ test("CLI orquestra app ... aciona IpcSocketServer com -- e --out", async () => 
 				calls.push({ op: "key", args: [nodeId, key] });
 				return { ok: true };
 			},
+			click: async (nodeId, x, y, opts) => {
+				calls.push({ op: "click", args: [nodeId, x, y, opts] });
+				return { ok: true };
+			},
+			movePointer: async (nodeId, x, y) => {
+				calls.push({ op: "move", args: [nodeId, x, y] });
+				return { ok: true };
+			},
+			scroll: async (nodeId, dy, opts) => {
+				calls.push({ op: "scroll", args: [nodeId, dy, opts] });
+				return { ok: true };
+			},
+			waitForState: async (nodeId, opts) => {
+				calls.push({ op: "wait", args: [nodeId, opts] });
+				return { ok: true, session: sessions.get(nodeId) ?? null };
+			},
 		},
 	});
 
@@ -354,6 +377,7 @@ test("CLI orquestra app ... aciona IpcSocketServer com -- e --out", async () => 
 			"800",
 			"--height",
 			"600",
+			"--isolated",
 			"--",
 			"zenity",
 			"--info",
@@ -365,6 +389,7 @@ test("CLI orquestra app ... aciona IpcSocketServer com -- e --out", async () => 
 		assert.equal(startRes.session.command, "zenity --info --text=CLI OK");
 		assert.equal(startRes.session.width, 800);
 		assert.equal(startRes.session.height, 600);
+		assert.equal((calls.find((c) => c.op === "start")?.args[1] as { isolatedProfile?: boolean }).isolatedProfile, true);
 
 		const listRes = await runCli(["app", "list"]);
 		assert.equal(listRes.apps.length, 1);
@@ -387,10 +412,112 @@ test("CLI orquestra app ... aciona IpcSocketServer com -- e --out", async () => 
 		const keyRes = await runCli(["app", "key", "Meu Zenity", "ctrl+l"]);
 		assert.equal(keyRes.key, "ctrl+l");
 
+		const clickRes = await runCli(["app", "click", "Meu Zenity", "120", "240", "--right", "--double"]);
+		assert.equal(clickRes.button, "right");
+		assert.equal(clickRes.double, true);
+		assert.deepEqual(calls.find((c) => c.op === "click")?.args, [
+			nodeId,
+			120,
+			240,
+			{ button: "right", double: true },
+		]);
+
+		const moveRes = await runCli(["app", "move", "Meu Zenity", "300", "150"]);
+		assert.equal(moveRes.x, 300);
+		assert.equal(moveRes.y, 150);
+
+		const scrollRes = await runCli(["app", "scroll", "Meu Zenity", "-4", "--x", "200", "--y", "300"]);
+		assert.equal(scrollRes.dy, -4);
+		assert.deepEqual(calls.find((c) => c.op === "scroll")?.args, [
+			nodeId,
+			-4,
+			{ x: 200, y: 300 },
+		]);
+
+		const waitRes = await runCli(["app", "wait", "Meu Zenity", "--state", "running", "--timeout", "1000"]);
+		assert.equal(waitRes.state, "running");
+
 		const stopRes = await runCli(["app", "stop", "Meu Zenity"]);
 		assert.equal(stopRes.stopped, true);
 	} finally {
 		await server.close();
+		await fs.rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("RFB PointerEvent codifica cliques/scroll e completa handshake Unix privado", async () => {
+	const ev = encodeRfbPointerEvent(1, 320, 240);
+	assert.deepEqual([...ev], [5, 1, 0x01, 0x40, 0x00, 0xf0]);
+	assert.equal(buildRfbClickSequence({ x: 10, y: 20, button: "left" }).length, 3);
+	assert.equal(buildRfbClickSequence({ x: 10, y: 20, button: "right", double: true }).length, 5);
+	assert.equal(buildRfbScrollSequence({ x: 10, y: 20, dy: 3 }).length, 7);
+	assert.equal(buildRfbScrollSequence({ x: 10, y: 20, dy: 0 }).length, 0);
+
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "orq-rfb-test-"));
+	const sockPath = path.join(dir, "wayvnc.sock");
+	const received: Buffer[] = [];
+	const srv = net.createServer((c) => {
+		c.write("RFB 003.008\n");
+		let step = 0;
+		c.on("data", (chunk) => {
+			if (step === 0) {
+				step = 1;
+				c.write(Buffer.from([1, 1])); // 1 tipo: None
+			} else if (step === 1) {
+				step = 2;
+				c.write(Buffer.from([0, 0, 0, 0])); // SecurityResult OK
+			} else if (step === 2) {
+				step = 3;
+				const init = Buffer.alloc(24);
+				init.writeUInt32BE(3, 20);
+				c.write(Buffer.concat([init, Buffer.from("orq")]));
+			} else {
+				received.push(Buffer.from(chunk));
+			}
+		});
+	});
+	await new Promise<void>((resolve) => srv.listen(sockPath, resolve));
+	try {
+		const res = await sendRfbPointerEvents(
+			sockPath,
+			buildRfbClickSequence({ x: 100, y: 50, button: "left" }),
+			{ stepDelayMs: 1 },
+		);
+		assert.equal(res.ok, true);
+		const joined = Buffer.concat(received);
+		assert.equal(joined.length, 18); // 3 eventos * 6 bytes
+		assert.equal(joined[0], 5);
+		assert.equal(joined[6 + 1], 1); // mouse down left
+		assert.equal(joined[12 + 1], 0); // mouse up
+	} finally {
+		await new Promise<void>((resolve) => srv.close(() => resolve()));
+		await fs.rm(dir, { recursive: true, force: true });
+	}
+});
+
+test("applyIsolatedProfileArgs e resolveSafeProfileDir isolam apps singleton sem sobrescrever flags", async () => {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "orq-prof-test-"));
+	try {
+		const profileDir = resolveSafeProfileDir("portal-abc123", dir);
+		assert.ok(profileDir.startsWith(dir));
+		assert.throws(() => resolveSafeProfileDir("../escape", dir));
+		assert.deepEqual(applyIsolatedProfileArgs("spotify", [], profileDir), [
+			`--user-data-dir=${profileDir}`,
+		]);
+		assert.deepEqual(
+			applyIsolatedProfileArgs("google-chrome-stable", ["--user-data-dir=/custom"], profileDir),
+			["--user-data-dir=/custom"],
+		);
+		assert.deepEqual(applyIsolatedProfileArgs("firefox", [], profileDir), [
+			"-no-remote",
+			"-profile",
+			profileDir,
+		]);
+		assert.deepEqual(applyIsolatedProfileArgs("godot", ["--path", "/jogo"], profileDir), [
+			"--path",
+			"/jogo",
+		]);
+	} finally {
 		await fs.rm(dir, { recursive: true, force: true });
 	}
 });

@@ -76,6 +76,10 @@ export interface IpcSocketServerDeps {
 		| "screenshot"
 		| "typeText"
 		| "sendKey"
+		| "click"
+		| "movePointer"
+		| "scroll"
+		| "waitForState"
 	>;
 	notify?: (title: string, body: string) => void | Promise<void>;
 	floorNotifyHandledByPreferences?: () => boolean;

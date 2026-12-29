@@ -1086,6 +1086,7 @@ export function PortalCard({
 						name={node.name}
 						config={node.linuxApp}
 						unloaded={unloaded}
+						onUpdateConfig={(next) => onUpdate({ linuxApp: next })}
 					/>
 				) : node.simulatorId ? (
 					<div className="portal-android-view">

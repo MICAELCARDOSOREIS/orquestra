@@ -38,6 +38,16 @@ interface LinuxAppModalProps {
 	) => void;
 }
 
+const RESOLUTION_PRESETS: ReadonlyArray<{ label: string; width: number; height: number }> = [
+	{ label: "1280×720", width: 1280, height: 720 },
+	{ label: "1600×900", width: 1600, height: 900 },
+	{ label: "1920×1080", width: 1920, height: 1080 },
+	{ label: "1024×640", width: 1024, height: 640 },
+	{ label: "390×844", width: 390, height: 844 },
+];
+
+const SINGLETON_APP_RE = /\b(?:spotify|firefox|chromium|google-chrome|chrome|brave)\b/i;
+
 export function LinuxAppModal({
 	open,
 	linuxAppCmd,
@@ -49,6 +59,12 @@ export function LinuxAppModal({
 	onClose,
 	onAddPortal,
 }: LinuxAppModalProps) {
+	const [resolution, setResolution] = useState<{ width: number; height: number }>({
+		width: 1280,
+		height: 720,
+	});
+	const [isolatedProfile, setIsolatedProfile] = useState(false);
+
 	return (
 		<ModalDialog
 			open={open}
@@ -76,12 +92,14 @@ export function LinuxAppModal({
 						{
 							command: cmd,
 							preset: presetMatch?.label,
-							width: 1280,
-							height: 720,
+							width: resolution.width,
+							height: resolution.height,
+							...(isolatedProfile ? { isolatedProfile: true } : {}),
 						},
 						linuxAppName.trim() || presetMatch?.label || cmd.split(/\s+/)[0],
 					);
 					onChangeName("");
+					setIsolatedProfile(false);
 					onClose();
 				}}
 			>
@@ -105,6 +123,9 @@ export function LinuxAppModal({
 									onClick={() => {
 										onChangeCmd(preset.command);
 										onChangeName(preset.label);
+										if (SINGLETON_APP_RE.test(preset.command)) {
+											setIsolatedProfile(true);
+										}
 									}}
 									title={
 										preset.installed
@@ -150,6 +171,47 @@ export function LinuxAppModal({
 						value={linuxAppName}
 						onChange={(e) => onChangeName(e.target.value)}
 					/>
+				</div>
+				<div className="orq-field">
+					<span className="orq-field-label">Resolução inicial</span>
+					<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+						{RESOLUTION_PRESETS.map((preset) => {
+							const active =
+								resolution.width === preset.width && resolution.height === preset.height;
+							return (
+								<button
+									key={preset.label}
+									type="button"
+									className={`btn ${active ? "accent" : ""}`}
+									aria-pressed={active}
+									onClick={() =>
+										setResolution({ width: preset.width, height: preset.height })
+									}
+								>
+									{preset.label}
+								</button>
+							);
+						})}
+					</div>
+				</div>
+				<div className="orq-field">
+					<label
+						htmlFor="linux-app-isolated-modal"
+						style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}
+					>
+						<input
+							id="linux-app-isolated-modal"
+							type="checkbox"
+							checked={isolatedProfile}
+							onChange={(e) => setIsolatedProfile(e.target.checked)}
+						/>
+						<span className="orq-field-label" style={{ margin: 0 }}>
+							Perfil isolado (evita conflito com outra instância aberta fora do Orquestra)
+						</span>
+					</label>
+					<span className="orq-field-hint">
+						Útil para Spotify, Chrome, Chromium, Brave, Firefox e VS Code.
+					</span>
 				</div>
 				<div className="orq-form-actions">
 					<button type="button" className="btn" onClick={onClose}>

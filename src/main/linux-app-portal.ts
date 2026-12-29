@@ -22,6 +22,14 @@ import type {
 	LinuxAppSessionInfo,
 	LinuxAppStartResult,
 } from "../shared/types.ts";
+import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "./linux-app-profiles.ts";
+import {
+	buildRfbClickSequence,
+	buildRfbScrollSequence,
+	encodeRfbPointerEvent,
+	type RfbMouseButton,
+	sendRfbPointerEvents,
+} from "./linux-app-rfb.ts";
 
 const execFile = promisify(execFileCb);
 const CLI_TOOL_TIMEOUT_MS = 10_000;
@@ -758,6 +766,7 @@ function killProcessGroup(proc: ChildProcess | undefined): void {
 interface ManagedLinuxSession {
 	info: LinuxAppSessionInfo;
 	runtimeDir: string;
+	vncSocketPath?: string;
 	ready: boolean;
 	compositor?: ChildProcess;
 	vnc?: ChildProcess;
@@ -768,15 +777,18 @@ interface ManagedLinuxSession {
 
 export interface LinuxAppPortalManagerOptions {
 	onStatusChange?: (info: LinuxAppSessionInfo) => void;
+	profilesDir?: string;
 }
 
 export class LinuxAppPortalManager {
 	readonly #sessions = new Map<string, ManagedLinuxSession>();
 	readonly #onStatusChange?: (info: LinuxAppSessionInfo) => void;
+	readonly #profilesDir?: string;
 	#x11Lock: Promise<void> = Promise.resolve();
 
 	constructor(options?: LinuxAppPortalManagerOptions) {
 		this.#onStatusChange = options?.onStatusChange;
+		this.#profilesDir = options?.profilesDir;
 	}
 
 	#emitStatus(session: ManagedLinuxSession): void {
@@ -965,6 +977,107 @@ export class LinuxAppPortalManager {
 		}
 	}
 
+	/**
+	 * Envia clique simples ou duplo via protocolo RFB 3.8 no socket Unix privado do `wayvnc`.
+	 */
+	async click(
+		nodeId: string,
+		x: number,
+		y: number,
+		opts: { button?: RfbMouseButton; double?: boolean } = {},
+	): Promise<{ ok: boolean; error?: string }> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.vncSocketPath) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+		if (!Number.isFinite(x) || !Number.isFinite(y)) {
+			return { ok: false, error: "Coordenadas x e y devem ser números válidos." };
+		}
+		return sendRfbPointerEvents(
+			session.vncSocketPath,
+			buildRfbClickSequence({ x, y, button: opts.button, double: opts.double }),
+		);
+	}
+
+	/**
+	 * Move o ponteiro do mouse para `(x, y)` via RFB 3.8.
+	 */
+	async movePointer(
+		nodeId: string,
+		x: number,
+		y: number,
+	): Promise<{ ok: boolean; error?: string }> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.vncSocketPath) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+		if (!Number.isFinite(x) || !Number.isFinite(y)) {
+			return { ok: false, error: "Coordenadas x e y devem ser números válidos." };
+		}
+		return sendRfbPointerEvents(session.vncSocketPath, [encodeRfbPointerEvent(0, x, y)]);
+	}
+
+	/**
+	 * Rola a roda do mouse verticalmente em `(x, y)` (`dy > 0` para baixo, `dy < 0` para cima).
+	 */
+	async scroll(
+		nodeId: string,
+		dy: number,
+		opts: { x?: number; y?: number } = {},
+	): Promise<{ ok: boolean; error?: string }> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.vncSocketPath) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+		if (!Number.isFinite(dy)) {
+			return { ok: false, error: "O deslocamento vertical (dy) deve ser numérico." };
+		}
+		const x = opts.x ?? Math.round(session.info.width / 2);
+		const y = opts.y ?? Math.round(session.info.height / 2);
+		return sendRfbPointerEvents(session.vncSocketPath, buildRfbScrollSequence({ x, y, dy }));
+	}
+
+	/**
+	 * Aguarda até que a sessão Linux atinja o estado desejado (`running` ou `stopped`) ou o timeout.
+	 */
+	async waitForState(
+		nodeId: string,
+		opts: { state?: "running" | "stopped"; timeoutMs?: number } = {},
+	): Promise<{ ok: boolean; session?: LinuxAppSessionInfo | null; error?: string }> {
+		const target = opts.state ?? "running";
+		const timeoutMs = Math.max(200, Math.min(60_000, Math.round(opts.timeoutMs ?? 15_000)));
+		const deadline = Date.now() + timeoutMs;
+		while (Date.now() <= deadline) {
+			const info = this.getStatus(nodeId);
+			const current = info?.state ?? "stopped";
+			if (current === target || (target === "stopped" && info === null)) {
+				return { ok: true, session: info };
+			}
+			if (target === "running" && current === "error") {
+				return {
+					ok: false,
+					session: info,
+					error: info?.error ?? "O aplicativo entrou em estado de erro.",
+				};
+			}
+			await new Promise((r) => setTimeout(r, 150));
+		}
+		return {
+			ok: false,
+			session: this.getStatus(nodeId),
+			error: `Tempo esgotado (${timeoutMs} ms) aguardando estado "${target}".`,
+		};
+	}
+
 	async start(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult> {
 		const deps = this.check();
 		if (!deps.ok) {
@@ -1074,6 +1187,7 @@ export class LinuxAppPortalManager {
 			// Socket Unix privado em runtimeDir (0700): compatível com @novnc/novnc (RFB type None),
 			// sem abrir porta TCP do VNC; autenticação fica na ponte WebSocket (token efêmero).
 			const vncSocketPath = path.join(runtimeDir, "wayvnc.sock");
+			session.vncSocketPath = vncSocketPath;
 			const token = crypto.randomBytes(24).toString("base64url");
 			const vncConfigPath = path.join(runtimeDir, "wayvnc.cfg");
 			fs.writeFileSync(
@@ -1118,9 +1232,14 @@ export class LinuxAppPortalManager {
 			const bridge = await startWsTcpBridge(vncSocketPath, token);
 			session.bridge = bridge;
 
+			let appArgs = parsed.args;
+			if (config.isolatedProfile) {
+				const profileDir = resolveSafeProfileDir(nodeId, this.#profilesDir);
+				appArgs = applyIsolatedProfileArgs(parsed.command, parsed.args, profileDir);
+			}
 			const startedAt = Date.now();
 			const stderrCollector = createStderrCollector(1500);
-			const appProc = spawn(parsed.command, parsed.args, {
+			const appProc = spawn(parsed.command, appArgs, {
 				detached: true,
 				stdio: ["ignore", "ignore", "pipe"],
 				env: buildHeadlessEnv({

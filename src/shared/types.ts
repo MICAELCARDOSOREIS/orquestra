@@ -164,6 +164,7 @@ export interface LinuxAppConfig {
 	preset?: string;
 	width?: number;
 	height?: number;
+	isolatedProfile?: boolean;
 }
 
 export interface LinuxAppPreset {

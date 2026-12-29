@@ -125,7 +125,14 @@ export async function handleLinuxApp(ctx: IpcHandlerContext,
 		let nodeId: string;
 		let name: string;
 		const command = rawCommand ?? existing!.node.linuxApp!.command;
-		const config = { command, width, height };
+		const isolatedProfile =
+			asBoolean(params.isolatedProfile) ?? existing?.node.linuxApp?.isolatedProfile ?? false;
+		const config = {
+			command,
+			width,
+			height,
+			...(isolatedProfile ? { isolatedProfile: true } : {}),
+		};
 
 		if (existing) {
 			nodeId = existing.node.id;
@@ -224,11 +231,56 @@ export async function handleLinuxApp(ctx: IpcHandlerContext,
 				? { id, ok: true, data: { nodeId, key } }
 				: { id, ok: false, error: res.error ?? "Falha ao enviar tecla." };
 		}
+		case "click": {
+			const x = asNumber(params.x);
+			const y = asNumber(params.y);
+			if (x === undefined || y === undefined) {
+				return { id, ok: false, error: "Informe coordenadas numéricas x e y para clicar." };
+			}
+			const button =
+				params.button === "right" || params.button === "middle" ? params.button : "left";
+			const double = asBoolean(params.double) ?? false;
+			const res = await mgr.click(nodeId, x, y, { button, double });
+			return res.ok
+				? { id, ok: true, data: { nodeId, x, y, button, double } }
+				: { id, ok: false, error: res.error ?? "Falha ao clicar no app Linux." };
+		}
+		case "move": {
+			const x = asNumber(params.x);
+			const y = asNumber(params.y);
+			if (x === undefined || y === undefined) {
+				return { id, ok: false, error: "Informe coordenadas numéricas x e y para mover." };
+			}
+			const res = await mgr.movePointer(nodeId, x, y);
+			return res.ok
+				? { id, ok: true, data: { nodeId, x, y } }
+				: { id, ok: false, error: res.error ?? "Falha ao mover ponteiro no app Linux." };
+		}
+		case "scroll": {
+			const dy = asNumber(params.dy);
+			if (dy === undefined) {
+				return { id, ok: false, error: "Informe o deslocamento vertical dy (ex.: 5 ou -5)." };
+			}
+			const x = asNumber(params.x);
+			const y = asNumber(params.y);
+			const res = await mgr.scroll(nodeId, dy, { x, y });
+			return res.ok
+				? { id, ok: true, data: { nodeId, dy, ...(x !== undefined ? { x } : {}), ...(y !== undefined ? { y } : {}) } }
+				: { id, ok: false, error: res.error ?? "Falha ao rolar no app Linux." };
+		}
+		case "wait": {
+			const state = params.state === "stopped" ? "stopped" : "running";
+			const timeoutMs = asNumber(params.timeoutMs) ?? 15_000;
+			const res = await mgr.waitForState(nodeId, { state, timeoutMs });
+			return res.ok
+				? { id, ok: true, data: { nodeId, state, session: res.session } }
+				: { id, ok: false, error: res.error ?? "Tempo esgotado aguardando o app Linux." };
+		}
 		default:
 			return {
 				id,
 				ok: false,
-				error: `Subação 'app ${sub}' desconhecida. Use: check, list, start, stop, status, maximize, screenshot, type ou key.`,
+				error: `Subação 'app ${sub}' desconhecida. Use: check, list, start, stop, status, maximize, screenshot, type, key, click, move, scroll ou wait.`,
 			};
 	}
 }

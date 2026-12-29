@@ -28,18 +28,36 @@ function loadPlaywright() {
 
 const { _electron } = loadPlaywright();
 
-async function countNonBlackPixels(canvasLocator) {
+async function analyzeCanvas(canvasLocator) {
 	return canvasLocator.evaluate((canvas) => {
 		const ctx = canvas.getContext("2d");
-		if (!ctx || canvas.width === 0 || canvas.height === 0) return 0;
+		if (!ctx || canvas.width === 0 || canvas.height === 0) {
+			return { count: 0, centerX: 0.5, centerY: 0.5 };
+		}
 		const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
 		let count = 0;
-		for (let i = 0; i < data.length; i += 4) {
-			if (data[i] > 12 || data[i + 1] > 12 || data[i + 2] > 12) {
-				count++;
+		let minX = canvas.width;
+		let minY = canvas.height;
+		let maxX = 0;
+		let maxY = 0;
+		for (let y = 0; y < canvas.height; y++) {
+			for (let x = 0; x < canvas.width; x++) {
+				const i = (y * canvas.width + x) * 4;
+				if (data[i] > 12 || data[i + 1] > 12 || data[i + 2] > 12) {
+					count++;
+					if (x < minX) minX = x;
+					if (x > maxX) maxX = x;
+					if (y < minY) minY = y;
+					if (y > maxY) maxY = y;
+				}
 			}
 		}
-		return count;
+		if (count === 0) return { count: 0, centerX: 0.5, centerY: 0.5 };
+		return {
+			count,
+			centerX: (minX + maxX) / 2 / canvas.width,
+			centerY: (minY + maxY) / 2 / canvas.height,
+		};
 	});
 }
 
@@ -185,21 +203,21 @@ async function run() {
 				`Canvas do app Linux cobre menos de 95% do stage (w=${widthRatio.toFixed(3)}, h=${heightRatio.toFixed(3)})`,
 			);
 
-			const pixelsBefore = await countNonBlackPixels(appCanvasLoc);
+			const beforeStats = await analyzeCanvas(appCanvasLoc);
 			assert.ok(
-				pixelsBefore > 5000,
-				`Poucos pixels não-pretos no diálogo zenity (${pixelsBefore} <= 5000)`,
+				beforeStats.count > 5000,
+				`Poucos pixels não-pretos no diálogo zenity (${beforeStats.count} <= 5000)`,
 			);
 
 			await p.mouse.click(
-				appCanvasBox.x + appCanvasBox.width / 2,
-				appCanvasBox.y + appCanvasBox.height / 2,
+				appCanvasBox.x + appCanvasBox.width * beforeStats.centerX,
+				appCanvasBox.y + appCanvasBox.height * beforeStats.centerY,
 			);
 			await p.keyboard.press("Enter");
 			await p.waitForTimeout(1000);
 
 			const canvasStillMounted = (await p.locator(".linux-app-screen canvas").count()) > 0;
-			const pixelsAfter = canvasStillMounted ? await countNonBlackPixels(appCanvasLoc) : 0;
+			const pixelsAfter = canvasStillMounted ? (await analyzeCanvas(appCanvasLoc)).count : 0;
 			assert.ok(
 				pixelsAfter < 2000,
 				`Pixels do diálogo não reduziram após Enter (${pixelsAfter} >= 2000)`,

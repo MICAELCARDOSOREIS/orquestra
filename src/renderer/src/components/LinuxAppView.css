@@ -249,6 +249,34 @@
 	flex-shrink: 0;
 }
 
+.linux-app-footer-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.linux-app-res-select {
+	background: transparent;
+	color: #a1a1aa;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	border-radius: 4px;
+	font-family: var(--font-mono);
+	font-size: 10.5px;
+	padding: 0 3px;
+	height: 16px;
+	cursor: pointer;
+}
+
+.linux-app-res-select:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+.linux-app-res-select option {
+	background: #141418;
+	color: #e4e4e7;
+}
+
 .linux-app-spin {
 	animation: linux-app-spin 900ms linear infinite;
 }

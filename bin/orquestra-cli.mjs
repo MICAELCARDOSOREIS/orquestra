@@ -370,6 +370,7 @@ function buildRequest(positionals, flags) {
 						...(typeof flags.target === "string" ? { target: flags.target } : {}),
 						...(toNum(flags.width) !== undefined ? { width: toNum(flags.width) } : {}),
 						...(toNum(flags.height) !== undefined ? { height: toNum(flags.height) } : {}),
+						...(flags.isolated ? { isolatedProfile: true } : {}),
 					},
 				};
 			}
@@ -403,6 +404,58 @@ function buildRequest(positionals, flags) {
 						...baseParams,
 						target: rest[0],
 						key: rest[1],
+					},
+				};
+			}
+			if (sub === "click") {
+				const button = flags.right ? "right" : flags.middle ? "middle" : "left";
+				return {
+					action: "app",
+					subaction: "click",
+					params: {
+						...baseParams,
+						target: rest[0],
+						x: toNum(rest[1]),
+						y: toNum(rest[2]),
+						button,
+						...(flags.double ? { double: true } : {}),
+					},
+				};
+			}
+			if (sub === "move") {
+				return {
+					action: "app",
+					subaction: "move",
+					params: {
+						...baseParams,
+						target: rest[0],
+						x: toNum(rest[1]),
+						y: toNum(rest[2]),
+					},
+				};
+			}
+			if (sub === "scroll") {
+				return {
+					action: "app",
+					subaction: "scroll",
+					params: {
+						...baseParams,
+						target: rest[0],
+						dy: toNum(rest[1]),
+						...(toNum(flags.x) !== undefined ? { x: toNum(flags.x) } : {}),
+						...(toNum(flags.y) !== undefined ? { y: toNum(flags.y) } : {}),
+					},
+				};
+			}
+			if (sub === "wait") {
+				return {
+					action: "app",
+					subaction: "wait",
+					params: {
+						...baseParams,
+						target: rest[0],
+						...(typeof flags.state === "string" ? { state: flags.state } : {}),
+						...(toNum(flags.timeout) !== undefined ? { timeoutMs: toNum(flags.timeout) } : {}),
 					},
 				};
 			}

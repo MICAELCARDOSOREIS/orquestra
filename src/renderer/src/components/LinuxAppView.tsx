@@ -20,7 +20,16 @@ interface LinuxAppViewProps {
 	name: string;
 	config: LinuxAppConfig;
 	unloaded: boolean;
+	onUpdateConfig?: (next: LinuxAppConfig) => void;
 }
+
+const LINUX_RES_PRESETS: ReadonlyArray<string> = [
+	"1280x720",
+	"1600x900",
+	"1920x1080",
+	"1024x640",
+	"390x844",
+];
 
 type ViewState =
 	| "idle"
@@ -56,7 +65,7 @@ function fitAspect(
 	return { width: Math.floor(containerW), height: Math.floor(containerW / ratio) };
 }
 
-export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewProps) {
+export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }: LinuxAppViewProps) {
 	const stageRef = useRef<HTMLDivElement | null>(null);
 	const screenRef = useRef<HTMLDivElement | null>(null);
 	const rfbRef = useRef<RFB | null>(null);
@@ -213,8 +222,9 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 		[disconnectRfb, updateFitSize, syncPointerScale],
 	);
 
-	const startApp = useCallback(async () => {
+	const startApp = useCallback(async (overrideConfig?: LinuxAppConfig) => {
 		if (startingRef.current) return;
+		const effectiveConfig = overrideConfig ?? config;
 		startingRef.current = true;
 		setViewState("starting");
 		sessionRef.current = null;
@@ -222,7 +232,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 		setErrorMsg(null);
 		setMissingDeps([]);
 		try {
-			const res = await window.orquestra.linuxAppStart(nodeId, config);
+			const res = await window.orquestra.linuxAppStart(nodeId, effectiveConfig);
 			if (!res.ok || !res.session) {
 				if (res.missingDeps && res.missingDeps.length > 0) {
 					setMissingDeps(res.missingDeps);
@@ -516,9 +526,46 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 					{sessionInfo?.waylandDisplay ? `wayland: ${sessionInfo.waylandDisplay}` : "sessão isolada"}
 					{sessionInfo?.display ? ` · x11: ${sessionInfo.display}` : ""}
 					{sessionInfo?.renderer ? ` · ${sessionInfo.renderer}` : ""}
+					{config.isolatedProfile ? " · isolado" : ""}
 				</span>
-				<span>
-					{sessionInfo ? `${sessionInfo.width}×${sessionInfo.height}` : `${config.width ?? 1280}×${config.height ?? 720}`}
+				<span className="linux-app-footer-right">
+					{onUpdateConfig ? (
+						<select
+							className="linux-app-res-select"
+							aria-label="Resolução da sessão Linux"
+							title="Alterar resolução (reinicia a sessão se estiver rodando)"
+							value={`${config.width ?? 1280}x${config.height ?? 720}`}
+							onChange={(e) => {
+								const [wStr, hStr] = e.target.value.split("x");
+								const width = Number(wStr);
+								const height = Number(hStr);
+								if (!Number.isFinite(width) || !Number.isFinite(height)) return;
+								const nextConfig: LinuxAppConfig = { ...config, width, height };
+								onUpdateConfig(nextConfig);
+								if (viewState === "running" || viewState === "connecting" || viewState === "paused") {
+									void startApp(nextConfig);
+								}
+							}}
+						>
+							{!LINUX_RES_PRESETS.includes(`${config.width ?? 1280}x${config.height ?? 720}`) && (
+								<option value={`${config.width ?? 1280}x${config.height ?? 720}`}>
+									{config.width ?? 1280}×{config.height ?? 720}
+								</option>
+							)}
+							{LINUX_RES_PRESETS.map((resKey) => {
+								const [w, h] = resKey.split("x");
+								return (
+									<option key={resKey} value={resKey}>
+										{w}×{h}
+									</option>
+								);
+							})}
+						</select>
+					) : (
+						<span>
+							{sessionInfo ? `${sessionInfo.width}×${sessionInfo.height}` : `${config.width ?? 1280}×${config.height ?? 720}`}
+						</span>
+					)}
 					{sessionInfo?.pid ? ` · PID ${sessionInfo.pid}` : ""}
 				</span>
 			</div>
