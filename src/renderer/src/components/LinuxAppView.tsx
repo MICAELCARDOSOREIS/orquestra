@@ -35,6 +35,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 	const screenRef = useRef<HTMLDivElement | null>(null);
 	const rfbRef = useRef<RFB | null>(null);
 	const sessionRef = useRef<LinuxAppSessionInfo | null>(null);
+	const startingRef = useRef(false);
 	const [viewState, setViewState] = useState<ViewState>("idle");
 	const [sessionInfo, setSessionInfo] = useState<LinuxAppSessionInfo | null>(null);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -68,13 +69,17 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 				const rfb = new RFBClass(screenRef.current, info.wsUrl, {
 					shared: true,
 					wsProtocols: ["binary"],
-					credentials: {
-						username: info.username ?? "orquestra",
-						password: info.password ?? "",
-					},
+					...(info.password
+						? {
+								credentials: {
+									username: info.username ?? "orquestra",
+									password: info.password,
+								},
+							}
+						: {}),
 				});
 				rfb.scaleViewport = true;
-				rfb.resizeSession = true;
+				rfb.resizeSession = false;
 				rfb.focusOnClick = true;
 				rfb.background = "#0b0b0e";
 
@@ -113,6 +118,8 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 	);
 
 	const startApp = useCallback(async () => {
+		if (startingRef.current) return;
+		startingRef.current = true;
 		setViewState("starting");
 		setErrorMsg(null);
 		setMissingDeps([]);
@@ -135,6 +142,8 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 		} catch (err) {
 			setViewState("error");
 			setErrorMsg(err instanceof Error ? err.message : "Erro ao iniciar o app Linux.");
+		} finally {
+			startingRef.current = false;
 		}
 	}, [nodeId, config, connectRfb]);
 

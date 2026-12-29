@@ -225,22 +225,6 @@ function linkHostAudio(hostRuntimeDir: string | undefined, isolatedDir: string):
 	}
 }
 
-function pickFreeLoopbackPort(): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const srv = net.createServer();
-		srv.once("error", reject);
-		srv.listen(0, "127.0.0.1", () => {
-			const addr = srv.address();
-			const port = typeof addr === "object" && addr ? addr.port : 0;
-			srv.close((err) => {
-				if (err) reject(err);
-				else if (port > 0) resolve(port);
-				else reject(new Error("Não foi possível alocar porta loopback."));
-			});
-		});
-	});
-}
-
 function listX11Sockets(): Set<string> {
 	try {
 		return new Set(fs.readdirSync("/tmp/.X11-unix").filter((n) => /^X\d+$/.test(n)));
@@ -264,11 +248,11 @@ async function waitForWaylandSocket(runtimeDir: string, timeoutMs = 8000): Promi
 	throw new Error("Tempo esgotado aguardando o compositor headless iniciar.");
 }
 
-async function waitForTcpPort(port: number, timeoutMs = 6000): Promise<void> {
+async function waitForUnixSocket(socketPath: string, timeoutMs = 6000): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		const ok = await new Promise<boolean>((resolve) => {
-			const socket = net.connect({ host: "127.0.0.1", port });
+			const socket = net.connect({ path: socketPath });
 			socket.once("connect", () => {
 				socket.destroy();
 				resolve(true);
@@ -322,7 +306,10 @@ export interface WsTcpBridge {
  * Ponte mínima RFC 6455 (WebSocket binário ↔ TCP loopback) sem dependências externas.
  * Protegida por token efêmero na query string (`?token=...`) comparado em tempo constante.
  */
-export async function startWsTcpBridge(targetPort: number, token: string): Promise<WsTcpBridge> {
+export async function startWsTcpBridge(
+	target: number | string,
+	token: string,
+): Promise<WsTcpBridge> {
 	const sockets = new Set<net.Socket>();
 	const server = http.createServer((_req, res) => {
 		res.writeHead(404);
@@ -353,7 +340,10 @@ export async function startWsTcpBridge(targetPort: number, token: string): Promi
 		}
 		client.write(`${headers.join("\r\n")}\r\n\r\n`);
 
-		const upstream = net.connect({ host: "127.0.0.1", port: targetPort });
+		const upstream =
+			typeof target === "string"
+				? net.connect({ path: target })
+				: net.connect({ host: "127.0.0.1", port: target });
 		sockets.add(client);
 		sockets.add(upstream);
 
@@ -557,7 +547,9 @@ export class LinuxAppPortalManager {
 <labwc_config>
   <core><decoration>client</decoration><gap>0</gap></core>
   <windowRules>
-    <windowRule identifier="*" serverDecoration="no" action="Maximize"/>
+    <windowRule identifier="*" serverDecoration="no">
+      <action name="Maximize"/>
+    </windowRule>
   </windowRules>
 </labwc_config>\n`,
 				{ mode: 0o600 },
@@ -585,18 +577,18 @@ export class LinuxAppPortalManager {
 			const display = newX ? `:${newX.slice(1)}` : undefined;
 			if (display) session.info.display = display;
 
-			const vncPort = await pickFreeLoopbackPort();
-			const username = "orquestra";
-			const password = crypto.randomBytes(18).toString("base64url");
+			// Socket Unix privado em runtimeDir (0700): compatível com @novnc/novnc (RFB type None),
+			// sem abrir porta TCP do VNC; autenticação fica na ponte WebSocket (token efêmero).
+			const vncSocketPath = path.join(runtimeDir, "wayvnc.sock");
 			const token = crypto.randomBytes(24).toString("base64url");
 			const vncConfigPath = path.join(runtimeDir, "wayvnc.cfg");
 			fs.writeFileSync(
 				vncConfigPath,
-				`use_relative_paths=false\naddress=127.0.0.1\nport=${vncPort}\nenable_auth=true\nenable_pam=false\nusername=${username}\npassword=${password}\n`,
+				`use_relative_paths=false\nenable_auth=false\nenable_pam=false\n`,
 				{ mode: 0o600 },
 			);
 
-			const vnc = spawn("wayvnc", ["-C", vncConfigPath, "-r"], {
+			const vnc = spawn("wayvnc", ["-C", vncConfigPath, "-r", "-u", vncSocketPath], {
 				detached: true,
 				stdio: "ignore",
 				env: buildHeadlessEnv({
@@ -610,9 +602,9 @@ export class LinuxAppPortalManager {
 			});
 			vnc.unref();
 			session.vnc = vnc;
-			await waitForTcpPort(vncPort);
+			await waitForUnixSocket(vncSocketPath);
 
-			const bridge = await startWsTcpBridge(vncPort, token);
+			const bridge = await startWsTcpBridge(vncSocketPath, token);
 			session.bridge = bridge;
 
 			const appProc = spawn(parsed.command, parsed.args, {
@@ -631,8 +623,6 @@ export class LinuxAppPortalManager {
 			session.app = appProc;
 			session.info.pid = appProc.pid;
 			session.info.wsUrl = bridge.url;
-			session.info.username = username;
-			session.info.password = password;
 
 			appProc.once("error", (err) => {
 				if (this.#sessions.get(nodeId) !== session) return;
