@@ -1,0 +1,141 @@
+/*
+ * Orquestra — camada transversal de acessibilidade.
+ * Mantém a identidade visual escura e reforça teclado, contraste e legibilidade.
+ */
+
+/* Foco perceptível em todos os controles nativos e customizados. */
+:where(
+  button,
+  input,
+  select,
+  textarea,
+  a,
+  summary,
+  [role="button"],
+  [role="option"],
+  [role="menuitem"],
+  [role="menuitemcheckbox"],
+  [role="menuitemradio"],
+  [role="tab"],
+  [role="switch"],
+  [role="checkbox"],
+  [role="radio"],
+  [tabindex]:not([tabindex="-1"])
+):focus-visible {
+  outline: 2px solid #8ab4ff !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 2px #171717, 0 0 0 5px rgb(138 180 255 / 28%);
+  z-index: 2;
+}
+
+:where(button, input, select, textarea, [role="button"]):focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+/* Alvos interativos confortáveis sem impor dimensões aos elementos do canvas. */
+:where(
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  input[type="checkbox"],
+  input[type="radio"]
+) {
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(button, input, select, textarea) {
+  font: inherit;
+}
+
+:where(button, [role="button"]):disabled,
+:where(button, [role="button"])[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+::selection {
+  color: #ffffff;
+  background: #245db5;
+}
+
+/* Texto auxiliar acessível a leitores de tela. */
+.orq-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+/* Campos com estado inválido precisam de sinal visual além da mensagem textual. */
+:where(input, select, textarea)[aria-invalid="true"],
+:where(input, select, textarea).field-invalid {
+  border-color: #ff8585 !important;
+  box-shadow: 0 0 0 1px rgb(255 133 133 / 22%);
+}
+
+:where(input, select, textarea)::placeholder {
+  color: #b5b5b5;
+  opacity: 1;
+}
+
+/* O usuário pode solicitar menos movimento nas preferências do sistema ou no app. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* Contraste reforçado para quem precisa de separação visual mais evidente. */
+@media (prefers-contrast: more) {
+  :root {
+    --text-primary: #ffffff;
+    --text-secondary: #eeeeee;
+    --text-muted: #d0d0d0;
+    --border-subtle: rgb(255 255 255 / 24%);
+    --border-strong: rgb(255 255 255 / 48%);
+  }
+
+  :where(button, input, select, textarea, [role="button"]) {
+    border-color: rgb(255 255 255 / 48%);
+  }
+}
+
+/* Suporte a modos de alto contraste do sistema operacional. */
+@media (forced-colors: active) {
+  :where(button, input, select, textarea, a, [role="button"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 3px;
+    box-shadow: none;
+  }
+
+  :where(button, input, select, textarea) {
+    forced-color-adjust: auto;
+  }
+
+  .orq-sr-only {
+    forced-color-adjust: none;
+  }
+}
+
+/* Evita cortes de conteúdo quando o usuário amplia a interface. */
+:where(.orq-modal-body, .command-palette-list, .settings-content, .settings-panel) {
+  overscroll-behavior: contain;
+}
+
+:where(.orq-modal, .command-palette, .orq-toast) {
+  overflow-wrap: anywhere;
+}
+
