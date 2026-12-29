@@ -26,6 +26,10 @@ const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 720;
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const INSTALL_CMD = "sudo pacman -S labwc wayvnc";
+const PROFILE_LOCK_APP_RE =
+	/\b(?:spotify|spotify-launcher|firefox|chromium|google-chrome(?:-stable)?|chrome|brave)\b/i;
+const ALREADY_OPEN_STDERR_RE =
+	/already\s+running|another\s+instance|existing\s+(?:browser\s+)?session|singleton|profile\s+in\s+use|lock\s*file|já\s+está\s+(?:aberto|em\s+execução)/i;
 
 const PRESET_DEFINITIONS: ReadonlyArray<{
 	id: string;
@@ -50,6 +54,49 @@ const PRESET_DEFINITIONS: ReadonlyArray<{
 export interface ParsedCommand {
 	command: string;
 	args: string[];
+}
+
+function expandHomeToken(token: string): string {
+	if (token === "~") return os.homedir();
+	if (token.startsWith("~/")) return path.join(os.homedir(), token.slice(2));
+	return token;
+}
+
+export function detectWayvncKeyboardLayout(
+	env: NodeJS.ProcessEnv = process.env,
+): string | undefined {
+	const locale = (env.LC_ALL || env.LC_MESSAGES || env.LANG || "").trim();
+	if (/^pt[-_]BR/i.test(locale)) {
+		return "br";
+	}
+	return undefined;
+}
+
+export interface StderrCollector {
+	push(chunk: Buffer | string): void;
+	tail(): string;
+}
+
+export function createStderrCollector(maxChars = 1500): StderrCollector {
+	const limit = Math.max(0, maxChars);
+	let buffer = "";
+	return {
+		push(chunk: Buffer | string) {
+			if (limit === 0) {
+				buffer = "";
+				return;
+			}
+			const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+			if (!text) return;
+			buffer += text;
+			if (buffer.length > limit) {
+				buffer = buffer.slice(-limit);
+			}
+		},
+		tail() {
+			return buffer.trim();
+		},
+	};
 }
 
 export function parseLinuxAppCommand(raw: string, extraArgs?: readonly string[]): ParsedCommand {
@@ -96,18 +143,19 @@ export function parseLinuxAppCommand(raw: string, extraArgs?: readonly string[])
 		throw new Error("Aspas ou escape incompleto no comando.");
 	}
 	if (current) tokens.push(current);
-	const command = tokens[0]?.trim();
-	if (!command) {
+	const rawCommand = tokens[0]?.trim();
+	if (!rawCommand) {
 		throw new Error("Comando vazio.");
 	}
-	const args = [...tokens.slice(1)];
+	const command = expandHomeToken(rawCommand);
+	const args = tokens.slice(1).map(expandHomeToken);
 	if (extraArgs) {
 		for (const arg of extraArgs) {
 			if (typeof arg !== "string") continue;
 			if (/[\0\r\n]/.test(arg)) {
 				throw new Error("Argumento contém caracteres inválidos.");
 			}
-			args.push(arg);
+			args.push(expandHomeToken(arg));
 		}
 	}
 	return { command, args };
@@ -233,23 +281,110 @@ function listX11Sockets(): Set<string> {
 	}
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+	if (signal?.aborted) {
+		return Promise.reject(
+			signal.reason instanceof Error ? signal.reason : new Error("Operação cancelada."),
+		);
+	}
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(
+				signal?.reason instanceof Error ? signal.reason : new Error("Operação cancelada."),
+			);
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+function createProcessAbort(
+	proc: ChildProcess,
+	label: string,
+): {
+	signal: AbortSignal;
+	raceError: Promise<never>;
+	cleanup: () => void;
+} {
+	const controller = new AbortController();
+	let rejectFn!: (err: Error) => void;
+	const raceError = new Promise<never>((_resolve, reject) => {
+		rejectFn = reject;
+	});
+	// Evita unhandledRejection caso o cleanup já tenha encerrado a espera.
+	raceError.catch(() => {});
+
+	const fail = (err: Error) => {
+		if (controller.signal.aborted) return;
+		controller.abort(err);
+		rejectFn(err);
+	};
+	const onError = (err: Error) => {
+		fail(new Error(`Falha ao iniciar ${label}: ${err.message}`));
+	};
+	const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+		const detail =
+			code !== null
+				? `código ${code}`
+				: signal
+					? `sinal ${signal}`
+					: "motivo desconhecido";
+		fail(new Error(`${label} encerrou inesperadamente durante a inicialização (${detail}).`));
+	};
+
+	if (proc.exitCode !== null || proc.signalCode !== null) {
+		onExit(proc.exitCode, proc.signalCode);
+	} else {
+		proc.once("error", onError);
+		proc.once("exit", onExit);
+	}
+
+	return {
+		signal: controller.signal,
+		raceError,
+		cleanup: () => {
+			proc.off("error", onError);
+			proc.off("exit", onExit);
+		},
+	};
+}
+
 async function waitForNewX11Socket(
 	before: Set<string>,
 	timeoutMs = 1500,
+	signal?: AbortSignal,
 ): Promise<string | undefined> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
+		if (signal?.aborted) {
+			throw signal.reason instanceof Error
+				? signal.reason
+				: new Error("Operação cancelada.");
+		}
 		const after = listX11Sockets();
 		const created = Array.from(after).find((s) => !before.has(s));
 		if (created) return `:${created.slice(1)}`;
-		await new Promise((r) => setTimeout(r, 80));
+		await sleepWithAbort(80, signal);
 	}
 	return undefined;
 }
 
-async function waitForWaylandSocket(runtimeDir: string, timeoutMs = 8000): Promise<string> {
+async function waitForWaylandSocket(
+	runtimeDir: string,
+	timeoutMs = 8000,
+	signal?: AbortSignal,
+): Promise<string> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
+		if (signal?.aborted) {
+			throw signal.reason instanceof Error
+				? signal.reason
+				: new Error("Operação cancelada.");
+		}
 		try {
 			const entries = fs.readdirSync(runtimeDir);
 			const sock = entries.find((e) => /^wayland-\d+$/.test(e));
@@ -257,14 +392,23 @@ async function waitForWaylandSocket(runtimeDir: string, timeoutMs = 8000): Promi
 		} catch {
 			// aguarda criação
 		}
-		await new Promise((r) => setTimeout(r, 80));
+		await sleepWithAbort(80, signal);
 	}
 	throw new Error("Tempo esgotado aguardando o compositor headless iniciar.");
 }
 
-async function waitForUnixSocket(socketPath: string, timeoutMs = 6000): Promise<void> {
+async function waitForUnixSocket(
+	socketPath: string,
+	timeoutMs = 6000,
+	signal?: AbortSignal,
+): Promise<void> {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
+		if (signal?.aborted) {
+			throw signal.reason instanceof Error
+				? signal.reason
+				: new Error("Operação cancelada.");
+		}
 		const ok = await new Promise<boolean>((resolve) => {
 			const socket = net.connect({ path: socketPath });
 			socket.once("connect", () => {
@@ -277,7 +421,7 @@ async function waitForUnixSocket(socketPath: string, timeoutMs = 6000): Promise<
 			});
 		});
 		if (ok) return;
-		await new Promise((r) => setTimeout(r, 80));
+		await sleepWithAbort(80, signal);
 	}
 	throw new Error("Tempo esgotado aguardando o servidor VNC (wayvnc) responder.");
 }
@@ -314,6 +458,7 @@ export interface WsTcpBridge {
 	url: string;
 	port: number;
 	close(): Promise<void>;
+	closeSync?(): void;
 }
 
 /**
@@ -456,21 +601,37 @@ export async function startWsTcpBridge(
 				sockets.clear();
 				server.close(() => resolve());
 			}),
+		closeSync: () => {
+			for (const s of sockets) s.destroy();
+			sockets.clear();
+			try {
+				server.close();
+			} catch {
+				// servidor já fechado
+			}
+		},
 	};
 }
 
-function killProcessGroup(proc: ChildProcess | undefined): void {
-	if (!proc || proc.exitCode !== null || !proc.pid) return;
+function sendSigtermToProcessGroup(proc: ChildProcess | undefined): boolean {
+	if (!proc || proc.exitCode !== null || !proc.pid) return false;
 	const pid = proc.pid;
 	try {
 		process.kill(-pid, "SIGTERM");
+		return true;
 	} catch {
 		try {
 			proc.kill("SIGTERM");
+			return true;
 		} catch {
-			return;
+			return false;
 		}
 	}
+}
+
+function killProcessGroup(proc: ChildProcess | undefined): void {
+	if (!sendSigtermToProcessGroup(proc) || !proc?.pid) return;
+	const pid = proc.pid;
 	const timer = setTimeout(() => {
 		try {
 			process.kill(-pid, "SIGKILL");
@@ -488,6 +649,7 @@ function killProcessGroup(proc: ChildProcess | undefined): void {
 interface ManagedLinuxSession {
 	info: LinuxAppSessionInfo;
 	runtimeDir: string;
+	ready: boolean;
 	compositor?: ChildProcess;
 	vnc?: ChildProcess;
 	app?: ChildProcess;
@@ -495,8 +657,41 @@ interface ManagedLinuxSession {
 	maximizeTimers: NodeJS.Timeout[];
 }
 
+export interface LinuxAppPortalManagerOptions {
+	onStatusChange?: (info: LinuxAppSessionInfo) => void;
+}
+
 export class LinuxAppPortalManager {
 	readonly #sessions = new Map<string, ManagedLinuxSession>();
+	readonly #onStatusChange?: (info: LinuxAppSessionInfo) => void;
+	#x11Lock: Promise<void> = Promise.resolve();
+
+	constructor(options?: LinuxAppPortalManagerOptions) {
+		this.#onStatusChange = options?.onStatusChange;
+	}
+
+	#emitStatus(session: ManagedLinuxSession): void {
+		if (!this.#onStatusChange) return;
+		try {
+			this.#onStatusChange({ ...session.info });
+		} catch {
+			// callback externo não deve interromper o ciclo da sessão
+		}
+	}
+
+	async #withX11Lock<T>(fn: () => Promise<T>): Promise<T> {
+		const previous = this.#x11Lock;
+		let release!: () => void;
+		this.#x11Lock = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await previous;
+		try {
+			return await fn();
+		} finally {
+			release();
+		}
+	}
 
 	check(): LinuxAppDependencyStatus {
 		return checkLinuxAppDependencies();
@@ -570,6 +765,7 @@ export class LinuxAppPortalManager {
 		const renderer: "gles2" | "pixman" = deps.gpu ? "gles2" : "pixman";
 		const session: ManagedLinuxSession = {
 			runtimeDir,
+			ready: false,
 			maximizeTimers: [],
 			info: {
 				nodeId,
@@ -583,7 +779,6 @@ export class LinuxAppPortalManager {
 		this.#sessions.set(nodeId, session);
 
 		try {
-			const beforeX11 = listX11Sockets();
 			const configDir = path.join(runtimeDir, "labwc");
 			fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
 			fs.writeFileSync(
@@ -607,24 +802,43 @@ export class LinuxAppPortalManager {
 				{ mode: 0o600 },
 			);
 
-			const compositor = spawn("labwc", ["-C", configDir], {
-				detached: true,
-				stdio: "ignore",
-				env: buildHeadlessEnv({
-					baseEnv: process.env,
-					runtimeDir,
-					renderer,
-					isCompositor: true,
-				}),
+			// Serializa criação do socket Xwayland entre cards concorrentes para evitar troca de DISPLAY.
+			const { compositor, waylandDisplay, display } = await this.#withX11Lock(async () => {
+				if (this.#sessions.get(nodeId) !== session) {
+					throw new Error("Sessão cancelada antes de iniciar o compositor.");
+				}
+				const beforeX11 = listX11Sockets();
+				const comp = spawn("labwc", ["-C", configDir], {
+					detached: true,
+					stdio: "ignore",
+					env: buildHeadlessEnv({
+						baseEnv: process.env,
+						runtimeDir,
+						renderer,
+						isCompositor: true,
+					}),
+				});
+				comp.unref();
+				session.compositor = comp;
+
+				const compAbort = createProcessAbort(comp, "labwc");
+				try {
+					const wlDisplay = await Promise.race([
+						waitForWaylandSocket(runtimeDir, 8000, compAbort.signal),
+						compAbort.raceError,
+					]);
+					// Aguarda socket Xwayland criado pelo labwc (essencial para Spotify / apps X11)
+					const x11Display = await Promise.race([
+						waitForNewX11Socket(beforeX11, 1500, compAbort.signal),
+						compAbort.raceError,
+					]);
+					return { compositor: comp, waylandDisplay: wlDisplay, display: x11Display };
+				} finally {
+					compAbort.cleanup();
+				}
 			});
-			compositor.unref();
-			session.compositor = compositor;
 
-			const waylandDisplay = await waitForWaylandSocket(runtimeDir);
 			session.info.waylandDisplay = waylandDisplay;
-
-			// Aguarda socket Xwayland criado pelo labwc (essencial para Spotify / apps X11)
-			const display = await waitForNewX11Socket(beforeX11, 1500);
 			if (display) session.info.display = display;
 
 			// Socket Unix privado em runtimeDir (0700): compatível com @novnc/novnc (RFB type None),
@@ -638,7 +852,16 @@ export class LinuxAppPortalManager {
 				{ mode: 0o600 },
 			);
 
-			const vnc = spawn("wayvnc", ["-C", vncConfigPath, "-r", "-u", vncSocketPath], {
+			const keyboardLayout = detectWayvncKeyboardLayout();
+			const wayvncArgs = [
+				"-C",
+				vncConfigPath,
+				"-r",
+				...(keyboardLayout ? ["-k", keyboardLayout] : []),
+				"-u",
+				vncSocketPath,
+			];
+			const vnc = spawn("wayvnc", wayvncArgs, {
 				detached: true,
 				stdio: "ignore",
 				env: buildHeadlessEnv({
@@ -652,14 +875,24 @@ export class LinuxAppPortalManager {
 			});
 			vnc.unref();
 			session.vnc = vnc;
-			await waitForUnixSocket(vncSocketPath);
+			const vncAbort = createProcessAbort(vnc, "wayvnc");
+			try {
+				await Promise.race([
+					waitForUnixSocket(vncSocketPath, 6000, vncAbort.signal),
+					vncAbort.raceError,
+				]);
+			} finally {
+				vncAbort.cleanup();
+			}
 
 			const bridge = await startWsTcpBridge(vncSocketPath, token);
 			session.bridge = bridge;
 
+			const startedAt = Date.now();
+			const stderrCollector = createStderrCollector(1500);
 			const appProc = spawn(parsed.command, parsed.args, {
 				detached: true,
-				stdio: "ignore",
+				stdio: ["ignore", "ignore", "pipe"],
 				env: buildHeadlessEnv({
 					baseEnv: process.env,
 					runtimeDir,
@@ -669,10 +902,14 @@ export class LinuxAppPortalManager {
 					isCompositor: false,
 				}),
 			});
+			appProc.stderr?.on("data", (chunk: Buffer) => {
+				stderrCollector.push(chunk);
+			});
 			appProc.unref();
 			session.app = appProc;
 			session.info.pid = appProc.pid;
 			session.info.wsUrl = bridge.url;
+			session.ready = true;
 
 			// Apps CEF/Wayland lentos (ex.: Spotify, Blender, Godot) ignoram Maximize no mapa inicial.
 			// Reenvia Super+m (idempotente) após estabilizarem na tela.
@@ -688,21 +925,59 @@ export class LinuxAppPortalManager {
 
 			appProc.once("error", (err) => {
 				if (this.#sessions.get(nodeId) !== session) return;
+				for (const timer of session.maximizeTimers) clearTimeout(timer);
+				session.maximizeTimers.length = 0;
+				const tail = stderrCollector.tail();
 				session.info.state = "error";
+				session.info.exitCode = appProc.exitCode;
+				if (tail) session.info.stderrTail = tail;
 				session.info.error = `Não foi possível executar “${parsed.command}”: ${err.message}`;
+				this.#emitStatus(session);
 			});
 			appProc.once("exit", (code) => {
 				if (this.#sessions.get(nodeId) !== session) return;
-				session.info.state = code === 0 || code === null ? "stopped" : "error";
-				if (code && code !== 0) {
-					session.info.error = `Aplicativo encerrado com código ${code}.`;
+				for (const timer of session.maximizeTimers) clearTimeout(timer);
+				session.maximizeTimers.length = 0;
+				const elapsedMs = Date.now() - startedAt;
+				const tail = stderrCollector.tail();
+				const isProfileLockApp = PROFILE_LOCK_APP_RE.test(session.info.command);
+				const looksLikeAlreadyOpen =
+					ALREADY_OPEN_STDERR_RE.test(tail) || (elapsedMs < 3000 && isProfileLockApp);
+
+				session.info.exitCode = code;
+				if ((code !== null && code !== 0) || looksLikeAlreadyOpen) {
+					if (tail) session.info.stderrTail = tail;
 				}
+
+				if (code !== null && code !== 0) {
+					session.info.state = "error";
+					const base = `Aplicativo encerrado com código ${code}.`;
+					session.info.error = looksLikeAlreadyOpen
+						? `${base} Dica: parece haver outra instância deste aplicativo já aberta usando o mesmo perfil; feche-a ou inicie com um perfil separado.`
+						: base;
+				} else if (code === 0 && looksLikeAlreadyOpen) {
+					session.info.state = "error";
+					session.info.error =
+						"O aplicativo fechou logo após abrir. Dica: parece haver outra instância já aberta usando o mesmo perfil (como Spotify, Chrome ou Firefox); feche a instância existente ou use um perfil separado.";
+				} else {
+					session.info.state = "stopped";
+				}
+				this.#emitStatus(session);
 			});
-			compositor.once("exit", () => {
+			compositor.once("exit", (code) => {
 				if (this.#sessions.get(nodeId) !== session) return;
+				if (session.info.state === "running") {
+					session.info.state = code && code !== 0 ? "error" : "stopped";
+					session.info.exitCode = code;
+					if (code && code !== 0 && !session.info.error) {
+						session.info.error = `Compositor headless (labwc) encerrado com código ${code}.`;
+					}
+					this.#emitStatus(session);
+				}
 				void this.stop(nodeId);
 			});
 
+			this.#emitStatus(session);
 			return { ok: true, session: { ...session.info } };
 		} catch (err) {
 			await this.stop(nodeId);
@@ -719,6 +994,11 @@ export class LinuxAppPortalManager {
 		this.#sessions.delete(nodeId);
 		for (const timer of session.maximizeTimers) clearTimeout(timer);
 		session.maximizeTimers.length = 0;
+		if (session.ready && session.info.state === "running") {
+			session.info.state = "stopped";
+			this.#emitStatus(session);
+		}
+		session.app?.stderr?.destroy();
 		killProcessGroup(session.app);
 		killProcessGroup(session.vnc);
 		killProcessGroup(session.compositor);
@@ -733,8 +1013,40 @@ export class LinuxAppPortalManager {
 		return true;
 	}
 
+	async stopMany(nodeIds: readonly string[]): Promise<number> {
+		if (!nodeIds.length) return 0;
+		const uniqueIds = Array.from(new Set(nodeIds));
+		const results = await Promise.all(uniqueIds.map((id) => this.stop(id)));
+		return results.filter(Boolean).length;
+	}
+
 	async stopAll(): Promise<void> {
 		const ids = Array.from(this.#sessions.keys());
 		await Promise.all(ids.map((id) => this.stop(id)));
+	}
+
+	stopAllSync(): void {
+		const sessions = Array.from(this.#sessions.values());
+		this.#sessions.clear();
+		for (const session of sessions) {
+			for (const timer of session.maximizeTimers) clearTimeout(timer);
+			session.maximizeTimers.length = 0;
+			session.app?.stderr?.destroy();
+			sendSigtermToProcessGroup(session.app);
+			sendSigtermToProcessGroup(session.vnc);
+			sendSigtermToProcessGroup(session.compositor);
+			if (session.bridge) {
+				if (session.bridge.closeSync) {
+					session.bridge.closeSync();
+				} else {
+					void session.bridge.close().catch(() => {});
+				}
+			}
+			try {
+				fs.rmSync(session.runtimeDir, { recursive: true, force: true });
+			} catch {
+				// diretório já limpo
+			}
+		}
 	}
 }

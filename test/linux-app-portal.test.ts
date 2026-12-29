@@ -2,9 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import {
+	LinuxAppPortalManager,
 	buildHeadlessEnv,
 	checkLinuxAppDependencies,
+	createStderrCollector,
+	detectWayvncKeyboardLayout,
 	parseLinuxAppCommand,
 	startWsTcpBridge,
 } from "../src/main/linux-app-portal.ts";
@@ -135,4 +140,48 @@ test("startWsTcpBridge exige token válido e faz relay binário bidirecional em 
 		await bridge.close();
 		await new Promise<void>((resolve) => echoServer.close(() => resolve()));
 	}
+});
+
+test("parseLinuxAppCommand expande ~ e ~/ com segurança usando os.homedir()", () => {
+	const home = os.homedir();
+	assert.deepEqual(parseLinuxAppCommand("~/bin/meu-app --arquivo ~/projetos/cena.blend ~"), {
+		command: path.join(home, "bin/meu-app"),
+		args: ["--arquivo", path.join(home, "projetos/cena.blend"), home],
+	});
+	assert.deepEqual(parseLinuxAppCommand("godot", ["--path", "~/jogos/meu jogo"]), {
+		command: "godot",
+		args: ["--path", path.join(home, "jogos/meu jogo")],
+	});
+	assert.deepEqual(parseLinuxAppCommand("echo ~outro/caminho --dir=~/nao-expandir"), {
+		command: "echo",
+		args: ["~outro/caminho", "--dir=~/nao-expandir"],
+	});
+});
+
+test("detectWayvncKeyboardLayout identifica layout br apenas para locale pt_BR / pt-BR", () => {
+	assert.equal(detectWayvncKeyboardLayout({ LANG: "pt_BR.UTF-8" }), "br");
+	assert.equal(detectWayvncKeyboardLayout({ LC_MESSAGES: "pt-BR" }), "br");
+	assert.equal(detectWayvncKeyboardLayout({ LC_ALL: "pt_BR.UTF-8", LANG: "en_US.UTF-8" }), "br");
+	assert.equal(detectWayvncKeyboardLayout({ LANG: "en_US.UTF-8" }), undefined);
+	assert.equal(detectWayvncKeyboardLayout({ LC_ALL: "en_US.UTF-8", LANG: "pt_BR.UTF-8" }), undefined);
+	assert.equal(detectWayvncKeyboardLayout({}), undefined);
+});
+
+test("createStderrCollector limita a captura à cauda máxima configurada", () => {
+	const collector = createStderrCollector(10);
+	collector.push("12345");
+	collector.push(Buffer.from("67890abcdef"));
+	assert.equal(collector.tail(), "7890abcdef");
+});
+
+test("LinuxAppPortalManager stopMany e stopAllSync funcionam sem erro quando vazios", async () => {
+	const eventos: string[] = [];
+	const manager = new LinuxAppPortalManager({
+		onStatusChange: (info) => eventos.push(`${info.nodeId}:${info.state}`),
+	});
+	assert.equal(await manager.stopMany([]), 0);
+	assert.equal(await manager.stopMany(["inexistente-1", "inexistente-2"]), 0);
+	assert.doesNotThrow(() => manager.stopAllSync());
+	assert.deepEqual(manager.list(), []);
+	assert.deepEqual(eventos, []);
 });

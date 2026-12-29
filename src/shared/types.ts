@@ -198,6 +198,8 @@ export interface LinuxAppSessionInfo {
 	pid?: number;
 	command: string;
 	error?: string;
+	exitCode?: number | null;
+	stderrTail?: string;
 }
 
 export interface LinuxAppStartResult {
@@ -578,6 +580,7 @@ export interface OrquestraApi {
 	linuxAppMaximize(nodeId: string): Promise<boolean>;
 	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
 	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
+	onLinuxAppStatus(cb: (info: LinuxAppSessionInfo) => void): () => void;
 	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;

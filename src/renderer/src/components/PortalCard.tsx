@@ -976,7 +976,7 @@ export function PortalCard({
 					/>
 				</form>
 
-				{onDuplicate && (
+				{onDuplicate && !isLinuxAppPortal && (
 					<button
 						type="button"
 						className="card-mini-btn"

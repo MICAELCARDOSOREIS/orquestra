@@ -194,6 +194,8 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 		if (startingRef.current) return;
 		startingRef.current = true;
 		setViewState("starting");
+		sessionRef.current = null;
+		setSessionInfo(null);
 		setErrorMsg(null);
 		setMissingDeps([]);
 		try {
@@ -240,6 +242,24 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 			void connectRfb(sessionRef.current);
 		}
 	}, [viewState, disconnectRfb, connectRfb]);
+
+	// Escuta mudanças de status da sessão Linux emitidas pelo processo principal
+	useEffect(() => {
+		return window.orquestra.onLinuxAppStatus((info) => {
+			if (info.nodeId !== nodeId) return;
+			sessionRef.current = info;
+			setSessionInfo(info);
+			if (info.state === "error") {
+				disconnectRfb();
+				setViewState("error");
+				setErrorMsg(info.error ?? "O aplicativo foi encerrado com erro.");
+			} else if (info.state === "stopped") {
+				disconnectRfb();
+				setErrorMsg(null);
+				setViewState("stopped");
+			}
+		});
+	}, [nodeId, disconnectRfb]);
 
 	// Ao montar, tenta reconectar em sessão existente ou inicia automaticamente
 	useEffect(() => {
@@ -431,6 +451,19 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 						<Play size={22} aria-hidden="true" />
 						<strong>Aplicativo encerrado</strong>
 						<span>Clique para abrir {config.command} dentro deste card.</span>
+						{viewState === "stopped" && sessionInfo?.exitCode === 0 && (
+							<span className="linux-app-hint">
+								O aplicativo foi fechado. Se já houver outra janela do mesmo app aberta fora do Orquestra, feche-a antes de iniciar aqui.
+							</span>
+						)}
+						{viewState === "stopped" &&
+							sessionInfo?.stderrTail?.trim() &&
+							(Boolean(sessionInfo.error) ||
+								(sessionInfo.exitCode !== undefined &&
+									sessionInfo.exitCode !== null &&
+									sessionInfo.exitCode !== 0)) && (
+								<pre className="linux-app-stderr">{sessionInfo.stderrTail}</pre>
+							)}
 						<button type="button" className="btn accent" onClick={() => void startApp()}>
 							Iniciar {name}
 						</button>
@@ -441,6 +474,9 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 					<div className="linux-app-overlay error" role="alert">
 						<strong>Não foi possível executar o aplicativo</strong>
 						<span>{errorMsg || "Erro desconhecido na sessão isolada."}</span>
+						{sessionInfo?.stderrTail?.trim() && (
+							<pre className="linux-app-stderr">{sessionInfo.stderrTail}</pre>
+						)}
 						<button type="button" className="btn accent" onClick={() => void startApp()}>
 							Tentar novamente
 						</button>

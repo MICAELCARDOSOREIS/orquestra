@@ -64,6 +64,16 @@ const api: OrquestraApi = {
 	linuxAppMaximize: (nodeId) => ipcRenderer.invoke("linux-app:maximize", nodeId),
 	linuxAppStatus: (nodeId) => ipcRenderer.invoke("linux-app:status", nodeId),
 	linuxAppList: () => ipcRenderer.invoke("linux-app:list"),
+	onLinuxAppStatus: (cb) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			payload: import("../shared/types.ts").LinuxAppSessionInfo,
+		) => cb(payload);
+		ipcRenderer.on("linux-app:status-changed", listener);
+		return () => {
+			ipcRenderer.removeListener("linux-app:status-changed", listener);
+		};
+	},
 	testRemoteSpace: (remote) => ipcRenderer.invoke("space:test-remote", remote),
 	ptyStart: (req: PtyStartRequest) => ipcRenderer.invoke("pty:start", req),
 	ptyWrite: (nodeId: string, data: string) => ipcRenderer.send("pty:write", { nodeId, data }),
