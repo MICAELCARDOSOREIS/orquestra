@@ -982,6 +982,12 @@ void app.whenReady().then(async () => {
 					.filter((n) => n.floorId === floor.id && n.kind === "terminal")
 					.map((n) => n.id);
 				ptyManager.killMany(floorNodeIds);
+				const floorLinuxAppIds = ws.nodes
+					.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
+					.map((n) => n.id);
+				if (floorLinuxAppIds.length > 0) {
+					await linuxAppManager.stopMany(floorLinuxAppIds);
+				}
 			}
 			return res;
 		},
@@ -1010,6 +1016,12 @@ void app.whenReady().then(async () => {
 				.filter((n) => n.floorId === floor.id && n.kind === "terminal")
 				.map((n) => n.id);
 			ptyManager.killMany(floorNodeIds);
+			const floorLinuxAppIds = ws.nodes
+				.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
+				.map((n) => n.id);
+			if (floorLinuxAppIds.length > 0) {
+				await linuxAppManager.stopMany(floorLinuxAppIds);
+			}
 			return deleteFloorWorktree({
 				rootDir: ws.rootDir,
 				floor,

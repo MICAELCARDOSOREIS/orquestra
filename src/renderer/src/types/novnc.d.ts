@@ -25,6 +25,7 @@ declare module "@novnc/novnc" {
 		focus(): void;
 		blur(): void;
 		sendCredentials(credentials: { username?: string; password?: string }): void;
+		clipboardPasteFrom(text: string): void;
 		sendCtrlAltDel(): void;
 	}
 }

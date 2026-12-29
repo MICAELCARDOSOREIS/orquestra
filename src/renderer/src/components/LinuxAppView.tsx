@@ -62,6 +62,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 	const rfbRef = useRef<RFB | null>(null);
 	const sessionRef = useRef<LinuxAppSessionInfo | null>(null);
 	const startingRef = useRef(false);
+	const lastClipRef = useRef("");
 	const fbSizeRef = useRef({ w: config.width ?? 1280, h: config.height ?? 720 });
 	const [fitSize, setFitSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
 	const [viewState, setViewState] = useState<ViewState>("idle");
@@ -83,6 +84,20 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 		setFitSize((prev) =>
 			prev.width === next.width && prev.height === next.height ? prev : next,
 		);
+	}, []);
+
+	const syncHostClipboardToApp = useCallback(async () => {
+		const rfb = rfbRef.current;
+		if (!rfb || !navigator.clipboard?.readText) return;
+		try {
+			const text = await navigator.clipboard.readText();
+			if (text && text !== lastClipRef.current) {
+				lastClipRef.current = text;
+				rfb.clipboardPasteFrom(text);
+			}
+		} catch {
+			// ignora se a permissão de clipboard estiver negada
+		}
 	}, []);
 
 	// Mantém a escala interna de ponteiro do noVNC sincronizada com o tamanho REAL
@@ -167,6 +182,14 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 						username: info.username ?? "orquestra",
 						password: info.password ?? "",
 					});
+				});
+				rfb.addEventListener("clipboard", (ev) => {
+					if (rfbRef.current !== rfb) return;
+					const text = (ev.detail as { text?: string } | undefined)?.text;
+					if (typeof text === "string" && text !== lastClipRef.current) {
+						lastClipRef.current = text;
+						void navigator.clipboard?.writeText(text).catch(() => {});
+					}
 				});
 				rfb.addEventListener("disconnect", (ev) => {
 					if (rfbRef.current !== rfb) return;
@@ -393,9 +416,13 @@ export function LinuxAppView({ nodeId, name, config, unloaded }: LinuxAppViewPro
 			<div
 				ref={stageRef}
 				className="linux-app-stage"
-				onPointerDownCapture={syncPointerScale}
+				onPointerDownCapture={() => {
+					syncPointerScale();
+					void syncHostClipboardToApp();
+				}}
 				onPointerMoveCapture={syncPointerScale}
 				onWheelCapture={syncPointerScale}
+				onFocusCapture={() => void syncHostClipboardToApp()}
 			>
 				<div
 					ref={screenRef}
