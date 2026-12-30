@@ -352,6 +352,9 @@ export interface FloorScripts {
 	teardown?: string;
 }
 
+export type TextFile = { ok: true; content: string; version: string } | { ok: false; error: string };
+export type TextFileSaved = { ok: true; version: string } | { ok: false; error: string; conflict?: boolean };
+
 export interface SavedPrompt {
 	id: string;
 	name: string;
@@ -590,6 +593,8 @@ export interface OrquestraApi {
 	writeLinkedNoteFile(filePath: string, content: string): Promise<{ ok: boolean; error?: string }>;
 	gitDiff(dirPath: string): Promise<{ branch: string; status: string; diff: string }>;
 	gitRun(req: GitRequest): Promise<GitReply>;
+	readTextFile(filePath: string): Promise<TextFile>;
+	writeTextFile(filePath: string, content: string, version: string): Promise<TextFileSaved>;
 	/** Entrega uma instrução a um agente, abrindo-o se estiver parado. */
 	sendToAgent(nodeId: string, text: string): Promise<boolean>;
 	floorCreate(req: {

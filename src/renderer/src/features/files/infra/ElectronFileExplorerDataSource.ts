@@ -1,5 +1,5 @@
 import type { GitReply, GitRequest } from "../../../../../shared/git.ts";
-import type { DirEntry } from "../../../../../shared/types.ts";
+import type { DirEntry, TextFile, TextFileSaved } from "../../../../../shared/types.ts";
 import type {
 	FileSnippetResult,
 	GitDiffResult,
@@ -22,6 +22,14 @@ export class ElectronFileExplorerDataSource implements IFileExplorerDataSource {
 
 	gitDiff(dirPath: string): Promise<GitDiffResult> {
 		return window.orquestra.gitDiff(dirPath);
+	}
+
+	readText(filePath: string): Promise<TextFile> {
+		return window.orquestra.readTextFile(filePath);
+	}
+
+	writeText(filePath: string, content: string, version: string): Promise<TextFileSaved> {
+		return window.orquestra.writeTextFile(filePath, content, version);
 	}
 
 	git(req: GitRequest): Promise<GitReply> {

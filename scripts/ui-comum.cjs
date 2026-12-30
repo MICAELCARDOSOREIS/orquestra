@@ -28,6 +28,7 @@ async function abrir(perfil, { primeira = true, env = {} } = {}) {
 	});
 	const p = await app.firstWindow();
 	p.setDefaultTimeout(6000);
+	await fecharAvisoDeRam(p);
 	if (primeira) {
 		await p.locator('.cli-welcome input[value="shell"]').check();
 		await p.locator('.cli-welcome button[type="submit"]').click();
@@ -38,6 +39,12 @@ async function abrir(perfil, { primeira = true, env = {} } = {}) {
 	return { app, p };
 }
 
+/** Com pouca RAM livre no computador, o aviso (correto) do app cobriria os botões da suíte. */
+const fecharAvisoDeRam = (p) => {
+	const aviso = p.locator(".orq-toast", { hasText: "RAM livre baixa" });
+	return p.addLocatorHandler(aviso, () => aviso.getByRole("button", { name: "Fechar notificação" }).click());
+};
+
 async function esperar(verificar, descricao, ms = 8000) {
 	const fim = Date.now() + ms;
 	while (Date.now() < fim) {
@@ -47,4 +54,4 @@ async function esperar(verificar, descricao, ms = 8000) {
 	assert.fail(`tempo esgotado: ${descricao}`);
 }
 
-module.exports = { abrir, esperar };
+module.exports = { abrir, esperar, fecharAvisoDeRam };

@@ -1,5 +1,5 @@
 import { buildReviewPrompt, type DiffRow, type GitReply, type GitRequest } from "../../../../../shared/git.ts";
-import type { DirEntry } from "../../../../../shared/types.ts";
+import type { DirEntry, TextFile, TextFileSaved } from "../../../../../shared/types.ts";
 import { InfrastructureError, ValidationError } from "../../../shared/errors/domain-errors.ts";
 import {
 	type FileSnippetResult,
@@ -42,6 +42,22 @@ export class FileExplorerUseCases implements IFileExplorerUseCases {
 			throw new InfrastructureError(
 				err instanceof Error ? err.message : "Não foi possível ler o arquivo.",
 			);
+		}
+	}
+
+	async readText(filePath: string): Promise<TextFile> {
+		try {
+			return await this.#dataSource.readText(filePath);
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : "Não foi possível abrir o arquivo." };
+		}
+	}
+
+	async writeText(filePath: string, content: string, version: string): Promise<TextFileSaved> {
+		try {
+			return await this.#dataSource.writeText(filePath, content, version);
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : "Não foi possível salvar o arquivo." };
 		}
 	}
 

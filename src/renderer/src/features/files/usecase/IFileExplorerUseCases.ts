@@ -1,5 +1,5 @@
 import type { DiffRow, GitReply, GitRequest } from "../../../../../shared/git.ts";
-import type { DirEntry } from "../../../../../shared/types.ts";
+import type { DirEntry, TextFile, TextFileSaved } from "../../../../../shared/types.ts";
 import type {
 	FileSnippetResult,
 	GitDiffResult,
@@ -9,6 +9,8 @@ import type {
 export interface IFileExplorerUseCases {
 	loadDirectory(dirPath: string): Promise<DirEntry[]>;
 	readSnippet(filePath: string): Promise<FileSnippetResult>;
+	readText(filePath: string): Promise<TextFile>;
+	writeText(filePath: string, content: string, version: string): Promise<TextFileSaved>;
 	writeLinkedNoteFile(filePath: string, content: string): Promise<WriteLinkedNoteResult>;
 	loadGitDiff(dirPath: string): Promise<GitDiffResult>;
 	git<T = unknown>(req: GitRequest): Promise<GitReply<T>>;

@@ -307,6 +307,7 @@
 }
 
 .terminal-card .terminal-xterm-stage {
+	position: relative;
 	flex: 1;
 	min-height: 0;
 	min-width: 0;
@@ -760,4 +761,44 @@
 .terminal-card:not(.selected, :hover, :focus-within) .terminal-header-actions :is(.card-mini-btn, .maestro-badge-btn):not(.active) { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
 	.terminal-card .terminal-header-actions :is(.card-mini-btn, .maestro-badge-btn) { transition: none; }
+}
+
+.terminal-search {
+	position: absolute;
+	top: 8px;
+	right: 16px;
+	z-index: 5;
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 4px;
+	border: 1px solid var(--border-subtle);
+	border-radius: var(--r-md);
+	background: var(--bg-card-header);
+}
+
+.terminal-search input {
+	width: 190px;
+}
+
+.terminal-search-count {
+	min-width: 44px;
+	text-align: center;
+	color: var(--text-secondary);
+	font-size: var(--fs-sm);
+	font-variant-numeric: tabular-nums;
+}
+
+.chat-mermaid {
+	overflow-x: auto;
+	margin: 6px 0;
+	padding: 10px;
+	border-radius: var(--r-md);
+	background: var(--bg-card);
+}
+
+.chat-mermaid svg {
+	display: block;
+	max-width: 100%;
+	margin: 0 auto;
 }

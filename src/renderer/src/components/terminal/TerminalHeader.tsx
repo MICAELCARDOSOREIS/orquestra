@@ -12,6 +12,7 @@ import {
 	Paperclip,
 	Pencil,
 	RotateCw,
+	Search,
 	Sparkles,
 	Square,
 	Terminal as TerminalIcon,
@@ -37,6 +38,7 @@ export interface TerminalHeaderProps {
 	onToggleAutoScrollLock: () => void;
 	onRestart: () => Promise<void>;
 	onClearTerminal: () => void;
+	onSearch: () => void;
 	onAttach: (pickFolder: boolean) => Promise<void>;
 	onKillSession: () => Promise<void>;
 	onListProcesses: () => Promise<PtyProcessInfo[]>;
@@ -58,6 +60,7 @@ export function TerminalHeader({
 	onToggleAutoScrollLock,
 	onRestart,
 	onClearTerminal,
+	onSearch,
 	onAttach,
 	onKillSession,
 	onListProcesses,
@@ -595,6 +598,19 @@ export function TerminalHeader({
 							>
 								<Eraser size={13} />
 								<span>Limpar tela</span>
+							</button>
+							<button
+								type="button"
+								className="terminal-menu-item"
+								role="menuitem"
+								disabled={node.chatMode}
+								onClick={() => {
+									closeActionsMenu(false);
+									onSearch();
+								}}
+							>
+								<Search size={13} />
+								<span>Buscar no terminal</span>
 							</button>
 
 							<div className="terminal-menu-divider" role="separator" />

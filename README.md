@@ -72,6 +72,15 @@ orquestra app maximize <alvo> | stop <alvo>
 
 Use `--` antes de comandos com flags próprias (ex.: `orquestra app start --name ok -- zenity --info --text="OK"`).
 
+## Terminal, chat e arquivos
+
+- **Buscar no terminal:** menu ⋯ do card. `Enter` avança, `Shift+Enter` volta e `Esc` fecha.
+- **Aparência e cópia:** em Configurações, Terminal, escolha as cores (Orquestra, Dracula, Nord, Gruvbox ou Claro) e ligue "Copiar ao selecionar".
+- **GPU:** opcional, na mesma página. Vale para o terminal selecionado com zoom em 100%; fora disso o texto ficaria borrado.
+- **Diagramas:** um bloco `mermaid` enviado por um agente aparece desenhado no chat.
+- **Editor:** no card de Arquivos, abra um arquivo e clique em "Editar" (`Ctrl+S` salva; UTF-8, até 1 MiB). Se um agente mudar o arquivo enquanto você edita, nada é sobrescrito sem você escolher.
+- **Rotinas:** a pré-condição aceita vários comandos com `&&`. Pipes e redirecionamentos continuam sem efeito, porque nada passa pelo shell.
+
 ## Execução, Testes e Instalação Local
 
 ```bash

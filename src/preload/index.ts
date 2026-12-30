@@ -39,6 +39,8 @@ const api: OrquestraApi = {
 	writeLinkedNoteFile: (filePath: string, content: string) =>
 		ipcRenderer.invoke("fs:write-note", { filePath, content }),
 	gitDiff: (dirPath: string) => ipcRenderer.invoke("git:diff", dirPath),
+	readTextFile: (filePath) => ipcRenderer.invoke("files:read-text", filePath),
+	writeTextFile: (filePath, content, version) => ipcRenderer.invoke("files:write-text", filePath, content, version),
 	gitRun: (req) => ipcRenderer.invoke("git:run", req),
 	sendToAgent: (nodeId, text) => ipcRenderer.invoke("agent:send", nodeId, text),
 	floorCreate: (req) => ipcRenderer.invoke("floor:create", req),

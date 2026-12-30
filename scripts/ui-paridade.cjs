@@ -37,6 +37,7 @@ const errors = [];
 	try {
 		const p = await app.firstWindow();
 		p.setDefaultTimeout(3000);
+		await require("./ui-comum.cjs").fecharAvisoDeRam(p);
 		p.on("pageerror", (e) => errors.push(e.message));
 		const click = (name) =>
 			p

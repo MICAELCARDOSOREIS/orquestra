@@ -1,3 +1,4 @@
+import { TerminalPrefsSettings } from "../terminal/TerminalPrefsSettings.tsx";
 import { lazy, Suspense, type RefObject } from "react";
 import {
 	Copy,
@@ -341,6 +342,7 @@ export function CanvasSettingsDialog({
 									<input type="checkbox" checked={cursorBlink} onChange={onToggleCursorBlink} />{" "}
 									Cursor piscante
 								</label>
+								<TerminalPrefsSettings />
 							</>
 						)}
 						<Suspense

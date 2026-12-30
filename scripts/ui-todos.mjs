@@ -40,6 +40,8 @@ function runSuite(file) {
 			const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
 			const ok = read(status).trim() === "0";
 			console.log(`${ok ? "OK   " : "FALHA"} ${file} (${Math.round((Date.now() - started) / 1000)}s)`);
+			// Com um filtro, quem roda quer ver o que a suíte disse.
+			if (ok && process.argv[2]) console.log(read(log).trimEnd());
 			if (!ok) console.log(read(log).slice(-2500) || "  o compositor virtual não iniciou a suíte");
 			fs.rmSync(dir, { recursive: true, force: true });
 			resolve(ok);

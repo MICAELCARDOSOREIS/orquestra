@@ -135,3 +135,11 @@ Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: 
 - Decisão e limites no ADR 0004; servidor em `src/main/mobile-access.ts` e página em `src/main/mobile-page.ts`.
 - `ORQUESTRA_MOBILE_LOOPBACK=1` troca o endereço por `127.0.0.1` para os testes; nenhuma variável abre para outra rede.
 - Verificação: `test/mobile-access.test.ts` e `scripts/ui-celular.cjs`. Um celular físico pelo Tailscale não foi testado.
+
+## Terminal, diagramas e editor de arquivos
+
+- As preferências (`terminal-prefs.ts`) ficam no `localStorage` deste computador e valem para todos os cards sem recriar a sessão.
+- O WebGL é opcional e só entra no card selecionado, com zoom em 100%. O Chromium limita os contextos por página, e o canvas ampliaria a imagem pronta. Se o contexto se perde, o xterm volta ao modo normal.
+- O Mermaid é carregado no primeiro diagrama, com `securityLevel: "strict"`. Se a sintaxe for inválida, o texto original permanece.
+- O editor lê e grava só dentro das raízes permitidas (`text-files.ts`). A gravação confere o hash lido ao abrir e recusa se o arquivo mudou. O rascunho sobrevive à troca de andar, mas não ao fechamento do app.
+- A pré-condição das rotinas separa `&&` fora de aspas e roda cada passo com `execFile`, sem shell. Para no primeiro que falhar.

@@ -1,5 +1,5 @@
 import type { GitReply, GitRequest } from "../../../../../shared/git.ts";
-import type { DirEntry } from "../../../../../shared/types.ts";
+import type { DirEntry, TextFile, TextFileSaved } from "../../../../../shared/types.ts";
 import type {
 	FileSnippetResult,
 	GitDiffResult,
@@ -60,6 +60,14 @@ export class MemoryFileExplorerDataSource implements IFileExplorerDataSource {
 	readonly gitRequests: GitRequest[] = [];
 	readonly sent: Array<{ nodeId: string; text: string }> = [];
 	agentAvailable = true;
+
+	async readText(): Promise<TextFile> {
+		return { ok: false, error: "Indisponível em memória." };
+	}
+
+	async writeText(): Promise<TextFileSaved> {
+		return { ok: false, error: "Indisponível em memória." };
+	}
 
 	async git(req: GitRequest): Promise<GitReply> {
 		this.gitRequests.push(req);

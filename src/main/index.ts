@@ -40,6 +40,7 @@ import { PersistentSessions } from "./persistent-sessions.ts";
 import { PtyManager } from "./pty-manager.ts";
 import { testRemoteConnection } from "./remote-spaces.ts";
 import { RoutineScheduler } from "./routines.ts";
+import { registerTextFiles } from "./text-files.ts";
 import { WorkspaceStore } from "./store.ts";
 
 let mainWindow: BrowserWindow | null = null;
@@ -1010,6 +1011,7 @@ void app.whenReady().then(async () => {
 		return gitDiff(dirPath, getAllowedRoots(cachedState));
 	});
 
+	registerTextFiles(ipcMain, assertAuthorizedSender, () => getAllowedRoots(cachedState));
 	registerGitActions(ipcMain, assertAuthorizedSender, () => getAllowedRoots(cachedState), async (nodeId, text) => {
 		const node = cachedState.workspaces.flatMap((w) => w.nodes).find((n) => n.id === nodeId);
 		// Em um shell comum o texto viraria comando.

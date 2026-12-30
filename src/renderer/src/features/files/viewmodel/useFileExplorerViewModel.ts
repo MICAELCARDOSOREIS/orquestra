@@ -26,6 +26,8 @@ const unconfiguredFileExplorerUseCases: IFileExplorerUseCases = {
 			"FileExplorerUseCases não configurado. Injete via parâmetro ou registre no container DI.",
 		);
 	},
+	readText: async () => ({ ok: false, error: "FileExplorerUseCases não configurado." }),
+	writeText: async () => ({ ok: false, error: "FileExplorerUseCases não configurado." }),
 	git: async () => ({ ok: false, error: "FileExplorerUseCases não configurado." }),
 	askAgent: async () => {
 		throw new InfrastructureError("FileExplorerUseCases não configurado.");

@@ -303,7 +303,11 @@ export function parseRichChatSegments(text: string): RichChatSegment[] {
 
 		if (match[1] !== undefined) {
 			const codeBody = match[1].endsWith("\n") ? match[1].slice(0, -1) : match[1];
-			segments.push({ type: "code-block", content: codeBody });
+			segments.push({
+				type: "code-block",
+				content: codeBody,
+				...(/^```mermaid\s*\n/i.test(match[0]) ? { label: "mermaid" } : {}),
+			});
 		} else if (match[2] !== undefined) {
 			segments.push({ type: "math-block", content: match[2].trim() });
 		} else if (match[3] !== undefined) {

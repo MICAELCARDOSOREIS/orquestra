@@ -5,6 +5,7 @@ import {
 	Folder,
 	FolderTree,
 	GitCompareArrows,
+	Pencil,
 	RefreshCw,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -13,6 +14,8 @@ import { handleRovingKeyDown } from "../../../shared/ui-format.ts";
 import { formatFileSize } from "../model/IFileExplorerDataSource.ts";
 import type { IFileExplorerUseCases } from "../usecase/IFileExplorerUseCases.ts";
 import { useFileExplorerViewModel } from "../viewmodel/useFileExplorerViewModel.ts";
+import { hasDraft } from "../viewmodel/useFileEditor.ts";
+import { FileEditor } from "./FileEditor.tsx";
 import { GitReview, type ReviewAgent } from "./GitReview.tsx";
 
 const MIN_FILE_CARD_WIDTH = 360;
@@ -60,6 +63,9 @@ export function FileTreeCard({
 
 	const previousRename = useRef(renameSignal ?? 0);
 	const cancelRenameRef = useRef(false);
+	const [editingPath, setEditingPath] = useState<string | null>(() =>
+		hasDraft(node.selectedFile ?? null) ? (node.selectedFile ?? null) : null,
+	);
 	const [editingTitle, setEditingTitle] = useState(false);
 	const [titleDraft, setTitleDraft] = useState(node.name);
 
@@ -308,6 +314,8 @@ export function FileTreeCard({
 												if (entry.isDirectory) {
 													void vm.openDirectory(entry.path);
 												} else {
+													// Um rascunho aberto continua guardado e volta ao reabrir o arquivo.
+													setEditingPath(hasDraft(entry.path) ? entry.path : null);
 													void vm.selectFile(entry.path);
 												}
 											}}
@@ -358,7 +366,17 @@ export function FileTreeCard({
 						</div>
 
 						<div className="file-tree-preview">
-							{vm.loadingFile ? (
+							{editingPath ? (
+								<FileEditor
+									key={editingPath}
+									path={editingPath}
+									useCases={useCases}
+									onClose={() => {
+										setEditingPath(null);
+										void vm.refresh();
+									}}
+								/>
+							) : vm.loadingFile ? (
 								<div className="file-tree-msg">Lendo arquivo...</div>
 							) : vm.snippet === null ? (
 								<div className="file-tree-msg">
@@ -371,6 +389,13 @@ export function FileTreeCard({
 											Prévia truncada para preservar memória.
 										</div>
 									)}
+									<button
+										type="button"
+										className="btn btn-sm file-tree-edit"
+										onClick={() => setEditingPath(vm.selectedFile)}
+									>
+										<Pencil size={12} aria-hidden="true" /> Editar
+									</button>
 									<pre className="file-tree-code">{vm.snippet}</pre>
 								</>
 							)}
