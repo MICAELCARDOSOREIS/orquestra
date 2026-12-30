@@ -1,4 +1,5 @@
 import {
+	Circle,
 	Copy,
 	ExternalLink,
 	Maximize2,
@@ -11,6 +12,11 @@ import {
 	Volume2,
 	VolumeX,
 } from "lucide-react";
+import {
+	formatMacroScript,
+	normalizeMacroKey,
+	type RecordedMacroEvent,
+} from "./linux-app-macro.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type RFB from "@novnc/novnc";
@@ -89,6 +95,9 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	const [audioVol, setAudioVol] = useState(100);
 	const [audioOpen, setAudioOpen] = useState(false);
 	const [memoryMb, setMemoryMb] = useState<number | null>(null);
+	const [recordingMacro, setRecordingMacro] = useState(false);
+	const [macroNotice, setMacroNotice] = useState<string | null>(null);
+	const macroEventsRef = useRef<RecordedMacroEvent[]>([]);
 	const [viewState, setViewState] = useState<ViewState>("idle");
 	const [sessionInfo, setSessionInfo] = useState<LinuxAppSessionInfo | null>(null);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -417,6 +426,52 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 		};
 	}, [viewState, nodeId]);
 
+	const toggleMacroRecording = useCallback(() => {
+		if (!recordingMacro) {
+			macroEventsRef.current = [];
+			setMacroNotice(null);
+			setRecordingMacro(true);
+			return;
+		}
+		setRecordingMacro(false);
+		const captured = macroEventsRef.current;
+		macroEventsRef.current = [];
+		if (captured.length === 0) {
+			setMacroNotice("Nenhum evento gravado");
+		} else {
+			const script = formatMacroScript(name, captured);
+			void navigator.clipboard?.writeText(script).catch(() => {});
+			setMacroNotice(`Macro copiada (${captured.length})`);
+		}
+		window.setTimeout(() => setMacroNotice(null), 3500);
+	}, [recordingMacro, name]);
+
+	const handleMacroPointerDown = useCallback(
+		(e: React.PointerEvent<HTMLDivElement>) => {
+			if (!recordingMacro) return;
+			const activeContainer = pipMode ? pipScreenRef.current : screenRef.current;
+			const canvas = activeContainer?.querySelector("canvas");
+			if (!canvas) return;
+			const rect = canvas.getBoundingClientRect();
+			if (rect.width <= 0 || rect.height <= 0) return;
+			const x = ((e.clientX - rect.left) / rect.width) * (canvas.width || fbSizeRef.current.w);
+			const y = ((e.clientY - rect.top) / rect.height) * (canvas.height || fbSizeRef.current.h);
+			const button: "left" | "middle" | "right" =
+				e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
+			macroEventsRef.current.push({ kind: "click", x, y, button });
+		},
+		[recordingMacro, pipMode],
+	);
+
+	const handleMacroKeyDown = useCallback(
+		(e: React.KeyboardEvent<HTMLDivElement>) => {
+			if (!recordingMacro) return;
+			const norm = normalizeMacroKey(e);
+			if (norm) macroEventsRef.current.push(norm);
+		},
+		[recordingMacro],
+	);
+
 	const detachApp = useCallback(async () => {
 		setPipMode(false);
 		disconnectRfb();
@@ -526,7 +581,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 				<span className={`linux-app-dot ${viewState}`} aria-hidden="true" />
 				<span className="linux-app-status">{statusLabel}</span>
 				<span className="linux-app-cmd" title={config.command}>
-					{config.command}
+					{macroNotice ?? config.command}
 				</span>
 
 				<div className="linux-app-actions">
@@ -556,6 +611,24 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 
 					{viewState === "running" && (
 						<>
+							<button
+								type="button"
+								className={`linux-app-btn icon ${recordingMacro ? "danger" : ""}`}
+								onClick={toggleMacroRecording}
+								title={
+									recordingMacro
+										? "Parar gravação e copiar script orquestra app"
+										: "Gravar macro de cliques/teclas como script orquestra app"
+								}
+								aria-label={recordingMacro ? "Parar gravação de macro" : "Gravar macro"}
+								aria-pressed={recordingMacro}
+							>
+								<Circle
+									size={10}
+									fill={recordingMacro ? "currentColor" : "none"}
+									aria-hidden="true"
+								/>
+							</button>
 							<span className="linux-app-audio-wrap">
 								<button
 									type="button"
@@ -662,10 +735,12 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 			<div
 				ref={stageRef}
 				className="linux-app-stage"
-				onPointerDownCapture={() => {
+				onPointerDownCapture={(e) => {
 					syncPointerScale();
 					void syncHostClipboardToApp();
+					handleMacroPointerDown(e);
 				}}
+				onKeyDownCapture={handleMacroKeyDown}
 				onFocusCapture={() => void syncHostClipboardToApp()}
 			>
 				<div

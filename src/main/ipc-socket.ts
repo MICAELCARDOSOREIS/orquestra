@@ -21,7 +21,7 @@ import {
 import { handlePartitura, handlePreset, handleRole, handleRoutine } from "./ipc/handlers-automation.ts";
 import { handleNote } from "./ipc/handlers-note.ts";
 import { handleArrange, handleBand, handleConnect, handleDismiss, handleRecruit } from "./ipc/handlers-orchestration.ts";
-import { handleLinuxApp, handlePortal } from "./ipc/handlers-portal.ts";
+import { handleLinuxApp, handleNiri, handlePortal } from "./ipc/handlers-portal.ts";
 import {
 	handleAsk,
 	handleCheck,
@@ -327,6 +327,8 @@ export class IpcSocketServer {
 					return await handleNote(ctx, id, subaction, params, callerNodeId);
 				case "portal":
 					return await handlePortal(ctx, id, subaction, params, callerNodeId);
+				case "niri":
+					return await handleNiri(id, subaction, params);
 				case "app":
 					return await handleLinuxApp(ctx, id, subaction, params, callerNodeId);
 				case "space":

@@ -103,6 +103,9 @@ Comandos disponíveis:
   app move <alvo> <x> <y> | drag <alvo> <x1> <y1> <x2> <y2> [--steps <n>] | scroll <alvo> <dy> [--x <x>] [--y <y>]
       Lança e controla apps Linux embutidos (Wayland/Xwayland isolado via labwc/wayvnc/RFB/grim/wtype).
 
+  niri windows | focus <id|app|titulo> | toggle-orquestra
+      Lista e foca janelas nativas no compositor Wayland Niri via \`niri msg --json\`.
+
   space list | test <alvo>
   space create <nome> [--color <cor>] [--icon <icone>]
                [--ssh <host> [--port <n>] [--key <arq>] | --docker <cont> | --podman <cont> | --tmux <pref> | --sandbox <img:tag>] [--dir <caminho>]
@@ -172,6 +175,7 @@ Comandos disponíveis:
 export const COMMAND_HELP = {
 	list: `Uso: orquestra list [--floor <id>] [--workspace <ref>] [--json]\nLista você, cards conectados (incluindo membros de band), árvore de notas e conexões.`,
 	app: `Uso:\n  orquestra app check | list | status <alvo>\n  orquestra app start [--name <nome>] [--width <n>] [--height <n>] [--isolated] [--] <comando...>\n  orquestra app stop <alvo> | maximize <alvo> | resize <alvo> <largura> <altura> | wait <alvo> [--state <running|stopped>] [--timeout <ms>]\n  orquestra app screenshot <alvo> [--out <arquivo.png>]\n  orquestra app type <alvo> [--] <texto>\n  orquestra app key <alvo> <tecla>\n  orquestra app click <alvo> <x> <y> [--right|--middle|--double]\n  orquestra app move <alvo> <x> <y>\n  orquestra app drag <alvo> <x1> <y1> <x2> <y2> [--right|--middle] [--steps <n>]\n  orquestra app scroll <alvo> <dy> [--x <x>] [--y <y>]\nUse \`--\` antes do comando quando ele tiver flags próprias (ex.: \`orquestra app start --name ok -- zenity --info --text="OK"\`).`,
+	niri: `Uso:\n  orquestra niri windows\n  orquestra niri focus <id|app_id|titulo>\n  orquestra niri toggle-orquestra\nIntegra o Orquestra com janelas nativas do compositor Wayland Niri.`,
 	ask: `Uso:\n  orquestra ask <alvo> <prompt> [--raw] [--no-wait] [--timeout <ms>]\n  orquestra ask --batch '{"A": "prompt", "B": "prompt"}' [--timeout <ms>]\nEnvia prompt a terminais conectados (suporta "Nome @ Workspace" e "Nome @ Space > Workspace").\nO timeout do socket acompanha automaticamente --timeout + margem.`,
 	check: `Uso: orquestra check <alvo> [--lines <n>] [--json]\nLê a saída atual do terminal alvo sem enviar entrada.`,
 	say: `Uso:\n  orquestra say [mensagem] [--thread <cor>] [--progress] [--file [caminho]] [--attach <arquivo>...]\n  orquestra say --question <texto> --option <A> [--detail <nota>] [--recommended] --option <B>\n  cat resposta.md | orquestra say\nEnvia mensagem no chat do terminal. --file limitado a 256 KB; --question exige ao menos 2 --option.`,

@@ -495,6 +495,17 @@ function buildRequest(positionals, flags) {
 			};
 		}
 
+		case "niri": {
+			return {
+				action: "niri",
+				subaction: sub ?? "windows",
+				params: {
+					...baseParams,
+					...(rest.length > 0 ? { target: rest.join(" ") } : {}),
+				},
+			};
+		}
+
 		case "portal": {
 			if (sub === "devices") {
 				return { action: "portal", subaction: "devices", params: {} };
