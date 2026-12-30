@@ -296,6 +296,8 @@ export function buildTerminalEnv(baseEnv: NodeJS.ProcessEnv = process.env): Reco
 	if (!currentPath.split(":").includes(localBin)) {
 		env.PATH = `${localBin}:${currentPath}`;
 	}
+	// Do AppImage; programas abertos no terminal se confundiriam com ele.
+	for (const name of ["APPIMAGE", "APPDIR", "ARGV0", "OWD"]) delete env[name];
 	env.TERM = "xterm-256color";
 	env.COLORTERM = "truecolor";
 	return env;

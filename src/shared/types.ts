@@ -352,6 +352,13 @@ export interface FloorScripts {
 	teardown?: string;
 }
 
+export type UpdateAction = "check" | "download" | "restart";
+export interface UpdateStatus {
+	message: string;
+	/** Próximo passo oferecido ao usuário. */
+	next?: UpdateAction;
+}
+
 export type TextFile = { ok: true; content: string; version: string } | { ok: false; error: string };
 export type TextFileSaved = { ok: true; version: string } | { ok: false; error: string; conflict?: boolean };
 
@@ -578,6 +585,7 @@ export interface OrquestraApi {
 	backups: typeof import("../preload/backups.ts").backups;
 	preferences(value?: import("./preferences.ts").Preferences): Promise<import("./preferences.ts").Preferences>;
 	desktopInfo(action:string): Promise<string>;
+	appUpdate(action: UpdateAction): Promise<UpdateStatus>;
 	openEditor(workspaceId: string, floorId: string, editor: "code" | "antigravity"): Promise<boolean>;
 	loadState(): Promise<AppState>;
 	saveState(state: AppState): Promise<{ ok: boolean; revision?: number }>;

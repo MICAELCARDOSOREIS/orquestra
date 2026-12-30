@@ -1,3 +1,4 @@
+import { UpdatesPanel } from "./UpdatesPanel.tsx";
 import { useEffect, useState } from "react";
 import type { Preferences } from "../../../shared/preferences.ts";
 
@@ -16,12 +17,11 @@ const groups: Record<string, Partial<Record<keyof Preferences, string>>> = {
 		badge: "Exibir contador no ícone quando disponível",
 		flash: "Destacar janela em segundo plano",
 	},
-	Atualizações: { updates: "Verificar versões no repositório ao iniciar" },
+	Atualizações: { updates: "Verificar novas versões ao iniciar" },
 };
 const actions: Record<string, string> = {
 	Git: "git",
 	Ambientes: "env",
-	Atualizações: "updates",
 	Sobre: "about",
 };
 
@@ -75,7 +75,7 @@ export function Desktop({ page }: { page: string }) {
 					com imagem local.
 				</p>
 			)}
-			{page === "Atualizações" && <p>A consulta lê as tags do remoto origin. A instalação é manual.</p>}
+			{page === "Atualizações" && <UpdatesPanel />}
 			{page === "Git" ? (
 				<div
 					style={{

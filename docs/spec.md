@@ -143,3 +143,11 @@ Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: 
 - O Mermaid é carregado no primeiro diagrama, com `securityLevel: "strict"`. Se a sintaxe for inválida, o texto original permanece.
 - O editor lê e grava só dentro das raízes permitidas (`text-files.ts`). A gravação confere o hash lido ao abrir e recusa se o arquivo mudou. O rascunho sobrevive à troca de andar, mas não ao fechamento do app.
 - A pré-condição das rotinas separa `&&` fora de aspas e roda cada passo com `execFile`, sem shell. Para no primeiro que falhar.
+
+## Pacotes e atualização
+
+- O AppImage e o `.deb` são gerados pelo `electron-builder`. O AppImage usa o runtime estático e dispensa a `libfuse2`.
+- A CLI do app instalado roda com o Node do próprio Electron, por um lançador em `<perfil>/bin/orquestra`. O caminho é estável, embora o AppImage seja montado em uma pasta nova a cada abertura; assim as sessões persistentes continuam achando a CLI.
+- `dropBundlePaths` tira as pastas do AppImage do ambiente antes de abrir qualquer terminal.
+- `updates.ts` nunca baixa sozinho e instala no evento `quit`, depois da gravação do estado. `quitAndInstall` não é usado porque abriria a versão nova com a antiga ainda gravando.
+- A integridade do pacote depende do HTTPS do GitHub e do SHA-512 em `latest-linux.yml`. Não há assinatura própria.

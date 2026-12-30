@@ -4,7 +4,8 @@ import { promisify } from "node:util";
 import fs from "node:fs";
 import path from "node:path";
 import { changes, sanitizePreferences } from "../shared/preferences.ts";
-import type { AppState } from "../shared/types.ts";
+import type { AppState, UpdateAction, UpdateStatus } from "../shared/types.ts";
+import { runUpdate } from "./updates.ts";
 
 const run = promisify(execFile);
 
@@ -76,7 +77,7 @@ export function desktop() {
 		}
 		exiting = true;
 	});
-	const options = { timeout: 8000, cwd: app.getAppPath(), env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
+	const options = { timeout: 8000, cwd: app.isPackaged ? app.getPath("home") : app.getAppPath(), env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } };
 	async function updates() {
 		try {
 			const { stdout } = await run("git", ["remote"], options);
@@ -93,6 +94,22 @@ export function desktop() {
 			return "Não foi possível verificar as versões do repositório.";
 		}
 	}
+	const update = (action: UpdateAction): Promise<UpdateStatus> =>
+		runUpdate(
+			action,
+			() => {
+				app.quit();
+				return exiting;
+			},
+			updates,
+		);
+	ipcMain.handle("desktop:update", (event, action: UpdateAction) => {
+		if (event.sender !== win?.webContents || event.senderFrame !== event.sender.mainFrame) {
+			throw Error("Janela inválida");
+		}
+		if (action !== "check" && action !== "download" && action !== "restart") throw Error("Ação inválida");
+		return update(action);
+	});
 	ipcMain.handle("desktop:prefs", (event, value?: unknown) => {
 		if (event.sender !== win?.webContents || event.senderFrame !== event.sender.mainFrame) {
 			throw Error("Janela inválida");
@@ -121,7 +138,6 @@ export function desktop() {
 		if (event.sender !== win?.webContents || event.senderFrame !== event.sender.mainFrame) {
 			throw Error("Janela inválida");
 		}
-		if (action === "updates") return updates();
 		if (action === "about")
 			return (
 				"Orquestra " +
@@ -184,13 +200,9 @@ export function desktop() {
 				}
 			});
 			if (prefs.updates)
-				void updates().then((body) => {
-					if (
-						body.startsWith("Última") &&
-						!body.endsWith("v" + app.getVersion()) &&
-						Notification.isSupported()
-					)
-						new Notification({ title: "Orquestra", body }).show();
+				void update("check").then(({ message, next }) => {
+					const news = next === "download" || (message.startsWith("Última") && !message.endsWith("v" + app.getVersion()));
+					if (news && Notification.isSupported()) new Notification({ title: "Orquestra", body: message }).show();
 				});
 		},
 		notify(before: AppState, after: AppState) {

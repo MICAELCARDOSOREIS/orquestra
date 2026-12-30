@@ -97,6 +97,14 @@ npm run test:ui              # suíte Playwright de regressão (Modo Foco, naveg
 node scripts/install-desktop.mjs  # instala launcher ~/Applications/Orquestra/orquestra e atalho .desktop
 ```
 
+### Pacotes e atualização
+
+`npm run package` gera o AppImage e o `.deb` em `release/`. Nenhum dos dois exige Node no computador, nem para a CLI.
+
+Em Configurações, Atualizações, o app instalado procura, baixa e instala a versão nova quando você pede. A troca acontece ao fechar, depois de salvar tudo; no `.deb`, o sistema pede a senha de administrador.
+
+Para publicar, aumente a versão no `package.json` e envie a tag `v<versão>`. O workflow `release.yml` testa, gera os pacotes e cria um rascunho no GitHub. As pessoas só recebem a versão quando você publica o rascunho.
+
 Scripts interativos opcionais (usam Playwright local, resolvido automaticamente via `ORQUESTRA_PLAYWRIGHT_PATH`, `playwright` ou `~/Projetos/diario/node_modules/playwright`):
 
 ```bash

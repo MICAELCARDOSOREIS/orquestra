@@ -36,6 +36,7 @@ import { registerGitActions, toPastedPrompt } from "./git-actions.ts";
 import { registerFloorHandlers } from "./floor-ipc.ts";
 import { FloorScriptRunner } from "./floor-scripts.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
+import { dropBundlePaths, writeCliLauncher } from "./packaged-env.ts";
 import { PersistentSessions } from "./persistent-sessions.ts";
 import { PtyManager } from "./pty-manager.ts";
 import { testRemoteConnection } from "./remote-spaces.ts";
@@ -360,8 +361,16 @@ void app.whenReady().then(async () => {
 
 	const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
 	const socketPath = path.join(runtimeDir, `orquestra-${process.pid}.sock`);
-	const cliDir = path.resolve(__dirname, "..", "bin");
-	const cliPath = path.join(cliDir, "orquestra-cli.mjs");
+	let cliPath = path.resolve(__dirname, "..", "bin", "orquestra-cli.mjs");
+	if (app.isPackaged) {
+		dropBundlePaths(process.env);
+		cliPath = writeCliLauncher(
+			path.join(app.getPath("userData"), "bin"),
+			process.execPath,
+			path.join(process.resourcesPath, "app.asar.unpacked", "bin", "orquestra-cli.mjs"),
+		);
+	}
+	const cliDir = path.dirname(cliPath);
 
 	let claudeHooksFile: string | null = null;
 	try {

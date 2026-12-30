@@ -1,0 +1,37 @@
+appId: io.github.micaelcardosoreis.orquestra
+productName: Orquestra
+directories:
+  output: release
+# O renderer e o processo principal já saem empacotados; só o node-pty vai como módulo.
+files:
+  - dist/**
+  - dist-electron/**
+  - bin/**
+  - assets/**
+  - package.json
+  - "!**/*.map"
+  - "!node_modules/node-pty/{deps,src,prebuilds,scripts,third_party}/**"
+  - "!node_modules/node-addon-api/**"
+# A CLI é executada pelos terminais, fora do Electron.
+asarUnpack:
+  - bin/**
+# O node-pty usa N-API: o binário do `npm install` serve no Electron.
+npmRebuild: false
+electronLanguages: [pt-BR, en-US]
+toolsets:
+  appimage: 1.0.3
+linux:
+  target: [AppImage, deb]
+  executableName: orquestra
+  syncDesktopName: true
+  artifactName: orquestra-${version}-linux-${arch}.${ext}
+  icon: assets/icon.png
+  category: Development
+  synopsis: Canvas infinito para agentes de IA e terminais
+  maintainer: MICAEL CARDOSO REIS <MICAELCARDOSOREIS@users.noreply.github.com>
+publish:
+  provider: github
+  owner: MICAELCARDOSOREIS
+  repo: orquestra
+  # A versão só aparece para quem usa depois que o rascunho é publicado no GitHub.
+  releaseType: draft

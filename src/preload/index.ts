@@ -18,6 +18,7 @@ const api: OrquestraApi = {
 	backups,
 	preferences: value => ipcRenderer.invoke("desktop:prefs", value),
 	desktopInfo: action => ipcRenderer.invoke("desktop:info", action),
+	appUpdate: action => ipcRenderer.invoke("desktop:update", action),
 	openEditor: (workspaceId, floorId, editor) => ipcRenderer.invoke("editor:open", workspaceId, floorId, editor),
 	loadState: () => ipcRenderer.invoke("state:load"),
 	saveState: (state: AppState) => ipcRenderer.invoke("state:save", state),

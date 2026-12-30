@@ -27,7 +27,7 @@ Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP 
 - `npm run build` — build completo (renderer Vite + main/preload esbuild)
 - `npm run dev` — inicia Electron em modo desenvolvimento
 - `npm run test:ui` — suíte Playwright E2E (Modo Foco, navegação, composer, Portal Linux e CLI `app`)
-- `npm run package:portable` — gera pacote `.tar.gz` portável em `release/`
+- `npm run package` — gera AppImage e `.deb` em `release/` (`electron-builder.yml`). O renderer e o main já saem empacotados: só módulos nativos vão em `dependencies`
 
 ## Estado do Agente (`orquestra status`)
 
