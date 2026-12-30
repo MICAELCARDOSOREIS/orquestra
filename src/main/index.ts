@@ -21,6 +21,7 @@ import type {
 	TerminalNode,
 } from "../shared/types.ts";
 import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
+import { listInstalledLinuxApps } from "./linux-app-desktop.ts";
 import { LinuxAppPortalManager } from "./linux-app-portal.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
@@ -1106,6 +1107,10 @@ void app.whenReady().then(async () => {
 	ipcMain.handle("linux-app:check", (ev) => {
 		assertAuthorizedSender(ev);
 		return linuxAppManager.check();
+	});
+	ipcMain.handle("linux-app:list-installed", (ev) => {
+		assertAuthorizedSender(ev);
+		return listInstalledLinuxApps();
 	});
 	ipcMain.handle(
 		"linux-app:start",

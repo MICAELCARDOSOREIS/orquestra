@@ -175,6 +175,13 @@ export interface LinuxAppPreset {
 	installed: boolean;
 }
 
+export interface InstalledLinuxApp {
+	id: string;
+	name: string;
+	command: string;
+	category?: string;
+}
+
 export interface LinuxAppDependencyStatus {
 	ok: boolean;
 	labwc: boolean;
@@ -577,6 +584,7 @@ export interface OrquestraApi {
 	androidScreenshot(deviceId: string): Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
 	androidKey(deviceId: string, key: string): Promise<{ ok: boolean; error?: string }>;
 	linuxAppCheck(): Promise<LinuxAppDependencyStatus>;
+	linuxAppListInstalled(): Promise<InstalledLinuxApp[]>;
 	linuxAppStart(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult>;
 	linuxAppStop(nodeId: string): Promise<boolean>;
 	linuxAppMaximize(nodeId: string): Promise<boolean>;

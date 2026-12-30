@@ -167,7 +167,7 @@ export function Canvas({
 	const [portalOpen, setPortalOpen] = useState(false);
 	const [portalUrl, setPortalUrl] = useState("http://localhost:3000");
 	const [linuxAppOpen, setLinuxAppOpen] = useState(false);
-	const [linuxAppCmd, setLinuxAppCmd] = useState("spotify");
+	const [linuxAppCmd, setLinuxAppCmd] = useState("");
 	const [linuxAppName, setLinuxAppName] = useState("");
 	const [linuxAppDeps, setLinuxAppDeps] =
 		useState<import("../../../shared/types.ts").LinuxAppDependencyStatus | null>(null);
