@@ -4,8 +4,8 @@
 
 import type { CanvasNode, NoteNode, Viewport } from "./types.ts";
 
-export const MIN_ZOOM = 0.25;
-export const MAX_ZOOM = 2.0;
+export const MIN_ZOOM = 0.7;
+export const MAX_ZOOM = 1.25;
 export const DEFAULT_NODE_WIDTH = 980;
 export const DEFAULT_NODE_HEIGHT = 600;
 export const DEFAULT_NOTE_WIDTH = 560;
@@ -31,9 +31,9 @@ export function getPortalChromeHeight(options: {
 	);
 }
 
-export function clampZoom(zoom: number): number {
+export function clampZoom(zoom: number, [min, max]: [number, number] = [MIN_ZOOM, MAX_ZOOM]): number {
 	if (!Number.isFinite(zoom)) return 1;
-	return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 1000) / 1000));
+	return Math.min(max, Math.max(min, Math.round(zoom * 1000) / 1000));
 }
 
 export function screenToWorld(
@@ -61,9 +61,10 @@ export function zoomAtPoint(
 	nextZoomRaw: number,
 	anchorScreen: { x: number; y: number },
 ): Viewport {
-	const nextZoom = clampZoom(nextZoomRaw);
+	const nextZoom = clampZoom(nextZoomRaw, viewport.limits);
 	const worldBefore = screenToWorld(viewport, anchorScreen);
 	return {
+		...viewport,
 		x: Math.round((anchorScreen.x - worldBefore.x * nextZoom) * 100) / 100,
 		y: Math.round((anchorScreen.y - worldBefore.y * nextZoom) * 100) / 100,
 		zoom: nextZoom,
@@ -104,6 +105,63 @@ export function fitNodesInViewport(
 		y: Math.round(containerHeight / 2 - centerY * zoom),
 		zoom,
 	};
+}
+
+type CardRect = Pick<CanvasNode, "x" | "y" | "width" | "height">;
+type StageSize = { width: number; height: number };
+
+// As barras ficam fora da região onde se lê e se manipula o cartão.
+export const CANVAS_TOP = 132;
+export const CANVAS_BOTTOM = 70;
+
+export function focusCard(card: CardRect, stage: StageSize, requestedZoom = 1): Viewport {
+	const width = Math.max(1, stage.width - 40);
+	const height = Math.max(1, stage.height - CANVAS_TOP - CANVAS_BOTTOM);
+	const zoom = clampZoom(Math.min(requestedZoom, width / card.width, height / card.height));
+	return {
+		x: Math.round(20 + Math.max(0, (width - card.width * zoom) / 2) - card.x * zoom),
+		y: Math.round(CANVAS_TOP + Math.max(0, (height - card.height * zoom) / 2) - card.y * zoom),
+		zoom,
+	};
+}
+
+// Mantém uma parte utilizável de pelo menos um cartão ao navegar por áreas vazias.
+export function keepCardsInReach(view: Viewport, cards: readonly CardRect[], stage: StageSize): Viewport {
+	if (!cards.length || stage.width < 200 || stage.height < 300) return view;
+	let nearest = view;
+	let distance = Infinity;
+	for (const card of cards) {
+		const left = view.x + card.x * view.zoom;
+		const top = view.y + card.y * view.zoom;
+		const w = Math.min(140, card.width * view.zoom);
+		const h = Math.min(80, card.height * view.zoom);
+		const dx = Math.max(w - card.width * view.zoom - left, Math.min(0, stage.width - w - left));
+		const dy = Math.max(CANVAS_TOP + h - card.height * view.zoom - top,
+			Math.min(0, stage.height - CANVAS_BOTTOM - h - top));
+		if (!dx && !dy) return view;
+		const d = dx * dx + dy * dy;
+		if (d < distance) {
+			distance = d;
+			nearest = { ...view, x: view.x + dx, y: view.y + dy };
+		}
+	}
+	return nearest;
+}
+
+// Preserva a posição exata quando livre. Ao colidir, procura o lado mais próximo.
+export function clearCardPosition(card: CardRect, others: readonly CardRect[]) {
+	const {x,y,width,height} = card;
+	const gap = 16;
+	const free = (pos: {x:number; y:number}) => others.every(n =>
+		pos.x + width + gap <= n.x || pos.x >= n.x + n.width + gap ||
+		pos.y + height + gap <= n.y || pos.y >= n.y + n.height + gap);
+	if (free(card)) return {x,y};
+	const candidates = others.flatMap(n => [
+		{x:n.x + n.width + gap, y}, {x:n.x - width - gap, y},
+		{x, y:n.y + n.height + gap}, {x, y:n.y - height - gap},
+	]);
+	const distance = (p: {x:number; y:number}) => Math.abs(p.x-x) + Math.abs(p.y-y);
+	return candidates.sort((a,b) => distance(a)-distance(b)).find(free)!;
 }
 
 export function findFreePosition(

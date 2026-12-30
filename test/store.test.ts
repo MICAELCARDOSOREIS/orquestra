@@ -88,7 +88,7 @@ test("sanitizeState corrige valores inválidos de zoom, dimensões e activeWorks
 	};
 	const clean = sanitizeState(dirty, "/home/teste");
 	assert.equal(clean.activeWorkspaceId, clean.workspaces[0]!.id);
-	assert.equal(clean.workspaces[0]!.viewport.zoom, 2);
+	assert.equal(clean.workspaces[0]!.viewport.zoom, 1.25);
 	const first = clean.workspaces[0]!.nodes[0]!;
 	assert.equal(first.width, 360);
 	assert.equal(first.height, 240);
@@ -242,4 +242,16 @@ test("sanitizeState preserva about:blank, proxyOnly, opacity de desenhos e remov
 		clean.partituras.map((p) => p.id),
 		["p-ok", "p-global"],
 	);
+});
+
+test("CLI principal distingue primeiro acesso, preferência salva e perfil antigo", () => {
+	const state = createDefaultState("/home/teste");
+	const clean = () => sanitizeState(state, "/home/teste");
+	assert.equal(clean().primaryCliId, null);
+	state.primaryCliId = "codex";
+	assert.equal(clean().primaryCliId, "codex");
+	state.presets = state.presets.filter(item => item.id !== "codex");
+	assert.equal(clean().primaryCliId, undefined);
+	delete state.primaryCliId;
+	assert.equal(clean().primaryCliId, undefined);
 });

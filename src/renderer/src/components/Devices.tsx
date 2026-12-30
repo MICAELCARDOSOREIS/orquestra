@@ -1,3 +1,4 @@
+import { ChoiceField } from "./ChoiceField.tsx";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
 	AlertTriangle,
@@ -443,7 +444,7 @@ export function Devices({ onCreate }: DevicesProps) {
 
 					<label className="devices-field" htmlFor="dev-network">
 						Rede
-						<select
+						<ChoiceField
 							id="dev-network"
 							className="devices-select"
 							value={network}
@@ -454,7 +455,7 @@ export function Devices({ onCreate }: DevicesProps) {
 									{opt}
 								</option>
 							))}
-						</select>
+						</ChoiceField>
 					</label>
 
 					<label className="devices-field" htmlFor="dev-port">

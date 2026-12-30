@@ -1,4 +1,5 @@
 export interface Viewport {
+	limits?: [number, number];
 	x: number;
 	y: number;
 	zoom: number;
@@ -116,6 +117,7 @@ export interface ChatMessage {
 }
 
 interface BaseNode {
+	positionLocked?: boolean;
 	id: string;
 	name: string;
 	floorId?: string;
@@ -129,7 +131,12 @@ interface BaseNode {
 	accent: string;
 }
 
+export type TerminalBounds = Pick<TerminalNode, "x" | "y" | "width" | "height">;
+export type TerminalOptions = { bounds?: TerminalBounds } & Partial<Pick<TerminalNode, "name" | "cwd" | "accent" | "maestro" | "monitorActivity" | "terminalFont" | "roleId" | "account" | "chatMode">>;
+
 export interface TerminalNode extends BaseNode {
+	monitorActivity?: boolean;
+	terminalFont?: number;
 	kind: "terminal";
 	preset: TerminalPresetId;
 	command: string;
@@ -151,6 +158,60 @@ export interface NoteNode extends BaseNode {
 	linkedFilePath?: string;
 }
 
+export interface LinuxAppConfig {
+	command: string;
+	args?: string[];
+	preset?: string;
+	width?: number;
+	height?: number;
+	isolatedProfile?: boolean;
+}
+
+export interface LinuxAppPreset {
+	id: string;
+	label: string;
+	command: string;
+	args?: string[];
+	installed: boolean;
+}
+
+export interface LinuxAppDependencyStatus {
+	ok: boolean;
+	labwc: boolean;
+	wayvnc: boolean;
+	wlrRandr?: boolean;
+	gpu: boolean;
+	missing: string[];
+	installCommand?: string;
+	presets: LinuxAppPreset[];
+}
+
+export interface LinuxAppSessionInfo {
+	nodeId: string;
+	state: "running" | "stopped" | "error";
+	wsUrl?: string;
+	username?: string;
+	password?: string;
+	waylandDisplay?: string;
+	display?: string;
+	renderer?: "gles2" | "pixman";
+	width: number;
+	height: number;
+	pid?: number;
+	command: string;
+	error?: string;
+	exitCode?: number | null;
+	stderrTail?: string;
+}
+
+export interface LinuxAppStartResult {
+	ok: boolean;
+	session?: LinuxAppSessionInfo;
+	error?: string;
+	missingDeps?: string[];
+	installCommand?: string;
+}
+
 export interface PortalNode extends BaseNode {
 	kind: "portal";
 	url: string;
@@ -162,6 +223,7 @@ export interface PortalNode extends BaseNode {
 	proxyOnly?: string;
 	proxyAllowDirect?: boolean;
 	simulatorId?: string;
+	linuxApp?: LinuxAppConfig;
 }
 
 export interface FileTreeNode extends BaseNode {
@@ -300,6 +362,8 @@ export interface Space {
 }
 
 export interface AppState {
+	/** null aguarda a primeira escolha. Perfis antigos não têm este campo. */
+	primaryCliId?: string | null;
 	schemaVersion: 2;
 	revision?: number;
 	activeSpaceId: string;
@@ -512,6 +576,25 @@ export interface OrquestraApi {
 	androidDevices(): Promise<Array<{ id: string; state: string; model?: string }>>;
 	androidScreenshot(deviceId: string): Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
 	androidKey(deviceId: string, key: string): Promise<{ ok: boolean; error?: string }>;
+	linuxAppCheck(): Promise<LinuxAppDependencyStatus>;
+	linuxAppStart(nodeId: string, config: LinuxAppConfig): Promise<LinuxAppStartResult>;
+	linuxAppStop(nodeId: string): Promise<boolean>;
+	linuxAppMaximize(nodeId: string): Promise<boolean>;
+	linuxAppResize(
+		nodeId: string,
+		width: number,
+		height: number,
+	): Promise<{
+		ok: boolean;
+		width?: number;
+		height?: number;
+		missingWlrRandr?: boolean;
+		installCommand?: string;
+		error?: string;
+	}>;
+	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
+	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
+	onLinuxAppStatus(cb: (info: LinuxAppSessionInfo) => void): () => void;
 	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;

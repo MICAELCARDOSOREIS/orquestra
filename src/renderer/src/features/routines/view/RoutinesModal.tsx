@@ -1,3 +1,4 @@
+import { ChoiceField } from "../../../components/ChoiceField.tsx";
 import {
 	AlertTriangle,
 	Bell,
@@ -573,7 +574,7 @@ export function RoutinesModal({
 							<label className="orq-field-label" htmlFor="routine-kind-select">
 								Frequência
 							</label>
-							<select
+							<ChoiceField
 								id="routine-kind-select"
 								className="orq-select"
 								value={scheduleKind}
@@ -589,14 +590,14 @@ export function RoutinesModal({
 								<option value="daily">Diário</option>
 								<option value="weekly">Semanal</option>
 								<option value="once">Execução única</option>
-							</select>
+							</ChoiceField>
 						</div>
 
 						<div className="orq-field">
 							<label className="orq-field-label" htmlFor="routine-target-select">
 								Terminal alvo (opcional)
 							</label>
-							<select
+							<ChoiceField
 								id="routine-target-select"
 								className="orq-select"
 								value={targetNodeId}
@@ -608,7 +609,7 @@ export function RoutinesModal({
 										{t.name}
 									</option>
 								))}
-							</select>
+							</ChoiceField>
 						</div>
 					</div>
 
@@ -891,11 +892,11 @@ export function RoutinesModal({
 			)}
 			{historyOpen && <section id="routines-tabpanel-history" role="tabpanel" aria-labelledby="routines-tab-history" className="orq-item-list" aria-label="Histórico de execuções">
 				<div className="orq-item-row">
-					<select aria-label="Filtrar por rotina" className="orq-select" value={historyFilter}
+					<ChoiceField aria-label="Filtrar por rotina" className="orq-select" value={historyFilter}
 						onChange={e => { setHistoryFilter(e.target.value); setConfirmClear(false); }}>
 						<option value="">Todas as rotinas</option>
 						{vm.routines.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
-					</select>
+					</ChoiceField>
 					<button type="button" className="btn btn-sm" disabled={!recent.length || confirmClear}
 						onClick={() => setConfirmClear(true)}>
 						<Trash2 size={14} aria-hidden="true" /> Limpar histórico

@@ -1,3 +1,4 @@
+import { ChoiceField } from "./ChoiceField.tsx";
 import { AlertTriangle, Server } from "lucide-react";
 import { useRef, useState } from "react";
 import type { RemoteSpaceConfig, RemoteSpaceKind } from "../../../shared/types.ts";
@@ -101,7 +102,7 @@ export function Environment({
 					<label className="orq-field-label" htmlFor="env-kind">
 						Tipo de ambiente
 					</label>
-					<select
+					<ChoiceField
 						id="env-kind"
 						className="orq-select"
 						value={kind}
@@ -121,7 +122,7 @@ export function Environment({
 								{label}
 							</option>
 						))}
-					</select>
+					</ChoiceField>
 				</div>
 
 				<div className="orq-field">

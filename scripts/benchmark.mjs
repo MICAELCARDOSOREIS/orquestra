@@ -447,8 +447,8 @@ async function spawnDisposableTerminals(page, count) {
 	const initial = await page.locator(".terminal-card").count();
 	for (let i=1; i<=count; i++) {
 		try {
-			await page.getByRole("button",{name:"Novo Terminal",exact:true}).first().click({timeout:3500});
-			await page.getByRole("menuitem",{name:"Terminal",exact:true}).click({timeout:3500});
+			await page.getByRole("button",{name:"Novo Terminal",exact:true}).first().press("Enter",{timeout:3500});
+			await page.locator('button[form="new-terminal"]').click({timeout:3500});
 			await page.locator(".terminal-card .xterm").nth(initial+i-1).waitFor({state:"attached",timeout:3500});
 			created.push("terminal-"+i);
 		} catch (e) {errors.push(e.message);break;}
@@ -517,6 +517,13 @@ async function main() {
 				const proc = electronApp.process();
 				rootPid = proc.pid;
 				page = await electronApp.firstWindow({ timeout: 20_000 }).catch(() => null);
+				if (page) {
+					await page.waitForSelector(".cli-welcome, .canvas-stage");
+					if (await page.locator(".cli-welcome").count()) {
+						await page.locator('.cli-welcome input[value="shell"]').check();
+						await page.locator('.cli-welcome button[type="submit"]').click();
+					}
+				}
 			} catch (err) {
 				playwrightInfo = {
 					available: false,

@@ -58,6 +58,24 @@ const api: OrquestraApi = {
 	androidScreenshot: (deviceId: string) => ipcRenderer.invoke("android:screenshot", deviceId),
 	androidKey: (deviceId: string, key: string) =>
 		ipcRenderer.invoke("android:key", { deviceId, key }),
+	linuxAppCheck: () => ipcRenderer.invoke("linux-app:check"),
+	linuxAppStart: (nodeId, config) => ipcRenderer.invoke("linux-app:start", { nodeId, config }),
+	linuxAppStop: (nodeId) => ipcRenderer.invoke("linux-app:stop", nodeId),
+	linuxAppMaximize: (nodeId) => ipcRenderer.invoke("linux-app:maximize", nodeId),
+	linuxAppResize: (nodeId, width, height) =>
+		ipcRenderer.invoke("linux-app:resize", { nodeId, width, height }),
+	linuxAppStatus: (nodeId) => ipcRenderer.invoke("linux-app:status", nodeId),
+	linuxAppList: () => ipcRenderer.invoke("linux-app:list"),
+	onLinuxAppStatus: (cb) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			payload: import("../shared/types.ts").LinuxAppSessionInfo,
+		) => cb(payload);
+		ipcRenderer.on("linux-app:status-changed", listener);
+		return () => {
+			ipcRenderer.removeListener("linux-app:status-changed", listener);
+		};
+	},
 	testRemoteSpace: (remote) => ipcRenderer.invoke("space:test-remote", remote),
 	ptyStart: (req: PtyStartRequest) => ipcRenderer.invoke("pty:start", req),
 	ptyWrite: (nodeId: string, data: string) => ipcRenderer.send("pty:write", { nodeId, data }),

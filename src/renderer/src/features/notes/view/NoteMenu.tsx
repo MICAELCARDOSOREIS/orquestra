@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 export const CLOSE_MENUS_EVENT = "orquestra:close-menus";
 
@@ -14,6 +14,23 @@ export function NoteMenu({ label, icon, alignRight, children }: Props) {
 	const anchor = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
+	useLayoutEffect(() => {
+		const menu = menuRef.current;
+		const stage = menu?.closest(".canvas-stage");
+		if (!open || !menu || !stage) return;
+		const align = () => {
+			menu.style.translate = "";
+			const bounds = stage.getBoundingClientRect();
+			const rect = menu.getBoundingClientRect();
+			const shift = Math.max(bounds.left + 8 - rect.left, Math.min(0, bounds.right - 8 - rect.right));
+			menu.style.translate = shift + "px";
+		};
+		align();
+		const observer = new ResizeObserver(align);
+		observer.observe(stage);
+		observer.observe(menu);
+		return () => observer.disconnect();
+	}, [open]);
 	const close = () => {
 		setOpen(false);
 		trigger.current?.focus({ preventScroll: true });

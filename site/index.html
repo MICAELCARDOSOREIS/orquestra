@@ -1,0 +1,2296 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orquestra — Workspace espacial gratuito e local para agentes de IA</title>
+  <meta name="description" content="Canvas infinito 100% gratuito, local e feito para Linux para orquestrar agentes de IA, terminais PTY reais, cabos de comunicação, andares Git worktree, notas Markdown e portais." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='24' y='24' width='464' height='464' rx='112' fill='%2318191d' stroke='%233a3a42' stroke-width='12'/%3E%3Cg fill='%23d4d6dc'%3E%3Crect x='107' y='215' width='28' height='69' rx='14'/%3E%3Crect x='161' y='161' width='28' height='177' rx='14'/%3E%3Crect x='215' y='121' width='28' height='270' rx='14'/%3E%3Crect x='269' y='188' width='28' height='123' rx='14'/%3E%3Crect x='323' y='148' width='28' height='203' rx='14'/%3E%3Crect x='377' y='215' width='28' height='69' rx='14'/%3E%3C/g%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg-ground: #0e0f12;
+      --bg-canvas: #16171b;
+      --bg-surface: #1b1d22;
+      --bg-elevated: #23262d;
+      --bg-terminal: #0f1014;
+      --border-hair: rgba(255, 255, 255, 0.085);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --border-bright: rgba(255, 255, 255, 0.28);
+      --text-ink: #f4f5f7;
+      --text-secondary: #b5bcc9;
+      --text-muted: #7f8695;
+      --accent-silver: #eef0f4;
+      --accent-silver-hover: #ffffff;
+      --status-live: #5eead4;
+      --status-claude: #fb923c;
+      --status-agy: #7dd3fc;
+      --status-opencode: #c084fc;
+      --status-note: #facc15;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "JetBrains Mono", "Fira Code", SFMono-Regular, Menlo, Consolas, monospace;
+      --radius-sm: 9px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --radius-xl: 26px;
+      --shadow-stage: 0 38px 110px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+      --shadow-card: 0 18px 42px rgba(0, 0, 0, 0.52);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; color-scheme: dark; }
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg-ground);
+      color: var(--text-ink);
+      line-height: 1.58;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    code, pre { font-family: var(--font-mono); }
+    :focus-visible { outline: 2px solid #cfd5e2; outline-offset: 2px; }
+
+    .container {
+      width: min(100% - 32px, 1180px);
+      margin-inline: auto;
+    }
+
+    /* ===== Ambient Grid Backdrop ===== */
+    .page-glow {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: -1;
+      background:
+        radial-gradient(ellipse 65% 42% at 50% -6%, rgba(220, 226, 240, 0.08), transparent 70%),
+        radial-gradient(ellipse 40% 35% at 15% 32%, rgba(180, 190, 210, 0.03), transparent 70%),
+        radial-gradient(ellipse 40% 35% at 85% 65%, rgba(180, 190, 210, 0.03), transparent 70%);
+    }
+
+    /* ===== Sticky Header ===== */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      background: rgba(14, 15, 18, 0.76);
+      border-bottom: 1px solid var(--border-hair);
+    }
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      height: 66px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 660;
+      font-size: 17px;
+      letter-spacing: -0.025em;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(155deg, #2d3038, #17181d);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      display: grid;
+      place-items: center;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 26px;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+    .nav-links a { transition: color 130ms ease; }
+    .nav-links a:hover { color: var(--text-ink); }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 16px;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 560;
+      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.04);
+      transition: background 140ms ease, border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+    }
+    .btn:hover {
+      background: rgba(255, 255, 255, 0.09);
+      border-color: var(--border-bright);
+    }
+    .btn-primary {
+      background: var(--accent-silver);
+      color: #0e0f12;
+      border-color: rgba(255, 255, 255, 0.45);
+      font-weight: 630;
+      box-shadow: 0 6px 22px rgba(255, 255, 255, 0.08);
+    }
+    .btn-primary:hover {
+      background: var(--accent-silver-hover);
+      border-color: #ffffff;
+      transform: translateY(-1px);
+      box-shadow: 0 10px 28px rgba(255, 255, 255, 0.14);
+    }
+    .btn-lg { height: 48px; padding: 0 24px; font-size: 15.5px; border-radius: 12px; }
+
+    /* ===== Hero ===== */
+    .hero {
+      padding: clamp(58px, 8vw, 102px) 0 40px;
+    }
+    .hero-head {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 20px;
+      max-width: 820px;
+      margin: 0 auto 48px;
+    }
+    .hero-meta {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-strong);
+      font-size: 13px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--status-live);
+      box-shadow: 0 0 10px rgba(94, 234, 212, 0.7);
+      flex: none;
+    }
+    .hero h1 {
+      margin: 0;
+      font-size: clamp(40px, 6.2vw, 72px);
+      line-height: 1.01;
+      letter-spacing: -0.044em;
+      font-weight: 720;
+      text-wrap: balance;
+      background: linear-gradient(180deg, #ffffff 30%, #a9b1c0 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      margin: 0;
+      font-size: clamp(16.5px, 2vw, 20px);
+      line-height: 1.56;
+      color: var(--text-secondary);
+      max-width: 58ch;
+      text-wrap: balance;
+    }
+    .hero-cta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .hero-trust {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px 20px;
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .hero-trust span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* ===== Interactive Spatial Canvas Stage ===== */
+    .stage-wrap {
+      position: relative;
+    }
+    .stage-wrap::before {
+      content: "";
+      position: absolute;
+      inset: -18px 8% auto 8%;
+      height: 120px;
+      background: radial-gradient(ellipse at center, rgba(220, 226, 240, 0.14), transparent 72%);
+      filter: blur(26px);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .stage-shell {
+      position: relative;
+      z-index: 1;
+      border-radius: var(--radius-xl);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      box-shadow: var(--shadow-stage);
+      overflow: hidden;
+    }
+    .stage-viewport {
+      position: relative;
+      height: clamp(500px, 66vh, 650px);
+      background-color: var(--bg-canvas);
+      background-image: radial-gradient(circle, rgba(255, 255, 255, 0.13) 1px, transparent 1px);
+      background-size: 28px 28px;
+      overflow: hidden;
+      user-select: none;
+      touch-action: none;
+    }
+    .stage-world {
+      position: absolute;
+      inset: 0;
+      transform-origin: 0 0;
+    }
+    .stage-hud-top {
+      position: absolute;
+      inset: 14px 14px auto 14px;
+      z-index: 25;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+      flex-wrap: wrap;
+    }
+    .hud-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      pointer-events: auto;
+    }
+    .hud-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 4px;
+      border-radius: 999px;
+      background: rgba(24, 26, 31, 0.92);
+      border: 1px solid var(--border-strong);
+      backdrop-filter: blur(12px);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+    }
+    .hud-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 29px;
+      padding: 0 11px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 530;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .hud-btn:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-ink); }
+    .hud-btn[aria-pressed="true"] {
+      background: rgba(255, 255, 255, 0.15);
+      color: #ffffff;
+    }
+    .stage-hint {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      z-index: 25;
+      padding: 7px 13px;
+      border-radius: 999px;
+      background: rgba(18, 19, 23, 0.9);
+      border: 1px solid var(--border-hair);
+      font-size: 12px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+    .stage-hud-bottom {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+      pointer-events: none;
+    }
+    .stage-hud-bottom > * { pointer-events: auto; }
+
+    /* Live Minimap */
+    .demo-minimap {
+      width: 158px;
+      height: 92px;
+      border-radius: 11px;
+      background: rgba(18, 19, 23, 0.92);
+      border: 1px solid var(--border-strong);
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+    }
+    .minimap-node {
+      position: absolute;
+      border-radius: 3px;
+      background: rgba(212, 216, 226, 0.32);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      cursor: pointer;
+    }
+    .minimap-node.selected {
+      background: rgba(238, 240, 244, 0.72);
+      border-color: #ffffff;
+    }
+
+    .cables-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+    }
+    .cable-path {
+      fill: none;
+      stroke: rgba(208, 213, 224, 0.3);
+      stroke-width: 1.9;
+      stroke-dasharray: 6 6;
+      stroke-linecap: round;
+    }
+    .cable-path.active {
+      stroke: rgba(236, 238, 244, 0.65);
+      stroke-width: 2.1;
+      stroke-dasharray: 10 6;
+      animation: cable-flow 1.8s linear infinite;
+    }
+    @keyframes cable-flow {
+      from { stroke-dashoffset: 32; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    /* Demo Cards inside Hero Canvas */
+    .demo-card {
+      position: absolute;
+      z-index: 4;
+      border-radius: 13px;
+      background: var(--bg-terminal);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: box-shadow 140ms ease, border-color 140ms ease;
+    }
+    .demo-card.selected {
+      border-color: rgba(238, 240, 244, 0.52);
+      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(238, 240, 244, 0.18);
+    }
+    .demo-card.focused-mode {
+      left: 16px !important;
+      top: 64px !important;
+      width: calc(100% - 32px) !important;
+      height: calc(100% - 126px) !important;
+      z-index: 18 !important;
+    }
+    .demo-card.hidden-by-focus { display: none; }
+    .demo-card-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+      background: #1a1c21;
+      border-bottom: 1px solid var(--border-hair);
+      cursor: grab;
+      font-size: 12.5px;
+      font-weight: 560;
+      color: #e7e9ef;
+    }
+    .demo-card-head:active { cursor: grabbing; }
+    .card-badge {
+      margin-left: auto;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .demo-card-body {
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.62;
+      color: #cfd4df;
+      overflow: auto;
+      flex: 1;
+    }
+    .term-line { display: block; white-space: pre-wrap; }
+    .term-prompt { color: var(--status-live); font-weight: 600; }
+    .term-dim { color: var(--text-muted); }
+    .term-ok { color: #86efac; }
+    .term-tag { color: var(--status-agy); }
+
+    .demo-card.note-surface {
+      background: #232119;
+      border-color: rgba(250, 204, 21, 0.28);
+    }
+    .demo-card.note-surface .demo-card-head {
+      background: #2a271c;
+      border-bottom-color: rgba(250, 204, 21, 0.14);
+      color: #fef3c7;
+    }
+    .demo-card.note-surface .demo-card-body {
+      font-family: var(--font-sans);
+      font-size: 13px;
+      color: #e7dfc7;
+    }
+    .note-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 6px;
+      font-size: 12.5px;
+    }
+
+    .portal-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      background: #14161b;
+      border-bottom: 1px solid var(--border-hair);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .portal-url {
+      flex: 1;
+      padding: 3px 8px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-secondary);
+    }
+    .portal-body {
+      padding: 12px;
+      display: grid;
+      gap: 8px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .portal-mock-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid var(--border-hair);
+    }
+
+    /* ===== Compatible Agents Strip ===== */
+    .strip {
+      padding: 32px 0;
+      border-bottom: 1px solid var(--border-hair);
+    }
+    .strip-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px 18px;
+      color: var(--text-muted);
+      font-size: 13.5px;
+    }
+    .cli-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--border-hair);
+      color: var(--text-secondary);
+      font-weight: 530;
+    }
+    .cli-pill code { font-size: 12px; color: var(--text-muted); }
+
+    /* ===== Sections ===== */
+    section.band {
+      padding: clamp(68px, 9vw, 118px) 0;
+    }
+    .band-border {
+      border-top: 1px solid var(--border-hair);
+    }
+    .section-head {
+      max-width: 720px;
+      margin-bottom: 48px;
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 630;
+      text-transform: uppercase;
+      letter-spacing: 0.11em;
+      color: var(--text-muted);
+      margin: 0 0 12px;
+    }
+    .section-head h2 {
+      margin: 0 0 14px;
+      font-size: clamp(29px, 4.2vw, 44px);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      font-weight: 700;
+      text-wrap: balance;
+    }
+    .section-head p {
+      margin: 0;
+      font-size: 17px;
+      color: var(--text-secondary);
+      max-width: 62ch;
+    }
+
+    /* ===== Manifesto / Why it was built ===== */
+    .story-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 28px;
+      align-items: start;
+    }
+    .story-prose {
+      display: grid;
+      gap: 18px;
+      font-size: 16.5px;
+      color: var(--text-secondary);
+      max-width: 60ch;
+    }
+    .story-prose p { margin: 0; }
+    .story-prose strong { color: var(--text-ink); font-weight: 600; }
+    .story-pillars {
+      display: grid;
+      gap: 12px;
+    }
+    .pillar {
+      padding: 20px 22px;
+      border-radius: var(--radius-md);
+      background: linear-gradient(160deg, #1b1d23, #131418);
+      border: 1px solid var(--border-hair);
+      display: grid;
+      gap: 6px;
+    }
+    .pillar-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 15.5px;
+      font-weight: 620;
+      color: var(--text-ink);
+    }
+    .pillar-tag {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-hair);
+    }
+    .pillar p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+
+    /* ===== Spotlight Bento Grid ===== */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .bento-card {
+      position: relative;
+      grid-column: span 6;
+      padding: 28px;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(165deg, #1c1e24 0%, #141519 100%);
+      border: 1px solid var(--border-hair);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow: hidden;
+      transition: border-color 180ms ease, transform 180ms ease;
+    }
+    .bento-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.055), transparent 60%);
+      opacity: 0;
+      transition: opacity 220ms ease;
+      pointer-events: none;
+    }
+    .bento-card:hover { border-color: var(--border-strong); }
+    .bento-card:hover::before { opacity: 1; }
+    .bento-card.wide { grid-column: span 7; }
+    .bento-card.narrow { grid-column: span 5; }
+    .bento-card.third { grid-column: span 4; }
+    .bento-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-hair);
+      display: grid;
+      place-items: center;
+      color: #d8dce6;
+    }
+    .bento-card h3 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.022em;
+      font-weight: 640;
+    }
+    .bento-card p {
+      margin: 0;
+      font-size: 15px;
+      color: var(--text-secondary);
+      line-height: 1.58;
+    }
+    .mini-spec {
+      margin-top: auto;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #0e0f13;
+      border: 1px solid var(--border-hair);
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: #cdd3df;
+      overflow-x: auto;
+    }
+    .mode-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: auto;
+    }
+    .mode-pill {
+      padding: 6px 11px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid var(--border-hair);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .mode-pill strong { color: var(--text-ink); font-weight: 600; }
+
+    /* ===== Interactive CLI / Workflow Tabs ===== */
+    .workflow-showcase {
+      border-radius: var(--radius-xl);
+      background: linear-gradient(160deg, #1b1d23, #131418);
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+    }
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 14px 18px;
+      background: #17191e;
+      border-bottom: 1px solid var(--border-hair);
+    }
+    .tab-btn {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 13.5px;
+      font-weight: 540;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .tab-btn:hover { color: var(--text-ink); background: rgba(255, 255, 255, 0.05); }
+    .tab-btn[aria-selected="true"] {
+      background: rgba(255, 255, 255, 0.1);
+      border-color: var(--border-strong);
+      color: #ffffff;
+    }
+    .tab-panel {
+      display: grid;
+      grid-template-columns: 0.92fr 1.08fr;
+      gap: 28px;
+      padding: clamp(22px, 3.2vw, 36px);
+      align-items: center;
+    }
+    .tab-panel[hidden] { display: none; }
+    .tab-panel h3 {
+      margin: 0 0 10px;
+      font-size: 24px;
+      letter-spacing: -0.025em;
+    }
+    .tab-panel p {
+      margin: 0 0 16px;
+      color: var(--text-secondary);
+      font-size: 15.5px;
+    }
+    .tab-code {
+      margin: 0;
+      padding: 20px;
+      border-radius: 14px;
+      background: #0d0e12;
+      border: 1px solid var(--border-hair);
+      font-size: 13px;
+      line-height: 1.75;
+      color: #d6dce8;
+      overflow-x: auto;
+    }
+    .c-dim { color: var(--text-muted); }
+    .c-cmd { color: #ffffff; }
+    .c-ok { color: #86efac; }
+    .c-acc { color: var(--status-agy); }
+
+    /* ===== Modes Grid ===== */
+    .modes-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .mode-card {
+      padding: 24px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hair);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mode-card kbd {
+      align-self: flex-start;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: #101115;
+      border: 1px solid var(--border-strong);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: #dce0ea;
+    }
+    .mode-card h3 { margin: 4px 0 0; font-size: 17.5px; font-weight: 630; }
+    .mode-card p { margin: 0; font-size: 14px; color: var(--text-secondary); }
+
+    /* ===== Comparison Table (Free & Local) ===== */
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border-strong);
+      background: #141519;
+    }
+    table.compare {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 640px;
+      font-size: 14.5px;
+    }
+    table.compare th, table.compare td {
+      padding: 16px 20px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-hair);
+    }
+    table.compare thead th {
+      font-size: 13px;
+      font-weight: 620;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      background: #191b20;
+    }
+    table.compare thead th.col-orq {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.06);
+    }
+    table.compare tbody tr:last-child td { border-bottom: 0; }
+    table.compare td.col-orq {
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-ink);
+      font-weight: 540;
+    }
+    table.compare td { color: var(--text-secondary); }
+
+    /* ===== Free & Local Panel ===== */
+    .local-panel {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 28px;
+      align-items: center;
+      padding: clamp(28px, 4vw, 48px);
+      border-radius: var(--radius-xl);
+      background: linear-gradient(155deg, #1d1f25 0%, #131418 100%);
+      border: 1px solid var(--border-strong);
+    }
+    .local-list {
+      list-style: none;
+      padding: 0;
+      margin: 22px 0 0;
+      display: grid;
+      gap: 11px;
+    }
+    .local-list li {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 15px;
+      color: var(--text-secondary);
+    }
+    .check-dot {
+      width: 19px;
+      height: 19px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--border-strong);
+      display: grid;
+      place-items: center;
+      flex: none;
+      color: var(--accent-silver);
+      font-size: 11px;
+    }
+    .price-box {
+      padding: 30px;
+      border-radius: var(--radius-lg);
+      background: #0e0f13;
+      border: 1px solid var(--border-strong);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .price-value {
+      font-size: 50px;
+      font-weight: 720;
+      letter-spacing: -0.045em;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+    .price-value span {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text-muted);
+      letter-spacing: 0;
+    }
+
+    /* ===== Tech Stack Strip ===== */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 28px;
+    }
+    .metric-card {
+      padding: 20px 22px;
+      border-radius: var(--radius-md);
+      background: #15161b;
+      border: 1px solid var(--border-hair);
+    }
+    .metric-val {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+    }
+    .metric-label {
+      margin-top: 4px;
+      font-size: 13.5px;
+      color: var(--text-muted);
+    }
+
+    /* ===== FAQ ===== */
+    .faq-list {
+      display: grid;
+      gap: 10px;
+      max-width: 820px;
+    }
+    .faq-list details {
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-hair);
+      padding: 18px 22px;
+      transition: border-color 140ms ease;
+    }
+    .faq-list details[open] { border-color: var(--border-strong); }
+    .faq-list summary {
+      font-size: 16px;
+      font-weight: 580;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .faq-list summary::-webkit-details-marker { display: none; }
+    .faq-list summary::after {
+      content: "+";
+      font-family: var(--font-mono);
+      font-size: 18px;
+      color: var(--text-muted);
+      flex: none;
+    }
+    .faq-list details[open] summary::after { content: "−"; color: var(--text-ink); }
+    .faq-list details p {
+      margin: 12px 0 0;
+      font-size: 15px;
+      color: var(--text-secondary);
+      max-width: 65ch;
+    }
+
+    /* ===== Install Section ===== */
+    .install-box {
+      border-radius: var(--radius-lg);
+      background: #0e0f13;
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+    }
+    .install-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: #181a20;
+      border-bottom: 1px solid var(--border-hair);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .install-pre {
+      margin: 0;
+      padding: 22px 24px;
+      font-size: 14px;
+      line-height: 1.8;
+      color: #e4e7ee;
+      overflow-x: auto;
+    }
+    .copy-btn {
+      height: 31px;
+      padding: 0 13px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid var(--border-strong);
+      font-size: 12.5px;
+      color: var(--text-ink);
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.14); }
+
+    .key-cap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 26px;
+      height: 24px;
+      padding: 0 7px;
+      border-radius: 6px;
+      background: #101115;
+      border: 1px solid var(--border-strong);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: #eef0f4;
+    }
+
+    /* ===== Product Inside Showcase Grid ===== */
+    .showcase-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 18px;
+    }
+    .ui-frame {
+      grid-column: span 6;
+      border-radius: var(--radius-lg);
+      background: linear-gradient(165deg, #1b1d23 0%, #131418 100%);
+      border: 1px solid var(--border-hair);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 180ms ease;
+    }
+    .ui-frame:hover { border-color: var(--border-strong); }
+    .ui-frame-stage {
+      padding: 22px;
+      background:
+        radial-gradient(circle, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+        #111216;
+      background-size: 22px 22px;
+      border-bottom: 1px solid var(--border-hair);
+      min-height: 256px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 10px;
+    }
+    .ui-frame-caption {
+      padding: 20px 24px 22px;
+      display: grid;
+      gap: 6px;
+    }
+    .ui-frame-caption h3 {
+      margin: 0;
+      font-size: 18.5px;
+      font-weight: 640;
+      letter-spacing: -0.02em;
+    }
+    .ui-frame-caption p {
+      margin: 0;
+      font-size: 14.5px;
+      color: var(--text-secondary);
+    }
+    .mock-panel {
+      border-radius: 12px;
+      background: #17191f;
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+    .mock-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border-hair);
+      font-size: 13px;
+    }
+    .mock-row:last-child { border-bottom: 0; }
+    .mock-row-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 540;
+      color: var(--text-ink);
+    }
+    .mock-chip {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid var(--border-hair);
+      color: var(--text-secondary);
+    }
+    .mock-chip.live {
+      background: rgba(94, 234, 212, 0.12);
+      border-color: rgba(94, 234, 212, 0.3);
+      color: var(--status-live);
+    }
+
+    /* ===== Reveal Motion ===== */
+    .reveal {
+      opacity: 0;
+      transform: translateY(14px);
+      transition: opacity 480ms ease, transform 480ms ease;
+    }
+    .reveal.visible {
+      opacity: 1;
+      transform: none;
+    }
+
+    /* ===== Footer ===== */
+    .site-footer {
+      padding: 44px 0 60px;
+      border-top: 1px solid var(--border-hair);
+      color: var(--text-muted);
+      font-size: 13.5px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    @media (max-width: 980px) {
+      .story-grid, .local-panel, .tab-panel { grid-template-columns: 1fr; }
+      .bento-card, .bento-card.wide, .bento-card.narrow, .bento-card.third,
+      .ui-frame { grid-column: span 12; }
+      .modes-grid, .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 620px) {
+      .modes-grid, .metrics-grid { grid-template-columns: 1fr; }
+      .stage-viewport { height: 520px; }
+      .stage-hint, .demo-minimap { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+      .reveal { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-glow" aria-hidden="true"></div>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#topo" aria-label="Orquestra — Início">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#cfd3dc" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>
+          </svg>
+        </span>
+        <span>Orquestra</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegação principal">
+        <a href="#canvas">Canvas</a>
+        <a href="#interface">Interface</a>
+        <a href="#porque">Por que existe</a>
+        <a href="#recursos">Recursos</a>
+        <a href="#local">Gratuito &amp; Local</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="btn" href="#canvas">Testar canvas</a>
+        <a class="btn btn-primary" href="#instalar">Instalar grátis</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="topo">
+    <!-- HERO -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-head">
+          <div class="hero-meta">
+            <span class="live-dot" aria-hidden="true"></span>
+            <span>v0.3.0 · 100% Gratuito &amp; Local · Linux Wayland &amp; X11</span>
+          </div>
+          <h1>O canvas infinito para orquestrar agentes de IA</h1>
+          <p class="hero-sub">
+            Em vez de dezenas de abas de terminal perdidas, organize terminais PTY reais, conecte agentes por cabos, isole branches em andares e teste interfaces em portais — tudo na sua máquina, sem assinatura e sem telemetria.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary btn-lg" href="#instalar">Instalar no Linux · R$ 0</a>
+            <a class="btn btn-lg" href="#porque">Por que foi feito</a>
+          </div>
+          <div class="hero-trust">
+            <span>✦ Roda suas CLIs locais</span>
+            <span>✦ Sem conta obrigatória</span>
+            <span>✦ Zero nuvem de terceiros</span>
+            <span>✦ Wayland (Niri) &amp; X11</span>
+          </div>
+        </div>
+
+        <!-- INTERACTIVE HERO CANVAS -->
+        <div class="stage-wrap" id="canvas">
+          <div class="stage-shell" aria-label="Demonstração interativa do canvas espacial do Orquestra">
+            <div class="stage-viewport" id="stageViewport">
+              <div class="stage-hud-top">
+                <div class="hud-group">
+                  <div class="hud-pill" role="tablist" aria-label="Andares do workspace">
+                    <button type="button" class="hud-btn" data-floor="ground" aria-pressed="true">Térreo · main</button>
+                    <button type="button" class="hud-btn" data-floor="feature" aria-pressed="false">Andar · feat/api</button>
+                  </div>
+                </div>
+                <div class="hud-group">
+                  <div class="hud-pill">
+                    <button type="button" class="hud-btn" id="spawnCardBtn" title="Criar novo cartão no canvas">+ Terminal</button>
+                    <button type="button" class="hud-btn" id="gridLayoutBtn">Grade</button>
+                    <button type="button" class="hud-btn" id="toggleFocusBtn" aria-pressed="false">Modo foco</button>
+                    <button type="button" class="hud-btn" id="resetLayoutBtn">Repor</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="stage-world" id="stageWorld">
+                <svg class="cables-svg" id="cablesSvg" aria-hidden="true"></svg>
+
+                <!-- Ground Card 1: Maestro -->
+                <article class="demo-card selected" data-card="maestro" data-floor="ground" style="left: 36px; top: 80px; width: 318px; height: 214px;">
+                  <div class="demo-card-head">
+                    <span style="color: var(--status-agy);">✦</span>
+                    <span>Maestro · Antigravity</span>
+                    <span class="card-badge"><span class="live-dot"></span>Ativo</span>
+                  </div>
+                  <div class="demo-card-body">
+                    <span class="term-line"><span class="term-prompt">❯</span> agy --role maestro</span>
+                    <span class="term-line term-dim">Cabos ativos: @Codex, @Spec</span>
+                    <span class="term-line"><span class="term-tag">ask @Codex</span> implementar /sync local</span>
+                    <span class="term-line term-ok">✓ Resposta recebida em 4.2s</span>
+                    <span class="term-line term-dim">Validando tela no @Portal...</span>
+                  </div>
+                </article>
+
+                <!-- Ground Card 2: Codex -->
+                <article class="demo-card" data-card="codex" data-floor="ground" style="left: 404px; top: 96px; width: 334px; height: 224px;">
+                  <div class="demo-card-head">
+                    <span style="color: var(--status-live);">⌘</span>
+                    <span>Codex · Backend</span>
+                    <span class="card-badge">node-pty</span>
+                  </div>
+                  <div class="demo-card-body">
+                    <span class="term-line"><span class="term-prompt">❯</span> codex</span>
+                    <span class="term-line term-dim">Contexto injetado: @Spec</span>
+                    <span class="term-line">Editado: src/main/sync.ts (+48/-6)</span>
+                    <span class="term-line"><span class="term-prompt">❯</span> npm run test</span>
+                    <span class="term-line term-ok">✔ 108/108 testes aprovados (7.0s)</span>
+                  </div>
+                </article>
+
+                <!-- Ground Card 3: Nota Markdown -->
+                <article class="demo-card note-surface" data-card="spec" data-floor="ground" style="left: 786px; top: 82px; width: 292px; height: 214px;">
+                  <div class="demo-card-head">
+                    <span>▤</span>
+                    <span>Nota · Spec.md</span>
+                    <span class="card-badge">@menção</span>
+                  </div>
+                  <div class="demo-card-body">
+                    <strong style="display:block; margin-bottom:6px;">Checklist da entrega</strong>
+                    <div class="note-check"><span>☑</span><span>Socket IPC com permissão 0600</span></div>
+                    <div class="note-check"><span>☑</span><span>Sem shell injection em SSH/Docker</span></div>
+                    <div class="note-check"><span>☐</span><span>Validar layout no Portal</span></div>
+                    <p style="margin:10px 0 0; font-size:11.5px; opacity:.72;">Sincronizada com docs/spec.md</p>
+                  </div>
+                </article>
+
+                <!-- Ground Card 4: Portal Web -->
+                <article class="demo-card" data-card="portal" data-floor="ground" style="left: 398px; top: 356px; width: 352px; height: 196px;">
+                  <div class="demo-card-head">
+                    <span style="color: var(--status-agy);">◎</span>
+                    <span>Portal · Preview Local</span>
+                    <span class="card-badge">Web / ADB</span>
+                  </div>
+                  <div class="portal-bar">
+                    <span>● ● ●</span>
+                    <span class="portal-url">http://localhost:5173</span>
+                  </div>
+                  <div class="portal-body">
+                    <div class="portal-mock-row">
+                      <span>API /sync</span>
+                      <span style="color:var(--status-live); font-family:var(--font-mono); font-size:11px;">200 OK · 14ms</span>
+                    </div>
+                    <div class="portal-mock-row">
+                      <span>Smoke E2E Electron</span>
+                      <span style="color:var(--status-live); font-family:var(--font-mono); font-size:11px;">PASS</span>
+                    </div>
+                  </div>
+                </article>
+
+                <!-- Floor 2 Cards -->
+                <article class="demo-card" data-card="claude" data-floor="feature" style="left: 72px; top: 94px; width: 410px; height: 244px; display:none;">
+                  <div class="demo-card-head">
+                    <span style="color: var(--status-claude);">◈</span>
+                    <span>Claude Code · worktree feat/api</span>
+                    <span class="card-badge"><span class="live-dot"></span>Isolado</span>
+                  </div>
+                  <div class="demo-card-body">
+                    <span class="term-line"><span class="term-prompt">❯</span> claude</span>
+                    <span class="term-line term-dim">Worktree Git em .orquestra/floors/feat-api</span>
+                    <span class="term-line">Corrigindo race condition no StateSyncCoordinator...</span>
+                    <span class="term-line term-ok">✓ Pronto para land seguro no Térreo</span>
+                  </div>
+                </article>
+
+                <article class="demo-card" data-card="opencode" data-floor="feature" style="left: 540px; top: 120px; width: 380px; height: 224px; display:none;">
+                  <div class="demo-card-head">
+                    <span style="color: var(--status-opencode);">&lt;/&gt;</span>
+                    <span>OpenCode · Revisor</span>
+                    <span class="card-badge">git diff</span>
+                  </div>
+                  <div class="demo-card-body">
+                    <span class="term-line"><span class="term-prompt">❯</span> opencode review</span>
+                    <span class="term-line">Auditando 2 arquivos modificados...</span>
+                    <span class="term-line term-ok">✓ Sem regressões de tipo ou MVVM</span>
+                  </div>
+                </article>
+              </div>
+
+              <div class="stage-hint" id="stageHint">Arraste os cartões · Duplo clique para Foco · Setas ← ↑ ↓ → alternam em foco</div>
+
+              <div class="stage-hud-bottom">
+                <div class="demo-minimap" id="demoMinimap" aria-label="Minimapa interativo"></div>
+                <div class="hud-pill">
+                  <button type="button" class="hud-btn" id="zoomOutBtn" aria-label="Reduzir zoom">−</button>
+                  <span id="zoomLabel" style="font-family:var(--font-mono); font-size:12px; padding:0 6px; font-variant-numeric:tabular-nums;">100%</span>
+                  <button type="button" class="hud-btn" id="zoomInBtn" aria-label="Aumentar zoom">+</button>
+                </div>
+                <div class="hud-pill" id="focusNavPill" style="display:none;">
+                  <button type="button" class="hud-btn" id="prevFocusBtn" aria-label="Cartão anterior">←</button>
+                  <span id="focusCounter" style="font-variant-numeric:tabular-nums; padding:0 6px;">1 / 4</span>
+                  <button type="button" class="hud-btn" id="nextFocusBtn" aria-label="Próximo cartão">→</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- COMPATIBLE CLIS -->
+    <div class="strip" aria-label="CLIs compatíveis">
+      <div class="container strip-inner">
+        <span>Use qualquer agente CLI que você já roda no terminal:</span>
+        <span class="cli-pill"><span style="color:var(--status-agy)">✦</span> Antigravity <code>agy</code></span>
+        <span class="cli-pill"><span style="color:var(--status-claude)">◈</span> Claude Code <code>claude</code></span>
+        <span class="cli-pill"><span style="color:var(--status-live)">⌘</span> Codex <code>codex</code></span>
+        <span class="cli-pill"><span style="color:var(--status-opencode)">&lt;/&gt;</span> OpenCode <code>opencode</code></span>
+        <span class="cli-pill"><span>&gt;_</span> Shell padrão <code>bash / zsh / fish</code></span>
+      </div>
+    </div>
+
+    <!-- CRISP INTERFACE SHOWCASE -->
+    <section class="band" id="interface">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">Por dentro da interface</p>
+          <h2>Design escuro, limpo e construído para leitura real</h2>
+          <p>
+            Cada tela do Orquestra segue a mesma disciplina visual: alto contraste, zero ruído e controles que respondem ao teclado.
+          </p>
+        </div>
+
+        <div class="showcase-grid">
+          <article class="ui-frame">
+            <div class="ui-frame-stage">
+              <div class="mock-panel">
+                <div class="mock-row" style="background:#1c1e25;">
+                  <span class="mock-row-title">Agentes no canvas</span>
+                  <span class="mock-chip live">4 PTYs ativos</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title"><span style="color:var(--status-agy)">✦</span> Antigravity</span>
+                  <span style="display:inline-flex; gap:6px;"><span class="mock-chip">Maestro</span><span class="mock-chip live">PID 4821</span></span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title"><span style="color:var(--status-live)">⌘</span> Codex</span>
+                  <span style="display:inline-flex; gap:6px;"><span class="mock-chip">Backend</span><span class="mock-chip live">PID 4903</span></span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title"><span style="color:var(--status-claude)">◈</span> Claude Code</span>
+                  <span style="display:inline-flex; gap:6px;"><span class="mock-chip">Revisor</span><span class="mock-chip live">PID 5112</span></span>
+                </div>
+              </div>
+            </div>
+            <div class="ui-frame-caption">
+              <h3>Painel de Agentes &amp; Modo Maestro</h3>
+              <p>Acompanhe sessões PTY, PIDs reais, papéis reutilizáveis, prompts salvos e agentes promovidos a Maestro em um só lugar.</p>
+            </div>
+          </article>
+
+          <article class="ui-frame">
+            <div class="ui-frame-stage">
+              <div class="mock-panel">
+                <div class="mock-row" style="background:#1c1e25;">
+                  <span class="mock-row-title">Spaces Remotos · SSH &amp; Containers</span>
+                  <span class="mock-chip">Sem senha salva</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">Workstation Escritório</span>
+                  <span class="mock-chip live">SSH · ~/.ssh/id_ed25519</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">api-sandbox</span>
+                  <span class="mock-chip">Docker efêmero</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">build-runner</span>
+                  <span class="mock-chip">Podman · tmux</span>
+                </div>
+              </div>
+            </div>
+            <div class="ui-frame-caption">
+              <h3>Dispositivos SSH, Docker, Podman e tmux</h3>
+              <p>Abra workspaces remotos usando exclusivamente sua chave SSH local ou containers isolados, com validação anti-injeção sem shell.</p>
+            </div>
+          </article>
+
+          <article class="ui-frame">
+            <div class="ui-frame-stage">
+              <div class="mock-panel">
+                <div class="mock-row" style="background:#1c1e25;">
+                  <span class="mock-row-title">Backups locais automáticos</span>
+                  <span class="mock-chip live">chmod 0600</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">backup-pre-restauracao.json</span>
+                  <span class="mock-chip">Pré-restauração · 14 KB</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">backup-automatico-30m.json</span>
+                  <span class="mock-chip">Automático · 14 KB</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">Partitura: Squad Fullstack</span>
+                  <span class="mock-chip">JSON portável</span>
+                </div>
+              </div>
+            </div>
+            <div class="ui-frame-caption">
+              <h3>Dados locais, backups e restauração segura</h3>
+              <p>Toda restauração cria um pré-backup automático antes de aplicar. Seus dados nunca saem do seu disco.</p>
+            </div>
+          </article>
+
+          <article class="ui-frame">
+            <div class="ui-frame-stage">
+              <div class="mock-panel">
+                <div class="mock-row" style="background:#1c1e25;">
+                  <span class="mock-row-title">Atalhos graváveis</span>
+                  <span class="mock-chip">14 categorias</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">Paleta de comandos</span>
+                  <span class="key-cap">Ctrl + K</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">Configurações</span>
+                  <span class="key-cap">Ctrl + ,</span>
+                </div>
+                <div class="mock-row">
+                  <span class="mock-row-title">Trocar cartão no modo foco</span>
+                  <span class="key-cap">Alt + ← ↑ ↓ →</span>
+                </div>
+              </div>
+            </div>
+            <div class="ui-frame-caption">
+              <h3>Atalhos e acessibilidade de verdade</h3>
+              <p>Grave combinações próprias com proteção contra teclas simples, foco claro entre canvas e terminal e suporte completo a movimento reduzido.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- WHY IT WAS MADE -->
+    <section class="band band-border" id="porque">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">Por que o Orquestra existe</p>
+          <h2>Abas de terminal não foram feitas para equipes de agentes</h2>
+        </div>
+
+        <div class="story-grid">
+          <div class="story-prose">
+            <p>
+              Quando você trabalha com um único terminal, abas funcionam bem. Mas na era dos agentes de código, o trabalho real virou <strong>orquestração em paralelo</strong>: um agente planeja a arquitetura, outro escreve o backend, um terceiro roda testes e revisa o diff enquanto você valida a interface.
+            </p>
+            <p>
+              O problema? As ferramentas espaciais existentes costumavam ser <strong>pagas, fechadas ou presas a um único sistema operacional</strong>. Quem desenvolve no <strong>Linux (Wayland/Niri ou X11)</strong> acabava voltando para pilhas de janelas soltas, copiando e colando contexto entre terminais na mão.
+            </p>
+            <p>
+              O <strong>Orquestra</strong> nasceu para resolver isso sem comprometer sua liberdade: um workspace espacial de verdade, <strong>100% local, gratuito e sem conta obrigatória</strong>, que coloca seus terminais PTY reais, notas, worktrees Git e portais no mesmo plano visual — onde os agentes conversam direto entre si.
+            </p>
+          </div>
+
+          <div class="story-pillars">
+            <div class="pillar">
+              <div class="pillar-title">
+                <span>Gratuito para sempre</span>
+                <span class="pillar-tag">R$ 0</span>
+              </div>
+              <p>Sem paywall por workspace, sem plano "Pro" para liberar funções básicas e sem cadeado em recursos essenciais.</p>
+            </div>
+            <div class="pillar">
+              <div class="pillar-title">
+                <span>100% local na sua máquina</span>
+                <span class="pillar-tag">chmod 0600</span>
+              </div>
+              <p>Estado, partituras, backups e socket Unix ficam no seu disco. Zero telemetria, zero login, zero intermediário na nuvem.</p>
+            </div>
+            <div class="pillar">
+              <div class="pillar-title">
+                <span>Feito para Linux de verdade</span>
+                <span class="pillar-tag">Wayland · X11</span>
+              </div>
+              <p>Suporte nativo a Niri/Wayland com <code>--ozone-platform-hint=auto</code>, <code>node-pty</code> real e integração limpa com o lançador desktop.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURES BENTO -->
+    <section class="band band-border" id="recursos">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">Recursos completos</p>
+          <h2>Um estúdio inteiro em um único canvas infinito</h2>
+          <p>
+            Cada peça foi projetada para reduzir troca de contexto e manter seus agentes coordenados, visíveis e sob seu controle.
+          </p>
+        </div>
+
+        <div class="bento">
+          <article class="bento-card wide">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </div>
+            <h3>Cabos entre agentes e Modo Maestro</h3>
+            <p>
+              Arraste cabos visuais entre terminais para liberar comunicação direta via socket Unix local com token por sessão. Ative o <strong>Modo Maestro</strong> para que um agente líder recrute, conecte e coordene outros agentes automaticamente.
+            </p>
+            <div class="mini-spec">orquestra ask @Revisor "valide os testes da fatia 2" --wait</div>
+          </article>
+
+          <article class="bento-card narrow">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            </div>
+            <h3>Terminais PTY reais</h3>
+            <p>
+              Nada de terminal simulado: <code>node-pty</code> + <code>xterm.js</code> com árvore de processos, atividade em tempo real, trava de rolagem, modo chat com threads e composer com <code>@menções</code>.
+            </p>
+            <div class="mode-pills">
+              <span class="mode-pill"><strong>5.000</strong> linhas scrollback</span>
+              <span class="mode-pill"><strong>Papéis</strong> reutilizáveis</span>
+            </div>
+          </article>
+
+          <article class="bento-card third">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+            </div>
+            <h3>Andares (Git Worktrees)</h3>
+            <p>
+              Suba um andar isolado em outra branch ou pull request sem encostar nos terminais do Térreo. Quando terminar, faça <em>land</em> com segurança.
+            </p>
+          </article>
+
+          <article class="bento-card third">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            </div>
+            <h3>Notas, Fichários &amp; Partituras</h3>
+            <p>
+              Notas Markdown sincronizadas com arquivos <code>.md</code>/<code>.txt</code>, empilháveis em fichários. Salve e reaplique layouts completos em JSON com <strong>Partituras</strong>.
+            </p>
+          </article>
+
+          <article class="bento-card third">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+            </div>
+            <h3>Portais Web e Android ADB</h3>
+            <p>
+              Embuta o preview da sua aplicação web ou um dispositivo Android real/emulador via ADB no canvas para testar e inspecionar elementos sem sair do fluxo.
+            </p>
+          </article>
+
+          <article class="bento-card narrow">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+            </div>
+            <h3>Rotinas &amp; Lembretes</h3>
+            <p>
+              Agende comandos recorrentes (<code>every</code>, <code>daily</code>, <code>weekly</code>) com <code>preRun</code>, proteção <code>skipIfBusy</code> e histórico de até 100 disparos.
+            </p>
+          </article>
+
+          <article class="bento-card wide">
+            <div class="bento-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M6 12h12M6 16h8"/></svg>
+            </div>
+            <h3>Spaces Remotos &amp; Acessibilidade Real</h3>
+            <p>
+              Conecte ambientes em <strong>SSH, Docker, Podman, tmux local ou container Docker efêmero</strong> com validação anti-injeção sem shell. Interface com contraste ≥ 4,5:1, foco visível, <code>prefers-reduced-motion</code> e 14 categorias de configurações.
+            </p>
+            <div class="mode-pills">
+              <span class="mode-pill">SSH</span>
+              <span class="mode-pill">Docker &amp; Podman</span>
+              <span class="mode-pill">tmux</span>
+              <span class="mode-pill">WCAG AA</span>
+              <span class="mode-pill">40 passos Ctrl+Z</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- INTERACTIVE WORKFLOW SHOWCASE -->
+    <section class="band band-border" id="fluxo">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">CLI integrada via socket Unix</p>
+          <h2>Seus agentes controlam o canvas sem gambiarras</h2>
+          <p>
+            Cada terminal conectado recebe acesso autenticado à CLI local do Orquestra para conversar com colegas, abrir andares, consultar notas e testar portais.
+          </p>
+        </div>
+
+        <div class="workflow-showcase">
+          <div class="tab-bar" role="tablist" aria-label="Exemplos de fluxo na CLI">
+            <button type="button" class="tab-btn" role="tab" aria-selected="true" data-tab="agents">Comunicação entre agentes</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="floors">Andares (Git Worktree)</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="partituras">Partituras &amp; Rotinas</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="portals">Portais &amp; Android ADB</button>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" data-panel="agents">
+            <div>
+              <h3>Delegue tarefas direto pelo cabo</h3>
+              <p>
+                Um agente não precisa ficar esperando você copiar e colar mensagens. Com dois terminais ligados no canvas, ele pergunta, aguarda a resposta e recupera histórico de contexto na hora.
+              </p>
+              <div class="mode-pills">
+                <span class="mode-pill"><strong>Maestro Guard</strong> protege ações</span>
+                <span class="mode-pill"><strong>Token</strong> por sessão PTY</span>
+              </div>
+            </div>
+            <pre class="tab-code"><span class="c-dim"># Delegar tarefa e aguardar resposta do agente conectado</span>
+<span class="c-cmd">orquestra ask @Backend "crie o teste de regressão da rota /sync" --wait</span>
+<span class="c-ok">✔ @Backend respondeu (14.2s): 3 casos adicionados e aprovados.</span>
+
+<span class="c-dim"># Recrutar especialista no Modo Maestro e organizar no canvas</span>
+<span class="c-cmd">orquestra recruit "Revisor" --preset claude --role reviewer</span>
+<span class="c-cmd">orquestra arrange --map</span></pre>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" data-panel="floors" hidden>
+            <div>
+              <h3>Trabalhe em paralelo sem bagunçar sua branch</h3>
+              <p>
+                Cada andar é um worktree Git independente com seus próprios terminais, notas e viewport. Troque de andar em perspectiva visual e faça <em>land</em> quando estiver pronto.
+              </p>
+              <div class="mode-pills">
+                <span class="mode-pill"><strong>Worktree</strong> real</span>
+                <span class="mode-pill"><strong>Copia .env</strong> automático</span>
+              </div>
+            </div>
+            <pre class="tab-code"><span class="c-dim"># Criar andar isolado a partir da branch atual</span>
+<span class="c-cmd">orquestra floor create fix/login-race --copy-env</span>
+<span class="c-ok">✔ Andar "fix/login-race" pronto em worktree isolado.</span>
+
+<span class="c-dim"># Trazer alterações de volta ao Térreo após validar testes</span>
+<span class="c-cmd">orquestra floor land fix/login-race</span></pre>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" data-panel="partituras" hidden>
+            <div>
+              <h3>Salve sua formação de equipe como Partitura</h3>
+              <p>
+                Montou uma combinação perfeita de Maestro + Backend + Frontend + Nota de Spec? Salve em JSON limpo (sem segredos ou estado ativo) e reaplique em qualquer projeto.
+              </p>
+              <div class="mode-pills">
+                <span class="mode-pill"><strong>JSON</strong> portável</span>
+                <span class="mode-pill"><strong>Rotinas</strong> agendáveis</span>
+              </div>
+            </div>
+            <pre class="tab-code"><span class="c-dim"># Salvar layout atual como Partitura reutilizável</span>
+<span class="c-cmd">orquestra partitura save "Squad Fullstack"</span>
+
+<span class="c-dim"># Agendar rotina local com comando de verificação</span>
+<span class="c-cmd">orquestra routine add "Checar testes" --every 30m --command "npm run test"</span>
+<span class="c-ok">✔ Rotina ativa (skipIfBusy habilitado).</span></pre>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" data-panel="portals" hidden>
+            <div>
+              <h3>Veja e teste sua interface no mesmo canvas</h3>
+              <p>
+                Abra a URL local em um Portal Web ou conecte um aparelho Android via ADB. Os agentes leem a árvore de acessibilidade e executam toques, digitação e rotação.
+              </p>
+              <div class="mode-pills">
+                <span class="mode-pill"><strong>ADB</strong> sem shell injection</span>
+                <span class="mode-pill"><strong>Refs @e1..@eN</strong></span>
+              </div>
+            </div>
+            <pre class="tab-code"><span class="c-dim"># Listar dispositivos Android conectados e inspecionar tela</span>
+<span class="c-cmd">orquestra portal devices</span>
+<span class="c-acc">emulator-5554 · Pixel_8_API_35 (device)</span>
+
+<span class="c-dim"># Tocar no botão identificado pela árvore UIAutomator</span>
+<span class="c-cmd">orquestra portal tap @e4</span>
+<span class="c-ok">✔ Toque enviado para (540, 1820).</span></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CANVAS MODES -->
+    <section class="band band-border" id="modos">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">Controle espacial</p>
+          <h2>Quatro modos para o seu ritmo de trabalho</h2>
+          <p>
+            De encaixe magnético automático até foco em tela cheia navegável pelas setas sem tirar a mão do teclado.
+          </p>
+        </div>
+
+        <div class="modes-grid">
+          <article class="mode-card">
+            <kbd>Assistido</kbd>
+            <h3>Encaixe &amp; divisão</h3>
+            <p>Guias de alinhamento, magnetismo opcional e divisão automática ao arrastar um terminal até qualquer borda.</p>
+          </article>
+          <article class="mode-card">
+            <kbd>Livre</kbd>
+            <h3>Liberdade total</h3>
+            <p>Posicione, sobreponha e redimensione cartões em qualquer ponto da tela, do topo à base, sem recorte.</p>
+          </article>
+          <article class="mode-card">
+            <kbd>Grade</kbd>
+            <h3>Teto limpo em 1 clique</h3>
+            <p>Distribui todos os cartões em linhas e colunas preservando cartões com posição bloqueada.</p>
+          </article>
+          <article class="mode-card">
+            <kbd>Foco · ← ↑ ↓ →</kbd>
+            <h3>Navegação contínua</h3>
+            <p>Amplie um cartão e pule para os vizinhos já em foco usando as setas ou <code>Alt + Setas</code> digitando no terminal.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- FREE & LOCAL COMPARISON -->
+    <section class="band band-border" id="local">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">Gratuito, local e transparente</p>
+          <h2>Feito para ser seu, não um aluguel</h2>
+          <p>
+            Compare o modelo do Orquestra com abas comuns de terminal e alternativas proprietárias pagas.
+          </p>
+        </div>
+
+        <div class="table-wrap" style="margin-bottom: 32px;">
+          <table class="compare">
+            <thead>
+              <tr>
+                <th>Critério</th>
+                <th class="col-orq">Orquestra</th>
+                <th>Abas de terminal</th>
+                <th>Apps proprietários</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Preço e workspaces</td>
+                <td class="col-orq">R$ 0 · Workspaces e agentes ilimitados</td>
+                <td>Grátis, mas sem organização visual</td>
+                <td>Limite gratuito rígido ou licença paga</td>
+              </tr>
+              <tr>
+                <td>Linux (Wayland/Niri &amp; X11)</td>
+                <td class="col-orq">Nativo em primeiro lugar</td>
+                <td>Nativo</td>
+                <td>Frequentemente macOS-first</td>
+              </tr>
+              <tr>
+                <td>Privacidade e dados</td>
+                <td class="col-orq">100% local (0600), sem conta, zero telemetria</td>
+                <td>Local</td>
+                <td>Conta ou telemetria opcional/padrão</td>
+              </tr>
+              <tr>
+                <td>Comunicação entre agentes</td>
+                <td class="col-orq">Cabos visuais + CLI local + Modo Maestro</td>
+                <td>Copiar e colar manual</td>
+                <td>Disponível em planos pagos</td>
+              </tr>
+              <tr>
+                <td>Andares (Git worktree) &amp; Portais</td>
+                <td class="col-orq">Inclusos e ilimitados</td>
+                <td>Manual no Git + janelas soltas</td>
+                <td>Variável por plataforma</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="local-panel">
+          <div>
+            <p class="eyebrow">Privacidade por construção</p>
+            <h3 style="margin:0 0 12px; font-size:clamp(26px,3.6vw,38px); line-height:1.1; letter-spacing:-0.03em;">
+              Tudo fica no seu disco. Backups inclusos.
+            </h3>
+            <p style="margin:0; color:var(--text-secondary); font-size:16px; max-width:54ch;">
+              O Orquestra usa armazenamento atômico local com permissão <code>0600</code>, backups automáticos configuráveis e validação de segurança no IPC, filesystem e comandos remotos. Você usa suas próprias CLIs e assinaturas de IA — o Orquestra não fica no meio.
+            </p>
+            <ul class="local-list">
+              <li><span class="check-dot" aria-hidden="true">✓</span>Sem conta, sem login, sem nuvem obrigatória</li>
+              <li><span class="check-dot" aria-hidden="true">✓</span>Backups locais automáticos com restauração segura</li>
+              <li><span class="check-dot" aria-hidden="true">✓</span>Unload automático de workspaces/andares inativos para poupar RAM</li>
+              <li><span class="check-dot" aria-hidden="true">✓</span>Qualquer CLI que rode no seu shell funciona imediatamente</li>
+            </ul>
+          </div>
+
+          <div class="price-box">
+            <span class="eyebrow" style="margin:0;">Custo do Orquestra</span>
+            <div class="price-value">R$ 0 <span>para sempre</span></div>
+            <p style="margin:0; font-size:14.5px; color:var(--text-secondary);">
+              Projeto gratuito e local. Compile na sua máquina, instale o atalho no seu lançador Linux e use sem limites.
+            </p>
+            <a class="btn btn-primary btn-lg" href="#instalar" style="width:100%; margin-top:6px;">Instalar agora</a>
+          </div>
+        </div>
+
+        <div class="metrics-grid" aria-label="Base técnica do Orquestra">
+          <div class="metric-card">
+            <div class="metric-val">108</div>
+            <div class="metric-label">Testes unitários e de segurança</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-val">14</div>
+            <div class="metric-label">Categorias de configurações</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-val">0600</div>
+            <div class="metric-label">Permissão do estado e socket IPC</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-val">0 KB</div>
+            <div class="metric-label">Telemetria enviada para fora</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="band band-border" id="faq">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">Dúvidas frequentes</p>
+          <h2>Perguntas diretas, respostas honestas</h2>
+        </div>
+
+        <div class="faq-list">
+          <details open>
+            <summary>O Orquestra é realmente gratuito? Preciso criar conta?</summary>
+            <p>Sim. É gratuito e 100% local, sem criação de conta, sem licença e sem limite de workspaces, agentes, andares ou partituras. Ele executa as CLIs de IA que você já tem instaladas na sua máquina.</p>
+          </details>
+          <details>
+            <summary>Quais agentes de IA funcionam dentro do Orquestra?</summary>
+            <p>Qualquer agente de linha de comando. Ele já traz presets prontos para <strong>Antigravity</strong> (<code>agy</code>), <strong>Claude Code</strong> (<code>claude</code>), <strong>Codex</strong> (<code>codex</code>), <strong>OpenCode</strong> (<code>opencode</code>) e <strong>Terminal</strong> padrão, além de permitir cadastrar seus próprios presets e papéis.</p>
+          </details>
+          <details>
+            <summary>Funciona bem no Wayland (Niri, Hyprland, GNOME) e no X11?</summary>
+            <p>Sim. O script de desenvolvimento e o lançador desktop instalado por <code>scripts/install-desktop.mjs</code> iniciam o Electron com <code>--ozone-platform-hint=auto</code>, usando Wayland nativo quando disponível e X11 como fallback automático.</p>
+          </details>
+          <details>
+            <summary>Como os agentes se comunicam entre si?</summary>
+            <p>O Orquestra sobe um servidor IPC local em socket Unix (<code>0600</code>) protegido por token de sessão. Quando você liga dois cartões com um cabo no canvas, um agente pode usar a CLI do Orquestra (<code>ask</code>, <code>say</code>, <code>recall</code>) para delegar tarefas e ler respostas do outro.</p>
+          </details>
+          <details>
+            <summary>Onde ficam salvos meus dados e backups?</summary>
+            <p>Tudo fica localmente em <code>~/.config/orquestra</code> (ou na pasta que você escolher em <strong>Configurações → Armazenamento</strong>), com escrita atômica e backups automáticos locais.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- INSTALL -->
+    <section class="band band-border" id="instalar">
+      <div class="container reveal">
+        <div class="section-head">
+          <p class="eyebrow">Instalação local · Linux</p>
+          <h2>Compile e instale no seu lançador em 3 comandos</h2>
+          <p>
+            Pré-requisitos: Linux (Wayland/Niri ou X11), Node.js 24+ e toolchain C++ (<code>make</code>, <code>g++</code>, <code>python3</code>) para compilar o módulo nativo <code>node-pty</code>.
+          </p>
+        </div>
+
+        <div class="install-box">
+          <div class="install-bar">
+            <span>bash · compilar, validar testes e instalar atalho desktop</span>
+            <button type="button" class="copy-btn" id="copyInstallBtn">Copiar comandos</button>
+          </div>
+          <pre class="install-pre" id="installCode">npm install
+npm run check
+node scripts/install-desktop.mjs</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="brand" style="font-size:15px;">
+        <span class="brand-mark" style="width:28px; height:28px; border-radius:8px;" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#cfd3dc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>
+          </svg>
+        </span>
+        <span>Orquestra</span>
+      </div>
+      <span>Gratuito · Local-first · Electron + React 19 + TypeScript + xterm.js + node-pty · v0.3.0</span>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const viewport = document.getElementById("stageViewport");
+      const world = document.getElementById("stageWorld");
+      const svg = document.getElementById("cablesSvg");
+      const minimap = document.getElementById("demoMinimap");
+      const floorButtons = Array.from(viewport.querySelectorAll("[data-floor].hud-btn"));
+      const spawnCardBtn = document.getElementById("spawnCardBtn");
+      const gridLayoutBtn = document.getElementById("gridLayoutBtn");
+      const toggleFocusBtn = document.getElementById("toggleFocusBtn");
+      const resetLayoutBtn = document.getElementById("resetLayoutBtn");
+      const zoomOutBtn = document.getElementById("zoomOutBtn");
+      const zoomInBtn = document.getElementById("zoomInBtn");
+      const zoomLabel = document.getElementById("zoomLabel");
+      const focusNavPill = document.getElementById("focusNavPill");
+      const focusCounter = document.getElementById("focusCounter");
+      const prevFocusBtn = document.getElementById("prevFocusBtn");
+      const nextFocusBtn = document.getElementById("nextFocusBtn");
+
+      let cards = Array.from(world.querySelectorAll(".demo-card"));
+      const initialPositions = new Map(cards.map((el) => [
+        el.dataset.card,
+        { left: parseFloat(el.style.left), top: parseFloat(el.style.top), width: parseFloat(el.style.width), height: parseFloat(el.style.height) }
+      ]));
+
+      const edges = [
+        { from: "maestro", to: "codex", active: true },
+        { from: "codex", to: "spec", active: false },
+        { from: "codex", to: "portal", active: true },
+        { from: "claude", to: "opencode", active: true }
+      ];
+
+      let activeFloor = "ground";
+      let focusedCardId = null;
+      let selectedCardId = "maestro";
+      let zoom = 1;
+      let topZ = 10;
+      let spawnedCount = 0;
+
+      function floorCards() {
+        return cards.filter((c) => c.dataset.floor === activeFloor);
+      }
+
+      function computeCable(a, b) {
+        const ax = a.offsetLeft + a.offsetWidth / 2;
+        const ay = a.offsetTop + a.offsetHeight / 2;
+        const bx = b.offsetLeft + b.offsetWidth / 2;
+        const by = b.offsetTop + b.offsetHeight / 2;
+        if (Math.abs(bx - ax) >= Math.abs(by - ay)) {
+          const x1 = bx >= ax ? a.offsetLeft + a.offsetWidth : a.offsetLeft;
+          const x2 = bx >= ax ? b.offsetLeft : b.offsetLeft + b.offsetWidth;
+          const dx = Math.max(46, Math.abs(x2 - x1) * 0.45);
+          const c1x = bx >= ax ? x1 + dx : x1 - dx;
+          const c2x = bx >= ax ? x2 - dx : x2 + dx;
+          return `M ${x1} ${ay} C ${c1x} ${ay}, ${c2x} ${by}, ${x2} ${by}`;
+        }
+        const y1 = by >= ay ? a.offsetTop + a.offsetHeight : a.offsetTop;
+        const y2 = by >= ay ? b.offsetTop : b.offsetTop + b.offsetHeight;
+        const dy = Math.max(36, Math.abs(y2 - y1) * 0.45);
+        const c1y = by >= ay ? y1 + dy : y1 - dy;
+        const c2y = by >= ay ? y2 - dy : y2 + dy;
+        return `M ${ax} ${y1} C ${ax} ${c1y}, ${bx} ${c2y}, ${bx} ${y2}`;
+      }
+
+      function renderCables() {
+        svg.innerHTML = "";
+        if (focusedCardId) return;
+        for (const edge of edges) {
+          const from = cards.find((c) => c.dataset.card === edge.from);
+          const to = cards.find((c) => c.dataset.card === edge.to);
+          if (!from || !to || from.dataset.floor !== activeFloor || to.dataset.floor !== activeFloor) continue;
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", computeCable(from, to));
+          path.setAttribute("class", edge.active ? "cable-path active" : "cable-path");
+          svg.appendChild(path);
+        }
+      }
+
+      function renderMinimap() {
+        if (!minimap) return;
+        minimap.innerHTML = "";
+        if (focusedCardId) {
+          minimap.style.display = "none";
+          return;
+        }
+        minimap.style.display = "block";
+        const visible = floorCards();
+        const scaleX = minimap.clientWidth / Math.max(1, viewport.clientWidth);
+        const scaleY = minimap.clientHeight / Math.max(1, viewport.clientHeight);
+        for (const card of visible) {
+          const dot = document.createElement("button");
+          dot.type = "button";
+          dot.className = "minimap-node" + (card.dataset.card === selectedCardId ? " selected" : "");
+          dot.style.left = `${Math.max(2, card.offsetLeft * scaleX)}px`;
+          dot.style.top = `${Math.max(2, card.offsetTop * scaleY)}px`;
+          dot.style.width = `${Math.max(12, card.offsetWidth * scaleX)}px`;
+          dot.style.height = `${Math.max(8, card.offsetHeight * scaleY)}px`;
+          dot.title = card.querySelector(".demo-card-head span:nth-child(2)")?.textContent || "Cartão";
+          dot.addEventListener("click", () => selectCard(card.dataset.card));
+          minimap.appendChild(dot);
+        }
+      }
+
+      function syncView() {
+        const visible = floorCards();
+        world.style.transform = focusedCardId ? "none" : `scale(${zoom})`;
+        zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+        for (const card of cards) {
+          const onFloor = card.dataset.floor === activeFloor;
+          card.style.display = onFloor ? "flex" : "none";
+          card.classList.toggle("selected", card.dataset.card === selectedCardId);
+          card.classList.toggle("focused-mode", focusedCardId === card.dataset.card);
+          card.classList.toggle("hidden-by-focus", Boolean(focusedCardId) && focusedCardId !== card.dataset.card && onFloor);
+        }
+        toggleFocusBtn.setAttribute("aria-pressed", String(Boolean(focusedCardId)));
+        toggleFocusBtn.textContent = focusedCardId ? "Sair do foco · Esc" : "Modo foco";
+        focusNavPill.style.display = focusedCardId ? "inline-flex" : "none";
+        if (focusedCardId) {
+          const idx = visible.findIndex((c) => c.dataset.card === focusedCardId);
+          focusCounter.textContent = `${idx + 1} / ${visible.length}`;
+        }
+        renderCables();
+        renderMinimap();
+      }
+
+      function selectCard(id) {
+        selectedCardId = id;
+        const el = cards.find((c) => c.dataset.card === id);
+        if (el) el.style.zIndex = String(++topZ);
+        syncView();
+      }
+
+      function stepFocus(delta) {
+        const visible = floorCards();
+        if (!focusedCardId || visible.length < 2) return;
+        const idx = visible.findIndex((c) => c.dataset.card === focusedCardId);
+        const next = visible[(idx + delta + visible.length) % visible.length];
+        if (!next) return;
+        focusedCardId = next.dataset.card;
+        selectedCardId = next.dataset.card;
+        syncView();
+      }
+
+      function bindCardInteractions(card) {
+        const head = card.querySelector(".demo-card-head");
+        card.addEventListener("pointerdown", () => selectCard(card.dataset.card));
+        head.addEventListener("dblclick", () => {
+          focusedCardId = focusedCardId === card.dataset.card ? null : card.dataset.card;
+          syncView();
+        });
+        head.addEventListener("pointerdown", (ev) => {
+          if (focusedCardId) return;
+          ev.preventDefault();
+          const startX = ev.clientX;
+          const startY = ev.clientY;
+          const origLeft = card.offsetLeft;
+          const origTop = card.offsetTop;
+          const maxLeft = Math.max(8, viewport.clientWidth / zoom - card.offsetWidth - 8);
+          const maxTop = Math.max(8, viewport.clientHeight / zoom - card.offsetHeight - 8);
+
+          const onMove = (e) => {
+            const nextLeft = Math.max(8, Math.min(maxLeft, origLeft + (e.clientX - startX) / zoom));
+            const nextTop = Math.max(8, Math.min(maxTop, origTop + (e.clientY - startY) / zoom));
+            card.style.left = `${Math.round(nextLeft)}px`;
+            card.style.top = `${Math.round(nextTop)}px`;
+            renderCables();
+            renderMinimap();
+          };
+          const onUp = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+          };
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+        });
+      }
+
+      cards.forEach(bindCardInteractions);
+
+      floorButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeFloor = btn.dataset.floor;
+          focusedCardId = null;
+          floorButtons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          selectedCardId = floorCards()[0]?.dataset.card ?? selectedCardId;
+          syncView();
+        });
+      });
+
+      spawnCardBtn.addEventListener("click", () => {
+        focusedCardId = null;
+        spawnedCount += 1;
+        const id = `extra-${spawnedCount}`;
+        const el = document.createElement("article");
+        el.className = "demo-card";
+        el.dataset.card = id;
+        el.dataset.floor = activeFloor;
+        const offset = (spawnedCount % 4) * 26;
+        el.style.left = `${68 + offset}px`;
+        el.style.top = `${330 + offset}px`;
+        el.style.width = "304px";
+        el.style.height = "182px";
+        el.innerHTML = `
+          <div class="demo-card-head">
+            <span style="color: var(--status-live);">&gt;_</span>
+            <span>Terminal #${spawnedCount}</span>
+            <span class="card-badge"><span class="live-dot"></span>PTY</span>
+          </div>
+          <div class="demo-card-body">
+            <span class="term-line"><span class="term-prompt">❯</span> npm run dev</span>
+            <span class="term-line term-dim">Sessão PTY local pronta.</span>
+            <span class="term-line term-ok">✓ Arraste ou dê duplo clique para Foco</span>
+          </div>`;
+        world.appendChild(el);
+        cards = Array.from(world.querySelectorAll(".demo-card"));
+        bindCardInteractions(el);
+        selectCard(id);
+      });
+
+      gridLayoutBtn.addEventListener("click", () => {
+        focusedCardId = null;
+        zoom = 1;
+        const visible = floorCards();
+        const cols = visible.length <= 2 ? visible.length : Math.min(3, Math.ceil(Math.sqrt(visible.length)));
+        const gap = 18;
+        const padX = 24;
+        const startY = 76;
+        const availW = Math.max(300, viewport.clientWidth - padX * 2 - gap * (cols - 1));
+        const colW = Math.floor(availW / cols);
+        const rows = Math.ceil(visible.length / cols);
+        const availH = Math.max(200, viewport.clientHeight - startY - 68 - gap * (rows - 1));
+        const rowH = Math.max(175, Math.floor(availH / rows));
+        visible.forEach((card, i) => {
+          card.style.left = `${padX + (i % cols) * (colW + gap)}px`;
+          card.style.top = `${startY + Math.floor(i / cols) * (rowH + gap)}px`;
+          card.style.width = `${colW}px`;
+          card.style.height = `${rowH}px`;
+        });
+        syncView();
+      });
+
+      toggleFocusBtn.addEventListener("click", () => {
+        if (focusedCardId) {
+          focusedCardId = null;
+        } else {
+          const visible = floorCards();
+          const current = visible.find((c) => c.dataset.card === selectedCardId) ?? visible[0];
+          focusedCardId = current?.dataset.card ?? null;
+        }
+        syncView();
+      });
+
+      resetLayoutBtn.addEventListener("click", () => {
+        focusedCardId = null;
+        zoom = 1;
+        for (const card of cards) {
+          if (!initialPositions.has(card.dataset.card)) {
+            card.remove();
+            continue;
+          }
+          const pos = initialPositions.get(card.dataset.card);
+          card.style.left = `${pos.left}px`;
+          card.style.top = `${pos.top}px`;
+          card.style.width = `${pos.width}px`;
+          card.style.height = `${pos.height}px`;
+        }
+        cards = Array.from(world.querySelectorAll(".demo-card"));
+        selectedCardId = floorCards()[0]?.dataset.card ?? "maestro";
+        syncView();
+      });
+
+      zoomOutBtn.addEventListener("click", () => {
+        if (focusedCardId) return;
+        zoom = Math.max(0.75, Math.round((zoom - 0.1) * 100) / 100);
+        syncView();
+      });
+      zoomInBtn.addEventListener("click", () => {
+        if (focusedCardId) return;
+        zoom = Math.min(1.2, Math.round((zoom + 0.1) * 100) / 100);
+        syncView();
+      });
+      prevFocusBtn.addEventListener("click", () => stepFocus(-1));
+      nextFocusBtn.addEventListener("click", () => stepFocus(1));
+
+      window.addEventListener("keydown", (e) => {
+        if (!focusedCardId) return;
+        if (e.key === "Escape") {
+          focusedCardId = null;
+          syncView();
+        } else if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+          e.preventDefault();
+          stepFocus(1);
+        } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+          e.preventDefault();
+          stepFocus(-1);
+        }
+      });
+
+      window.addEventListener("resize", () => {
+        renderCables();
+        renderMinimap();
+      });
+
+      /* Interactive Workflow Tabs */
+      const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
+      const tabPanels = Array.from(document.querySelectorAll(".tab-panel"));
+      tabBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.tab;
+          tabBtns.forEach((b) => b.setAttribute("aria-selected", String(b === btn)));
+          tabPanels.forEach((p) => { p.hidden = p.dataset.panel !== id; });
+        });
+      });
+
+      /* Bento Card Pointer Spotlight */
+      document.querySelectorAll(".bento-card").forEach((card) => {
+        card.addEventListener("pointermove", (e) => {
+          const r = card.getBoundingClientRect();
+          card.style.setProperty("--mx", `${e.clientX - r.left}px`);
+          card.style.setProperty("--my", `${e.clientY - r.top}px`);
+        });
+      });
+
+      /* Scroll Reveal */
+      const reveals = document.querySelectorAll(".reveal");
+      if ("IntersectionObserver" in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("visible");
+              io.unobserve(entry.target);
+            }
+          });
+        }, { threshold: 0.08 });
+        reveals.forEach((el) => io.observe(el));
+      } else {
+        reveals.forEach((el) => el.classList.add("visible"));
+      }
+
+      /* Copy Install Commands */
+      const copyBtn = document.getElementById("copyInstallBtn");
+      const installCode = document.getElementById("installCode");
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(installCode.textContent.trim());
+          copyBtn.textContent = "Copiado ✓";
+          setTimeout(() => { copyBtn.textContent = "Copiar comandos"; }, 1800);
+        } catch {
+          copyBtn.textContent = "Selecione e copie";
+        }
+      });
+
+      syncView();
+    })();
+  </script>
+</body>
+</html>

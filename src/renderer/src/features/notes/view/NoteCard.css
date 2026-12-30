@@ -125,14 +125,14 @@
 .note-tools .note-menu .color-dot-btn.active { outline: 1px solid white; outline-offset: 1px; }
 
 .hud-top-center .hud-pill .note-menu .hud-submenu-item {
-	font-size: 12px;
+	font-size: 15px;
 	padding: 5px 8px;
-	min-height: 24px;
+	min-height: 34px;
 }
 
 .note-stack-name { display: flex; align-items: center; gap: 5px; }
 .note-stack-name .text-input { width: 145px; }
-.note-tools .note-size-row .note-font-size-badge { min-width: 26px; font-size: 12px; }
+.note-tools .note-size-row .note-font-size-badge { min-width: 26px; font-size: 15px; }
 
 .paper-note.note-card .card-header.note-grip {
 	background: transparent;
@@ -170,12 +170,14 @@
 }
 .note-link-status { display:inline-flex; align-items:center; gap:4px; font:11px system-ui; }
 .paper-note.note-card :is(.note-textarea,.note-markdown-preview) {
-	line-height: 1.38;
-	padding: 7px 10px 12px;
+	font:inherit;
+	line-height:1.5;
+	padding:0.45em 0.9em 0.9em;
+	-webkit-font-smoothing:auto;
 	tab-size: 4;
 	font-variant-ligatures:none;
 }
-.paper-note.note-card .note-textarea::placeholder { color:inherit; opacity:.6; }
+.paper-note.note-card .note-textarea::placeholder { color:inherit; opacity:.82; }
 .paper-note .note-textarea:focus-visible { outline:0; }
 .paper-note.note-card .md-h1 { font-size:1.55em; line-height:1.29; margin:0 0 .55em; letter-spacing:-.02em; }
 .paper-note.note-card .md-h2 { font-size:1.38em; line-height:1.32; margin:.42em 0 .4em; }
@@ -188,7 +190,7 @@
 .paper-note .md-p { overflow-wrap:anywhere; }
 .paper-note .md-li { margin:0; }
 .paper-note .note-markdown-preview { cursor:text; }
-.paper-note .note-tabs .fichario-tab { font-size:11px; height:110px; }
+.paper-note .note-tabs .fichario-tab { font-size:14px; height:110px; }
 .note-swatches { display:grid; grid-template-columns:repeat(5,24px); gap:5px; padding:3px; }
 .note-swatches button.color-dot-btn, .note-swatches input[type=color] {
 	width:24px; height:24px; padding:0; border-radius:50%; border:1px solid #0001; cursor:pointer; position:relative;
@@ -216,7 +218,7 @@
 .note-font-list { width:210px; padding:1px; }
 .note-font-list input {
 	width:100%; height:29px; padding:4px 8px; border-radius:6px; background:#ffffff08;
-	border:1px solid #ffffff2b; color:#eee; font:13px system-ui;
+	border:1px solid #ffffff2b; color:#eee; font:15px system-ui;
 }
 .note-font-options { overflow:auto; max-height:min(38vh,306px); margin-top:4px; scrollbar-width:thin; }
 .note-font-options button { width:100%; justify-content:space-between; }

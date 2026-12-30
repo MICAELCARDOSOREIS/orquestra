@@ -1,33 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#17171b"/>
-      <stop offset="100%" stop-color="#0b0b0e"/>
+      <stop offset="0%" stop-color="#27272b"/>
+      <stop offset="100%" stop-color="#131316"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#60a5fa"/>
-      <stop offset="50%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#a855f7"/>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="0" y1="120" x2="0" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e0e2e8"/>
+      <stop offset="100%" stop-color="#9ca0aa"/>
     </linearGradient>
   </defs>
-  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)" stroke="#2b2b34" stroke-width="8"/>
-  <!-- Cabos espaciais -->
-  <path d="M168 188 C224 188, 224 316, 280 316" fill="none" stroke="url(#accent)" stroke-width="14" stroke-linecap="round" opacity="0.88"/>
-  <path d="M168 328 C234 328, 240 196, 336 196" fill="none" stroke="#34d399" stroke-width="12" stroke-linecap="round" opacity="0.78"/>
-  <!-- Card 1 (Maestro) -->
-  <rect x="96" y="132" width="124" height="104" rx="20" fill="#1f2430" stroke="#60a5fa" stroke-width="10"/>
-  <circle cx="128" cy="166" r="10" fill="#facc15"/>
-  <rect x="148" y="158" width="48" height="14" rx="7" fill="#93c5fd" opacity="0.85"/>
-  <rect x="118" y="190" width="78" height="12" rx="6" fill="#475569"/>
-  <!-- Card 2 (Terminal) -->
-  <rect x="96" y="276" width="124" height="104" rx="20" fill="#1a2220" stroke="#34d399" stroke-width="10"/>
-  <path d="M122 316 L142 328 L122 340" fill="none" stroke="#34d399" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="154" y="330" width="38" height="10" rx="5" fill="#6ee7b7"/>
-  <!-- Card 3 (Portal/Chat) -->
-  <rect x="292" y="148" width="128" height="216" rx="24" fill="#211d29" stroke="#a855f7" stroke-width="10"/>
-  <circle cx="356" cy="212" r="28" fill="none" stroke="#38bdf8" stroke-width="9"/>
-  <ellipse cx="356" cy="212" rx="13" ry="28" fill="none" stroke="#38bdf8" stroke-width="6"/>
-  <rect x="318" y="268" width="76" height="14" rx="7" fill="#c084fc" opacity="0.85"/>
-  <rect x="318" y="298" width="56" height="12" rx="6" fill="#64748b"/>
-  <rect x="318" y="324" width="66" height="12" rx="6" fill="#475569"/>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bg)" stroke="#3a3a42" stroke-width="8"/>
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="url(#sheen)"/>
+  <g fill="url(#bars)">
+    <rect x="107" y="215" width="28" height="69" rx="14"/>
+    <rect x="161" y="161" width="28" height="177" rx="14"/>
+    <rect x="215" y="121" width="28" height="270" rx="14"/>
+    <rect x="269" y="188" width="28" height="123" rx="14"/>
+    <rect x="323" y="148" width="28" height="203" rx="14"/>
+    <rect x="377" y="215" width="28" height="69" rx="14"/>
+  </g>
 </svg>

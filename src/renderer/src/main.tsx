@@ -5,6 +5,7 @@ import { App } from "./App.tsx";
 import "./styles.css";
 import "./workspace.css";
 import "./dialogs.css";
+import "./interface.css";
 
 // Diferencia o foco programático dos menus abertos com mouse do foco pelo teclado.
 window.addEventListener("pointerdown", () => {

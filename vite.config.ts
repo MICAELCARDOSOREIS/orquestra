@@ -15,6 +15,7 @@ export default defineConfig({
 		strictPort: true,
 	},
 	build: {
+		target: "es2022",
 		outDir: path.resolve(__dirname, "dist"),
 		emptyOutDir: true,
 		sourcemap: false,

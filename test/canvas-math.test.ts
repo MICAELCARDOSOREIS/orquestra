@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	clampZoom,
+	clearCardPosition, focusCard, keepCardsInReach,
 	computeEdgePath,
 	expandNoteMentions,
 	findFreePosition,
@@ -148,4 +149,25 @@ test("um card maior não cobre o cabeçalho de um card menor ao nascer no mesmo 
 		}
 		nodes.push({...pos,width,height});
 	}
+});
+
+test("zoom de leitura e foco mantêm acessível o cabeçalho de cartões grandes", () => {
+	const card = {x:1200,y:-900,width:1700,height:950};
+	const stage = {width:900,height:620};
+	const vp = focusCard(card,stage);
+	assert.equal(vp.zoom,0.7);
+	assert.equal(clampZoom(1.68),1.25);
+	assert.deepEqual(worldToScreen(vp,card),{x:20,y:132});
+	assert.equal(keepCardsInReach(vp,[card],stage),vp);
+	const lost = keepCardsInReach({...vp,x:8000,y:-6000},[card],stage);
+	const point = worldToScreen(lost,card);
+	assert.ok(point.x <= 760 && point.y + card.height * lost.zoom >= 212);
+});
+
+test("encaixe preserva posições livres e resolve colisões pelos quatro lados", () => {
+	const card = {x:0,y:0,width:300,height:200};
+	for (const [x,y,dx,dy] of [[290,0,316,0],[-290,0,-316,0],[0,185,0,216],[0,-185,0,-216]] as const) {
+		assert.deepEqual(clearCardPosition({...card,x,y},[card]),{x:dx,y:dy});
+	}
+	assert.deepEqual(clearCardPosition({...card,x:429,y:32},[card]),{x:429,y:32});
 });

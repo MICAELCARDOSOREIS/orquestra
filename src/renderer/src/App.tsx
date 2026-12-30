@@ -1,3 +1,6 @@
+import { useCanvasPreferences } from "./components/CanvasControls.tsx";
+import { DEFAULT_TERMINAL_PRESETS } from "../../shared/types.ts";
+import { ArrowRight, AudioLines, Bot, Code2, Cpu, Sparkles, Terminal } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
 	DEFAULT_NODE_HEIGHT,
@@ -7,14 +10,19 @@ import {
 	DEFAULT_PORTAL_HEIGHT,
 	DEFAULT_PORTAL_WIDTH,
 	findFreePosition,
+	clearCardPosition,
+	focusCard,
+	keepCardsInReach,
 	fitNodesInViewport,
 	getPortalChromeHeight,
 } from "../../shared/canvas-math.ts";
+import { getNotePrefKeys, removeNotePrefs } from "../../shared/preferences.ts";
 import type {
 	CanvasNode,
 	ChatThreadColor,
 	DrawingStroke,
 	FileTreeNode,
+	LinuxAppConfig,
 	NoteNode,
 	PortalNode,
 	RemoteSpaceConfig,
@@ -81,6 +89,7 @@ function normalizeUrl(raw: string): string {
 }
 
 export function App() {
+	const layout = useCanvasPreferences();
 	const [environment,setEnvironment]=useState<RemoteSpaceKind|null>(null);
 	const vm = useWorkspacesViewModel(container.workspaceUseCases);
 	const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -234,6 +243,7 @@ export function App() {
 		};
 
 		const onKeyDown = (e: KeyboardEvent) => {
+			if (vm.state?.primaryCliId === null) return;
 			if (isMarkedCanvasEvent(e) || isRecordingShortcut()) return;
 			if (e.key === "Escape" && confirmDeleteWs) {
 				setConfirmDeleteWs(null);
@@ -357,6 +367,23 @@ export function App() {
 	}
 
 	const { state, activeWorkspace } = vm;
+	const primaryCli = state.presets.find(item => item.id === state.primaryCliId);
+	if (state.primaryCliId === null) {
+		return <CliWelcome presets={state.presets} onChoose={cli => {
+			vm.commitState(prev => ({
+				...prev,
+				primaryCliId: cli.id,
+				workspaces: prev.workspaces.map(ws => ws.id !== "ws-principal" ? ws : ({
+					...ws,
+					nodes: ws.nodes.map(node =>
+						node.kind === "terminal" && node.id === "term-inicial" && node.preset === "shell" && !node.command
+							? { ...node, preset: cli.id, command: cli.command, name: cli.label,
+								accent: cli.accent, account: cli.account, chatMode: cli.chat }
+							: node),
+				})),
+			}));
+		}}/>;
+	}
 	const floorNodes = activeWorkspace.nodes.filter(
 		(n) => !n.floorId || n.floorId === activeWorkspace.activeFloorId,
 	);
@@ -390,14 +417,16 @@ export function App() {
 		presetId: TerminalPresetId,
 		containerSize: { width: number; height: number },
 		customCommand?: string,
+		options?: import("../../shared/types.ts").TerminalOptions,
 	) => {
-		const preset = state.presets.find((p) => p.id === presetId);
+		const preset = state.presets.find((p) => p.id === presetId) ?? DEFAULT_TERMINAL_PRESETS.find(p => p.id === presetId);
 		const command = presetId === "custom" ? (customCommand ?? "") : (preset?.command ?? "");
 		const baseLabel =
 			presetId === "custom"
 				? command.split(/\s+/)[0] || "Comando"
 				: (preset?.label ?? "Terminal");
-		const pos = findFreePosition(
+		const { bounds, ...settings } = options ?? {};
+		const pos = bounds ? (layout.prefs.mode === "free" ? bounds : clearCardPosition(bounds, floorNodes)) : findFreePosition(
 			floorNodes,
 			DEFAULT_NODE_WIDTH,
 			DEFAULT_NODE_HEIGHT,
@@ -419,10 +448,11 @@ export function App() {
 			activeThread: "blue",
 			x: pos.x,
 			y: pos.y,
-			width: DEFAULT_NODE_WIDTH,
-			height: DEFAULT_NODE_HEIGHT,
+			width: bounds?.width ?? DEFAULT_NODE_WIDTH,
+			height: bounds?.height ?? DEFAULT_NODE_HEIGHT,
 			zIndex: maxZ + 1,
 			accent: preset?.accent ?? "#60a5fa",
+			...settings,
 		};
 		updateActiveWorkspace((ws) => ({
 			...ws,
@@ -446,7 +476,10 @@ export function App() {
 		}));
 	};
 
-	const handleAddNote = (containerSize: { width: number; height: number }, page?: NoteNode) => {
+	const handleAddNote = (
+		containerSize: { width: number; height: number },
+		page?: Partial<Pick<NoteNode, "x" | "y" | "width" | "height" | "stackName" | "accent">>,
+	) => {
 		const pos = findFreePosition(
 			floorNodes,
 			DEFAULT_NOTE_WIDTH,
@@ -457,7 +490,7 @@ export function App() {
 		);
 		const maxZ = activeWorkspace.nodes.reduce((m, n) => Math.max(m, n.zIndex), 0);
 		const count = activeWorkspace.nodes.filter((n) => n.kind === "note").length + 1;
-		const note: NoteNode = {
+		let note: NoteNode = {
 			id: uid("note"),
 			kind: "note",
 			floorId: activeWorkspace.activeFloorId,
@@ -472,6 +505,7 @@ export function App() {
 			zIndex: maxZ + 1,
 			accent: page?.accent ?? "#facc15",
 		};
+		if (layout.prefs.mode !== "free" && page && !page.stackName) note = { ...note, ...clearCardPosition(note, floorNodes) };
 		updateActiveWorkspace((ws) => ({
 			...ws,
 			nodes: [...ws.nodes, note],
@@ -484,10 +518,21 @@ export function App() {
 		return note.id;
 	};
 
-	const handleAddPortal = (rawUrl: string, containerSize: { width: number; height: number }, mode?: "mobile" | "android", simulatorId?: string) => {
-		const width = mode ? 390 : DEFAULT_PORTAL_WIDTH;
-		const height = mode ? 844 + getPortalChromeHeight({hasDeviceBar: !simulatorId, hasStackTabs:false}) : DEFAULT_PORTAL_HEIGHT;
-		const url = normalizeUrl(rawUrl);
+	const handleAddPortal = (
+		rawUrl: string,
+		containerSize: { width: number; height: number },
+		mode?: "mobile" | "android" | "linux",
+		simulatorId?: string,
+		linuxApp?: LinuxAppConfig,
+		portalName?: string,
+	) => {
+		const isLinux = mode === "linux" && Boolean(linuxApp);
+		const width = mode === "mobile" || mode === "android" ? 390 : DEFAULT_PORTAL_WIDTH;
+		const height =
+			mode === "mobile" || mode === "android"
+				? 844 + getPortalChromeHeight({ hasDeviceBar: !simulatorId, hasStackTabs: false })
+				: DEFAULT_PORTAL_HEIGHT;
+		const url = isLinux ? "about:blank" : normalizeUrl(rawUrl);
 		const pos = findFreePosition(
 			floorNodes,
 			width,
@@ -502,8 +547,17 @@ export function App() {
 			id,
 			kind: "portal",
 			floorId: activeWorkspace.activeFloorId,
-			name: simulatorId ? `Android ${simulatorId}` : mode ? "Portal móvel" : "Portal",
-			simulatorId,
+			name:
+				portalName?.trim() ||
+				(isLinux
+					? linuxApp!.preset || linuxApp!.command
+					: simulatorId
+						? `Android ${simulatorId}`
+						: mode === "mobile"
+							? "Portal móvel"
+							: "Portal"),
+			simulatorId: isLinux ? undefined : simulatorId,
+			linuxApp: isLinux ? linuxApp : undefined,
 			userAgent: mode === "mobile" ? "android" : undefined,
 			url,
 			partition: `persist:orquestra-portal-${id}`,
@@ -512,7 +566,7 @@ export function App() {
 			width,
 			height,
 			zIndex: maxZ + 1,
-			accent: "#38bdf8",
+			accent: isLinux ? "#a78bfa" : "#38bdf8",
 		};
 		updateActiveWorkspace((ws) => ({
 			...ws,
@@ -579,8 +633,23 @@ export function App() {
 		const removedEdges = activeWorkspace.edges.filter(
 			(e) => e.fromId === nodeId || e.toId === nodeId,
 		);
+		const savedNotePrefs: Array<[string, string]> = [];
+		if (target?.kind === "note") {
+			for (const key of getNotePrefKeys(nodeId)) {
+				try {
+					const saved = window.localStorage.getItem(key);
+					if (saved !== null) savedNotePrefs.push([key, saved]);
+				} catch {
+					// Ignora falha de acesso ao localStorage.
+				}
+			}
+			removeNotePrefs(window.localStorage, [nodeId]);
+		}
 		if (target?.kind === "terminal") {
 			void vm.killNode(nodeId);
+		}
+		if (target?.kind === "portal" && target.linuxApp) {
+			void window.orquestra.linuxAppStop(nodeId);
 		}
 		updateActiveWorkspace((ws) => ({
 			...ws,
@@ -605,6 +674,13 @@ export function App() {
 				action: {
 					label: "Desfazer",
 					onAction: () => {
+						for (const [key, saved] of savedNotePrefs) {
+							try {
+								window.localStorage.setItem(key, saved);
+							} catch {
+								// Ignora falha de quota/acesso ao localStorage.
+							}
+						}
 						updateActiveWorkspace((ws) => ({
 							...ws,
 							nodes: ws.nodes.some((n) => n.id === target.id) ? ws.nodes : [...ws.nodes, target],
@@ -643,7 +719,10 @@ export function App() {
 	};
 
 	const handleChangeViewport = (viewport: Viewport) => {
-		updateActiveWorkspace((ws) => ({ ...ws, viewport }));
+		const limits = viewport.limits ?? activeWorkspace.viewport.limits;
+		const next = limits ? {...viewport, limits, zoom:Math.max(limits[0], Math.min(limits[1], viewport.zoom))} : viewport;
+		const reachable = layout.prefs.mode === "free" ? next : keepCardsInReach(next, floorNodes, getStageSize());
+		updateActiveWorkspace((ws) => ({ ...ws, viewport: reachable }));
 	};
 
 	const getStageSize = () => {
@@ -662,7 +741,7 @@ export function App() {
 	};
 
 	return (
-		<div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+		<div style={{"--layout-scale":layout.prefs.scale/100,"--layout-accent":layout.prefs.color} as React.CSSProperties} className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
 			<a className="skip-link" href="#canvas-main">
 				Pular para o canvas
 			</a>
@@ -726,6 +805,21 @@ export function App() {
 			/>
 
 			<Canvas
+				layout={layout}
+				onLayout={changes => updateActiveWorkspace(ws => ({
+					...ws,
+					nodes:ws.nodes.map(n => {
+						const box = changes.get(n.id);
+						return box && !n.positionLocked ? {...n,...box} : n;
+					}),
+				}))}
+				primaryCli={primaryCli}
+				onPrimaryCliChange={id => vm.commitState(prev => {
+					const builtin = DEFAULT_TERMINAL_PRESETS.find(p => p.id === id);
+					const add = builtin && !prev.presets.some(p => p.id === id);
+					return { ...prev, primaryCliId: id || undefined, presets: add ? [...prev.presets, builtin] : prev.presets };
+				})}
+				remoteSpace={!!state.spaces.find(space => space.id === activeWorkspace.spaceId)?.remote}
 				onCreateDevice={createEnvironment}
 				workspace={activeWorkspace}
 				allWorkspaces={state.workspaces}
@@ -873,11 +967,7 @@ export function App() {
 						onFocusNode={(node) => {
 							const stage = getStageSize();
 							handleSelectNode(node.id);
-							handleChangeViewport({
-								x: Math.round(stage.width / 2 - (node.x + node.width / 2) * activeWorkspace.viewport.zoom),
-								y: Math.round(stage.height / 2 - (node.y + node.height / 2) * activeWorkspace.viewport.zoom),
-								zoom: activeWorkspace.viewport.zoom,
-							});
+							handleChangeViewport(focusCard(node, stage));
 						}}
 						onAddTerminal={(presetId) => handleAddTerminal(presetId, getStageSize())}
 						onAddNote={() => handleAddNote(getStageSize())}
@@ -1031,7 +1121,19 @@ export function App() {
 								onClick={async () => {
 									const target = confirmDeleteWs;
 									setConfirmDeleteWs(null);
+									const noteIds = target.nodes
+										.filter((n) => n.kind === "note")
+										.map((n) => n.id);
+									const linuxAppIds = target.nodes
+										.filter((n) => n.kind === "portal" && n.linuxApp)
+										.map((n) => n.id);
+									for (const appId of linuxAppIds) {
+										void window.orquestra.linuxAppStop(appId);
+									}
 									await vm.deleteWorkspace(target.id);
+									if (state.workspaces.length > 1 && noteIds.length > 0) {
+										removeNotePrefs(window.localStorage, noteIds);
+									}
 								}}
 							>
 								Excluir workspace
@@ -1042,4 +1144,46 @@ export function App() {
 			</ModalDialog>
 		</div>
 	);
+}
+
+function CliWelcome({ presets, onChoose }: {
+	presets: readonly import("../../shared/types.ts").TerminalPreset[];
+	onChoose: (cli: import("../../shared/types.ts").TerminalPreset) => void;
+}) {
+	const [selected, setSelected] = useState("");
+	const choice = presets.find(item => item.id === selected);
+	return <main className="cli-welcome">
+		<form onSubmit={event => {
+			event.preventDefault();
+			if (choice) onChoose(choice);
+		}}>
+			<section className="cli-intro">
+				<header><AudioLines size={30}/> Orquestra</header>
+				<h1>Escolha sua CLI principal</h1>
+				<p>Ela será aberta agora e ficará selecionada nos próximos terminais.</p>
+				<div className="cli-example" aria-hidden="true">
+					<div><Terminal size={19}/>{choice?.label ?? "Terminal"}</div>
+					<code><b>❯</b> {choice?.command || ""}<i/></code>
+				</div>
+				<p>Você pode trocar a CLI em <strong>Configurações → Agentes</strong>.</p>
+			</section>
+			<section className="cli-options">
+				<fieldset>
+					<legend>Como quer começar?</legend>
+					{presets.map(item => {
+						const Icon = ({antigravity:Sparkles, claude:Bot, codex:Cpu, opencode:Code2} as Record<string, typeof Terminal>)[item.id] || Terminal;
+						return <label key={item.id}>
+							<Icon size={24} color={item.accent}/>
+							<span>{item.label}</span>
+							<code>{item.command || "Shell padrão"}</code>
+							<input type="radio" name="primary-cli" required value={item.id}
+								checked={item.id === selected} onChange={() => setSelected(item.id)}/>
+						</label>;
+					})}
+				</fieldset>
+				<p>Escolha uma CLI já instalada ou use o Terminal para começar sem agente.</p>
+				<button className="btn accent" type="submit" disabled={!choice}>Continuar <ArrowRight size={20}/></button>
+			</section>
+		</form>
+	</main>;
 }

@@ -387,7 +387,7 @@ export function FileTreeCard({
 							<GitBranch size={12} aria-hidden="true" />
 							{vm.gitDiff?.branch || "—"}
 						</span>
-						<span style={{ color: "var(--text-muted)", fontSize: 11 }}>
+						<span style={{ color: "var(--text-muted)", fontSize: "var(--ui-label)" }}>
 							{vm.loadingDiff ? "Atualizando..." : rootDir}
 						</span>
 					</div>
@@ -407,7 +407,7 @@ export function FileTreeCard({
 							<div
 								style={{
 									fontFamily: "var(--font-mono)",
-									fontSize: 11.5,
+									fontSize: "var(--ui-label)",
 									lineHeight: 1.45,
 								}}
 							>

@@ -21,6 +21,7 @@ import type {
 	TerminalNode,
 } from "../shared/types.ts";
 import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
+import { LinuxAppPortalManager } from "./linux-app-portal.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
@@ -391,6 +392,15 @@ void app.whenReady().then(async () => {
 		},
 	);
 
+	// Gerenciador de portais de aplicativos Linux (labwc/wayvnc) com push de status ao renderer.
+	const linuxAppManager = new LinuxAppPortalManager({
+		onStatusChange: (info) => {
+			if (mainWindow && !mainWindow.isDestroyed()) {
+				mainWindow.webContents.send("linux-app:status-changed", info);
+			}
+		},
+	});
+
 	const startPtyWithRole = async (req: PtyStartRequest) => {
 		const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
 		const space = ws ? cachedState.spaces.find((s) => s.id === ws.spaceId) : undefined;
@@ -694,6 +704,7 @@ void app.whenReady().then(async () => {
 		mutateState: (fn) => mutateState(fn, true),
 		ptyManager,
 		routineScheduler,
+		linuxAppManager,
 		notify: sendNotification,
 		floorNotifyHandledByPreferences: () => system.notifiesFloors,
 		ensurePtyStarted,
@@ -972,6 +983,12 @@ void app.whenReady().then(async () => {
 					.filter((n) => n.floorId === floor.id && n.kind === "terminal")
 					.map((n) => n.id);
 				ptyManager.killMany(floorNodeIds);
+				const floorLinuxAppIds = ws.nodes
+					.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
+					.map((n) => n.id);
+				if (floorLinuxAppIds.length > 0) {
+					await linuxAppManager.stopMany(floorLinuxAppIds);
+				}
 			}
 			return res;
 		},
@@ -1000,6 +1017,12 @@ void app.whenReady().then(async () => {
 				.filter((n) => n.floorId === floor.id && n.kind === "terminal")
 				.map((n) => n.id);
 			ptyManager.killMany(floorNodeIds);
+			const floorLinuxAppIds = ws.nodes
+				.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
+				.map((n) => n.id);
+			if (floorLinuxAppIds.length > 0) {
+				await linuxAppManager.stopMany(floorLinuxAppIds);
+			}
 			return deleteFloorWorktree({
 				rootDir: ws.rootDir,
 				floor,
@@ -1016,16 +1039,26 @@ void app.whenReady().then(async () => {
 			assertAuthorizedSender(ev);
 			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") return 0;
 			let killed = 0;
+			let linuxAppIds: string[] = [];
 			await mutateState((draft) => {
 				const ws = draft.workspaces.find((w) => w.id === req.workspaceId);
 				const floor = ws?.floors.find((f) => f.id === req.floorId);
 				if (!ws || !floor) return;
-				const floorNodeIds = ws.nodes
-					.filter((n) => (n.floorId ?? ws.floors[0]?.id) === floor.id && n.kind === "terminal")
+				const floorNodes = ws.nodes.filter(
+					(n) => (n.floorId ?? ws.floors[0]?.id) === floor.id,
+				);
+				const floorNodeIds = floorNodes
+					.filter((n) => n.kind === "terminal")
+					.map((n) => n.id);
+				linuxAppIds = floorNodes
+					.filter((n) => n.kind === "portal" && Boolean(n.linuxApp))
 					.map((n) => n.id);
 				killed = ptyManager.killMany(floorNodeIds);
 				floor.unloaded = true;
 			}, true);
+			if (linuxAppIds.length > 0) {
+				killed += await linuxAppManager.stopMany(linuxAppIds);
+			}
 			return killed;
 		},
 	);
@@ -1057,6 +1090,75 @@ void app.whenReady().then(async () => {
 		} catch (err) {
 			return { ok: false, error: err instanceof Error ? err.message : String(err) };
 		}
+	});
+	ipcMain.handle("linux-app:check", (ev) => {
+		assertAuthorizedSender(ev);
+		return linuxAppManager.check();
+	});
+	ipcMain.handle(
+		"linux-app:start",
+		async (
+			ev,
+			payload: {
+				nodeId?: string;
+				config?: {
+					command?: string;
+					args?: string[];
+					preset?: string;
+					width?: number;
+					height?: number;
+					isolatedProfile?: boolean;
+				};
+			},
+		) => {
+			assertAuthorizedSender(ev);
+			if (!payload || typeof payload.nodeId !== "string" || !payload.nodeId.trim() || !payload.config || typeof payload.config.command !== "string") {
+				return { ok: false, error: "Configuração de app Linux inválida." };
+			}
+			return linuxAppManager.start(payload.nodeId, {
+				command: payload.config.command,
+				args: Array.isArray(payload.config.args) ? payload.config.args.filter((a): a is string => typeof a === "string") : undefined,
+				preset: typeof payload.config.preset === "string" ? payload.config.preset : undefined,
+				width: typeof payload.config.width === "number" ? payload.config.width : undefined,
+				height: typeof payload.config.height === "number" ? payload.config.height : undefined,
+				...(payload.config.isolatedProfile === true ? { isolatedProfile: true } : {}),
+			});
+		},
+	);
+	ipcMain.handle("linux-app:stop", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) return false;
+		return linuxAppManager.stop(nodeId);
+	});
+	ipcMain.handle("linux-app:maximize", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) return false;
+		return linuxAppManager.maximize(nodeId);
+	});
+	ipcMain.handle(
+		"linux-app:resize",
+		(ev, payload: { nodeId?: string; width?: number; height?: number }) => {
+			assertAuthorizedSender(ev);
+			if (
+				!payload ||
+				typeof payload.nodeId !== "string" ||
+				!payload.nodeId.trim() ||
+				typeof payload.width !== "number" ||
+				typeof payload.height !== "number"
+			) {
+				return { ok: false, error: "Parâmetros de redimensionamento inválidos." };
+			}
+			return linuxAppManager.resize(payload.nodeId, payload.width, payload.height);
+		},
+	);
+	ipcMain.handle("linux-app:status", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) return null;
+		return linuxAppManager.getStatus(nodeId);
+	});
+	ipcMain.handle("linux-app:list", (ev) => {
+		assertAuthorizedSender(ev);
+		return linuxAppManager.list();
 	});
 	ipcMain.handle("space:test-remote", (ev, remote) => {
 		assertAuthorizedSender(ev);
@@ -1109,6 +1211,13 @@ void app.whenReady().then(async () => {
 	ipcMain.handle("pty:unload-workspace", (ev, workspaceId: string) => {
 		assertAuthorizedSender(ev);
 		if (typeof workspaceId !== "string") return 0;
+		const ws = getState().workspaces.find((w) => w.id === workspaceId);
+		const linuxAppIds = ws
+			? ws.nodes.filter((n) => n.kind === "portal" && Boolean(n.linuxApp)).map((n) => n.id)
+			: [];
+		if (linuxAppIds.length > 0) {
+			void linuxAppManager.stopMany(linuxAppIds);
+		}
 		return ptyManager.unloadWorkspace(workspaceId);
 	});
 	ipcMain.handle("pty:list-active", (ev) => {
@@ -1170,6 +1279,7 @@ void app.whenReady().then(async () => {
 			// já removido
 		}
 		ptyManager.killAll();
+		linuxAppManager.stopAllSync();
 	});
 });
 

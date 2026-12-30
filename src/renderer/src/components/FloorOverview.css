@@ -60,7 +60,7 @@
 	border-radius: 18px;
 	padding: 0 10px;
 	height: 34px;
-	font-size: 11px;
+	font-size:var(--ui-label);
 }
 .floor-picker > .round-hud-btn[aria-expanded=true] svg { color: #158bff; }
 .floor-picker .floor-options {
@@ -77,7 +77,7 @@
 }
 .floor-picker .floor-options button {
 	min-height: 30px;
-	font-size: 12px;
+	font-size:var(--ui-label);
 	padding: 6px 11px;
 	background-color: #303032;
 	flex-shrink: 0;
@@ -99,7 +99,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
-	font-size: 10.5px;
+	font-size:13px;
 	opacity: 0.85;
 	max-width: 96px;
 	overflow: hidden;
@@ -121,7 +121,7 @@
 	padding: 0 5px;
 	border-radius: 999px;
 	background: rgba(255, 255, 255, 0.14);
-	font-size: 10.5px;
+	font-size:13px;
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 }

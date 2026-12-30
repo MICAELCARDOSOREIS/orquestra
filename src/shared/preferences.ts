@@ -1,5 +1,152 @@
 import type { AppState } from "./types.ts";
 
+export interface StorageReader {
+	getItem(key: string): string | null;
+}
+
+export interface StorageWriter {
+	setItem(key: string, value: string): void;
+}
+
+export interface StorageRemover {
+	removeItem(key: string): void;
+}
+
+/**
+ * Chaves centralizadas das preferências locais do canvas e do terminal,
+ * preservando os nomes históricos já gravados em `localStorage`.
+ */
+export const CANVAS_PREF_KEYS = {
+	contrast: "orquestra.contrast",
+	reduced: "orquestra.reduced",
+	grid: "orquestra.grid",
+	minimap: "orquestra.minimap",
+	hover: "orquestra.hover",
+	pan: "orquestra.pan",
+	zoom: "orquestra.zoom",
+	font: "orquestra.font",
+	blink: "orquestra.blink",
+	composer: "orquestra.composer",
+	miniSidebar: "orquestra.miniSidebar",
+	editor: "orquestra.editor",
+	layout: "orquestra.layout",
+} as const;
+
+export const NOTE_PREF_PREFIXES = [
+	"note-preview:",
+	"note-size:",
+	"note-family:",
+	"note-mono:",
+] as const;
+
+/**
+ * Retorna as quatro chaves de preferência local associadas a uma nota,
+ * preservando os prefixos históricos gravados em `localStorage`.
+ */
+export function getNotePrefKeys(noteId: string): [string, string, string, string] {
+	return [
+		`${NOTE_PREF_PREFIXES[0]}${noteId}`,
+		`${NOTE_PREF_PREFIXES[1]}${noteId}`,
+		`${NOTE_PREF_PREFIXES[2]}${noteId}`,
+		`${NOTE_PREF_PREFIXES[3]}${noteId}`,
+	];
+}
+
+/**
+ * Remove com segurança todas as chaves de preferência das notas informadas.
+ */
+export function removeNotePrefs(storage: StorageRemover, noteIds: readonly string[]): void {
+	if (!storage || noteIds.length === 0) return;
+	for (const noteId of noteIds) {
+		if (!noteId) continue;
+		for (const key of getNotePrefKeys(noteId)) {
+			try {
+				storage.removeItem(key);
+			} catch {
+				// Ignora falha de acesso ao storage (ex.: contexto restrito ou indisponível).
+			}
+		}
+	}
+}
+
+/**
+ * Lê e desserializa um valor JSON do storage, devolvendo `fallback` se a chave
+ * não existir, o JSON estiver corrompido ou o storage lançar erro.
+ */
+export function safeReadStorageJson<T>(storage: StorageReader, key: string, fallback: T): T {
+	try {
+		const raw = storage.getItem(key);
+		if (raw === null) return fallback;
+		const parsed: unknown = JSON.parse(raw);
+		if (parsed === null || parsed === undefined) return fallback;
+		return parsed as T;
+	} catch {
+		return fallback;
+	}
+}
+
+/**
+ * Lê uma string do storage com fallback seguro contra indisponibilidade.
+ */
+export function safeReadStorageString(storage: StorageReader, key: string, fallback: string): string {
+	try {
+		const raw = storage.getItem(key);
+		return raw === null ? fallback : raw;
+	} catch {
+		return fallback;
+	}
+}
+
+/**
+ * Lê um booleano (`"true"` / `"false"`) do storage, retornando `fallback`
+ * para valores ausentes ou inválidos.
+ */
+export function safeReadStorageBool(storage: StorageReader, key: string, fallback: boolean): boolean {
+	try {
+		const raw = storage.getItem(key);
+		if (raw === "true") return true;
+		if (raw === "false") return false;
+		return fallback;
+	} catch {
+		return fallback;
+	}
+}
+
+/**
+ * Lê um número finito do storage e aplica limites opcionais (`min`, `max`).
+ */
+export function safeReadStorageNumber(
+	storage: StorageReader,
+	key: string,
+	fallback: number,
+	min?: number,
+	max?: number,
+): number {
+	try {
+		const raw = storage.getItem(key);
+		if (raw === null || raw.trim() === "") return fallback;
+		const parsed = Number(raw);
+		if (!Number.isFinite(parsed)) return fallback;
+		let value = parsed;
+		if (min !== undefined) value = Math.max(min, value);
+		if (max !== undefined) value = Math.min(max, value);
+		return value;
+	} catch {
+		return fallback;
+	}
+}
+
+/**
+ * Grava uma chave no storage ignorando falhas de cota ou contextos restritos.
+ */
+export function safeWriteStorage(storage: StorageWriter, key: string, value: string): void {
+	try {
+		storage.setItem(key, value);
+	} catch {
+		// Ignora falha de acesso/cota no storage.
+	}
+}
+
 export const defaults = {
 	confirmExit: false,
 	tray: false,

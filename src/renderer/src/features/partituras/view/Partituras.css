@@ -27,16 +27,16 @@ dialog.orq-dialog-host:has(#score-search)::backdrop {
 .orq-modal:has(#score-search) .orq-modal-body { padding: 12px; gap: 10px; }
 .orq-modal:has(#score-search) .orq-modal-body > * { flex-shrink: 0; }
 .orq-modal:has(#score-search) .orq-tabs { padding: 3px; display: flex; border-radius: 10px; background: var(--modal-surface-inset); }
-.orq-modal:has(#score-search) .orq-tab { flex: auto; min-height: 28px; padding: 4px 6px; font-size: 12px; }
+.orq-modal:has(#score-search) .orq-tab { flex: auto; min-height: 28px; padding: 4px 6px; font-size:var(--ui-label); }
 .orq-modal:has(#score-search) .orq-tab[aria-selected="true"] { background: #404144; color: #fff; border-color: transparent; }
-#score-search { flex: 0 0 34px; width: 100%; font-size: 12px; border-radius: 14px; padding: 8px 12px; }
+#score-search { flex: 0 0 34px; width: 100%; font-size:var(--ui-label); border-radius: 14px; padding: 8px 12px; }
 #partituras-tabpanel .orq-item-card { padding: 10px; gap: 9px; background: var(--modal-surface-elevated); }
 #partituras-tabpanel .orq-item-row { flex-direction: column; gap: 9px; }
 #partituras-tabpanel .orq-item-actions { width: 100%; gap: 4px; }
 #partituras-tabpanel .orq-item-main { width: 100%; overflow-wrap: anywhere; }
 #partituras-tabpanel .orq-item-actions > :nth-child(3) { margin-left: auto; }
-#partituras-tabpanel .orq-item-title { font-size: 13px; }
-#partituras-tabpanel .orq-badge { margin-left: auto; font-size: 11px; }
+#partituras-tabpanel .orq-item-title { font-size:var(--ui-text); }
+#partituras-tabpanel .orq-badge { margin-left: auto; font-size:var(--ui-label); }
 #partituras-tabpanel .orq-confirm-bar { flex-wrap: wrap; }
 .score-files { position: relative; }
 .score-file-popup {
@@ -53,7 +53,7 @@ dialog.orq-dialog-host:has(#score-search)::backdrop {
 	background: var(--modal-surface-elevated);
 	border: 1px solid var(--modal-border);
 	box-shadow: 0 10px 32px #0008;
-	font-size: 12px;
+	font-size:var(--ui-label);
 	line-height: 1.4;
 	overflow-wrap: anywhere;
 }

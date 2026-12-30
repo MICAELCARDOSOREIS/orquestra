@@ -1,3 +1,4 @@
+import { ChoiceField } from "../../../components/ChoiceField.tsx";
 import { LayoutFiles } from "./LayoutFiles.tsx";
 import "./Partituras.css";
 import {
@@ -19,6 +20,10 @@ import type { AppState, CanvasNode, Partitura } from "../../../../../shared/type
 import { ModalDialog } from "../../../components/ModalDialog.tsx";
 import { handleRovingKeyDown, plural } from "../../../shared/ui-format.ts";
 import type { PartituraScope } from "../model/partitura-model.ts";
+import {
+	applyBuiltinPartituraToState,
+	BUILTIN_LINUX_PARTITURAS,
+} from "../model/partitura-presets.ts";
 import type { IPartituraUseCases } from "../usecase/IPartituraUseCases.ts";
 import { PartituraUseCases } from "../usecase/PartituraUseCases.ts";
 import {
@@ -274,6 +279,21 @@ export function PartiturasModal({
 		onClose();
 	};
 
+	const handleApplyBuiltin = (preset: Partitura) => {
+		clearAllFeedback();
+		const ws = state.workspaces.find((w) => w.id === workspaceId);
+		if (!ws) return;
+		pendingApplyRef.current = {
+			partituraName: preset.name,
+			prevNodeIds: new Set(ws.nodes.map((n) => n.id)),
+			prevEdgesCount: ws.edges.length,
+			prevBandsCount: ws.bands?.length ?? 0,
+		};
+		const next = applyBuiltinPartituraToState(state, workspaceId, preset);
+		handleStateChange(next);
+		onClose();
+	};
+
 	const handleSave = (e: React.FormEvent) => {
 		e.preventDefault();
 		const cleanName = name.trim();
@@ -485,7 +505,7 @@ export function PartiturasModal({
 						<label className="orq-field-label" htmlFor="partitura-scope-select">
 							Escopo
 						</label>
-						<select
+						<ChoiceField
 							id="partitura-scope-select"
 							className="orq-select"
 							value={scope}
@@ -493,7 +513,7 @@ export function PartiturasModal({
 						>
 							<option value="global">Global (disponível em todos os workspaces)</option>
 							<option value="workspace">Apenas neste workspace</option>
-						</select>
+						</ChoiceField>
 					</div>
 
 					<div className="orq-checkbox-list">
@@ -736,6 +756,40 @@ export function PartiturasModal({
 					))
 				)}
 			</div>
+
+			<section className="orq-item-list" aria-label="Modelos prontos com Apps Linux" style={{ marginTop: 14 }}>
+				<div className="orq-field-label" style={{ marginBottom: 4 }}>
+					Modelos prontos (1 clique)
+				</div>
+				{BUILTIN_LINUX_PARTITURAS.map((preset) => (
+					<article key={preset.id} className="orq-item-card">
+						<LayoutPreview item={preset} />
+						<div className="orq-item-row">
+							<div className="orq-item-main">
+								<div className="orq-item-title-row">
+									<Globe size={14} style={{ color: "#34d399", flexShrink: 0 }} aria-hidden="true" />
+									<strong className="orq-item-title">{preset.name}</strong>
+									<span className="orq-badge">
+										{plural(preset.nodes.length, "card", "cards")} ·{" "}
+										{plural(preset.edges.length, "cabo", "cabos")}
+									</span>
+								</div>
+								<div className="orq-item-meta">{preset.description}</div>
+							</div>
+							<div className="orq-item-actions">
+								<button
+									type="button"
+									className="btn accent btn-sm"
+									onClick={() => handleApplyBuiltin(preset)}
+								>
+									<Play size={12} aria-hidden="true" />
+									Aplicar
+								</button>
+							</div>
+						</div>
+					</article>
+				))}
+			</section>
 		</ModalDialog>
 	);
 }

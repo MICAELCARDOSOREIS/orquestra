@@ -1,0 +1,108 @@
+:root {
+	--ui-label:14px;
+	--ui-text:16px;
+	--ui-detail:#bbc2cf;
+	--ui-stroke:#ffffff24;
+	--ui-selected:#253953;
+	--ui-focus:#85bcff;
+	--ui-panel:#1d1f24;
+	--ui-input:#15171b;
+}
+.app-shell { --text-secondary:#c9cdd6; --text-muted:#aeb5c2; }
+.app-shell :is(.orq-modal,.orq-settings,.command-palette) {
+	--modal-surface:var(--ui-panel);
+	--modal-input-bg:var(--ui-input);
+	--modal-input-border:#ffffff30;
+	--modal-focus:var(--ui-focus);
+	border:1px solid var(--ui-stroke);
+	border-radius:16px;
+	box-shadow:0 24px 72px #0009;
+}
+.app-shell .orq-modal .orq-modal-title, .app-shell .orq-settings .settings-header strong {
+	font-size:21px; line-height:1.25; letter-spacing:-.015em;
+}
+.app-shell .orq-modal :is(.orq-modal-subtitle,.orq-field-hint,.orq-field-error,.orq-alert-text,.orq-chip-toggle) {
+	font-size:var(--ui-label); line-height:1.5;
+}
+.app-shell .orq-modal :is(.orq-input,.orq-textarea,.orq-select,.orq-tab,.orq-form-title),
+.app-shell .orq-settings-grid > section > label { font-size:var(--ui-text); }
+.app-shell .orq-modal :is(.orq-input,.orq-select,.orq-tab,.btn) { min-height:40px; border-radius:9px; }
+.app-shell :is(.orq-modal,.orq-settings) :is(input,textarea)::placeholder { color:#a6adba; }
+.app-shell .orq-modal .orq-tab[aria-selected=true],
+.app-shell .orq-settings-grid > nav button[aria-pressed=true],
+.app-shell .command-palette-item.active { background:var(--ui-selected); color:#edf5ff; }
+.app-shell .orq-settings-grid > nav button[aria-pressed=true] svg { color:var(--ui-focus); }
+.app-shell .orq-settings { width:min(1120px,96vw); height:min(820px,94vh); --settings-side:clamp(200px,21vw,248px); }
+.app-shell .orq-settings-grid > nav button { width:100%; padding:9px 12px; min-height:40px; color:#c6cad3; }
+.app-shell .orq-settings-grid > nav button svg { width:19px; height:19px; flex:none; }
+.app-shell .orq-settings-grid > section { padding:clamp(16px,2.3vw,32px); }
+.app-shell .orq-settings-grid > section > h3 { font-size:24px; }
+.orq-settings .primary-cli-setting { padding:14px 16px; border:1px solid var(--ui-stroke); border-radius:12px; background:#ffffff06; }
+.app-shell :is(.agents-title,.providers-title,.devices-title,.backups-title,.shortcuts-title) { font-size:19px; }
+.app-shell :is(.agents-header,.providers-header,.devices-header,.backups-header,.backups-settings-row,.providers-actions,.agents-header-actions) { flex-wrap:wrap; }
+.app-shell :is(.providers-btn,.devices-btn,.agents-btn-primary,.backups-btn,.shortcuts-btn) { min-height:36px; padding:6px 12px; }
+.app-shell :is(.hud-submenu,.ws-context-menu,.context-menu,.terminal-menu,.command-palette) { background:var(--ui-panel); border-color:var(--ui-stroke); }
+.app-shell :is(.hud-submenu-item,.ws-context-menu-item,.context-menu-item,.terminal-menu-item,.command-palette-item) { min-height:38px; gap:10px; border-radius:8px; }
+.app-shell :is(.command-palette-input,.command-palette-label) { font-size:17px; }
+.app-shell :is(.command-palette-cat,.command-palette-group,.command-palette-footer,.hud-submenu-shortcut,.kbd-badge,.toast-message) { font-size:var(--ui-label); color:var(--ui-detail); }
+.app-shell :is(.hud-submenu-item,.context-menu-item,.ws-context-menu-item) > svg { width:18px; height:18px; flex:none; }
+.app-shell .agent-dock { height:42px; }
+.app-shell .agent-orb { width:34px; height:34px; }
+.app-shell .agent-orb svg { width:19px; height:19px; }
+.app-shell .terminal-card .composer-textarea { font-size:16px; line-height:1.4; }
+.app-shell .maestri-sidebar .workspace-item { border-radius:10px; }
+.app-shell .maestri-sidebar .workspace-item.active { background:#ffffff10; }
+.app-shell .maestri-sidebar .workspace-name { line-height:1.35; }
+.app-shell .maestri-sidebar :is(.workspace-count,.space-chip-count,.sidebar-section-count) { font-size:13px; }
+.app-shell .maestri-sidebar .sidebar-section-label { font-size:13px; letter-spacing:.045em; }
+
+/* Campos de escolha compartilhados. A lista abre acima ou abaixo do campo. */
+.app-shell select[aria-controls] {
+	appearance:none; min-width:0; max-width:100%; cursor:pointer; color-scheme:dark;
+	padding-right:32px; text-overflow:ellipsis;
+	background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%23cbd5e1' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+	background-position:right 9px center; background-repeat:no-repeat;
+}
+.app-shell select[aria-controls]:disabled { cursor:default; opacity:.6; }
+.app-shell select[aria-expanded=true] { border-color:var(--ui-focus); box-shadow:0 0 0 3px #60a5fa26; }
+.choice-list:popover-open {
+	display:grid; gap:3px; position:fixed; inset:auto; margin:0; padding:6px;
+	background:#24262c; border:1px solid #ffffff30; border-radius:12px; color:#edf0f6;
+	box-shadow:0 14px 40px #0008; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+	font:400 16px/1.4 var(--font-sans); text-align:left; white-space:normal;
+}
+.choice-list [role=option] { display:flex; align-items:center; justify-content:space-between; padding:9px 12px; gap:10px; min-height:42px; cursor:pointer; border-radius:7px; overflow-wrap:anywhere; }
+.choice-list [role=option][aria-selected=true] { color:#c7e3ff; background:#284161; }
+.choice-list [role=option] svg { flex:none; color:#9dceff; }
+.choice-list [role=option]:hover { background:#ffffff18; }
+.choice-list [role=option][data-active=true] { box-shadow:inset 0 0 0 1px #8abfff; }
+.choice-list [role=option][aria-disabled=true] { color:#9da2ac; cursor:default; }
+
+#new-terminal .nt-profiles { min-width:0; display:grid; gap:9px; margin:0; padding:0; border:none; }
+#new-terminal .nt-profiles legend { padding:0; margin-bottom:12px; font-size:18px; font-weight:600; }
+#new-terminal .nt-profiles label {
+	display:grid; grid-template-columns:32px minmax(0,1fr) auto 22px; align-items:center;
+	gap:14px; padding:13px 16px; cursor:pointer; border:1px solid var(--ui-stroke);
+	border-radius:12px; background:#ffffff05;
+}
+#new-terminal .nt-profiles label:hover { background:#ffffff0d; }
+#new-terminal .nt-profiles label:has(:checked) { background:var(--ui-selected); border-color:var(--ui-focus); }
+#new-terminal .nt-profiles label:focus-within { outline:2px solid var(--ui-focus); outline-offset:2px; }
+#new-terminal .nt-profiles svg { width:25px; height:25px; }
+#new-terminal .nt-profiles strong { color:white; font-weight:550; }
+#new-terminal .nt-profiles span { overflow-wrap:anywhere; }
+#new-terminal .nt-profiles small { color:var(--ui-detail); margin-top:2px; }
+#new-terminal .nt-profiles code { font-size:15px; color:#cbdcf2; background:#0003; border-radius:6px; padding:4px 8px; max-width:16ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#new-terminal .nt-profiles input { grid-column:4; width:20px; height:20px; margin:0; accent-color:#62aaff; }
+@media(max-width:620px) {
+	#new-terminal .nt-profiles code { display:none; }
+	#new-terminal .nt-profiles label { gap:6px; padding:12px; }
+}
+.paper-note.note-card .note-grip:has(.note-pinned-title) { justify-content:flex-start; flex-basis:1.8em; padding:0 .85em; }
+.note-pinned-title { font-size:.92em; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.app-shell .terminal-card .role-pill-select { height:28px; max-width:150px; }
+.app-shell .portal-ua-select { height:25px; }
+.app-shell .orq-modal :is(.orq-item-meta,.orq-item-subtitle,.orq-badge,.orq-confirm-bar,.orq-chip,.orq-label) { font-size:var(--ui-label); }
+.app-shell .orq-modal :is(.orq-item-title,.text-input) { font-size:var(--ui-text); }
+.app-shell .orq-modal .orq-form-grid > * { min-width:0; }
+.app-shell .orq-modal .orq-field-hint { color:var(--ui-detail); }
