@@ -27,6 +27,7 @@ import {
 } from "../src/main/linux-app-resize.ts";
 import {
 	buildRfbClickSequence,
+	buildRfbDragSequence,
 	buildRfbScrollSequence,
 	encodeRfbPointerEvent,
 	sendRfbPointerEvents,
@@ -345,6 +346,14 @@ test("CLI orquestra app ... aciona IpcSocketServer com -- e --out", async () => 
 				calls.push({ op: "move", args: [nodeId, x, y] });
 				return { ok: true };
 			},
+			drag: async (nodeId, x1, y1, x2, y2, opts) => {
+				calls.push({ op: "drag", args: [nodeId, x1, y1, x2, y2, opts] });
+				return { ok: true };
+			},
+			resize: async (nodeId, width, height) => {
+				calls.push({ op: "resize", args: [nodeId, width, height] });
+				return { ok: true, width, height, output: "HEADLESS-1" };
+			},
 			scroll: async (nodeId, dy, opts) => {
 				calls.push({ op: "scroll", args: [nodeId, dy, opts] });
 				return { ok: true };
@@ -431,6 +440,23 @@ test("CLI orquestra app ... aciona IpcSocketServer com -- e --out", async () => 
 		assert.equal(moveRes.x, 300);
 		assert.equal(moveRes.y, 150);
 
+		const dragRes = await runCli(["app", "drag", "Meu Zenity", "10", "20", "110", "220", "--steps", "4"]);
+		assert.equal(dragRes.x2, 110);
+		assert.equal(dragRes.y2, 220);
+		assert.deepEqual(calls.find((c) => c.op === "drag")?.args, [
+			nodeId,
+			10,
+			20,
+			110,
+			220,
+			{ button: "left", steps: 4 },
+		]);
+
+		const resizeRes = await runCli(["app", "resize", "Meu Zenity", "1280", "800"]);
+		assert.equal(resizeRes.width, 1280);
+		assert.equal(resizeRes.height, 800);
+		assert.equal(resizeRes.output, "HEADLESS-1");
+
 		const scrollRes = await runCli(["app", "scroll", "Meu Zenity", "-4", "--x", "200", "--y", "300"]);
 		assert.equal(scrollRes.dy, -4);
 		assert.deepEqual(calls.find((c) => c.op === "scroll")?.args, [
@@ -455,6 +481,7 @@ test("RFB PointerEvent codifica cliques/scroll e completa handshake Unix privado
 	assert.deepEqual([...ev], [5, 1, 0x01, 0x40, 0x00, 0xf0]);
 	assert.equal(buildRfbClickSequence({ x: 10, y: 20, button: "left" }).length, 3);
 	assert.equal(buildRfbClickSequence({ x: 10, y: 20, button: "right", double: true }).length, 5);
+	assert.equal(buildRfbDragSequence({ x1: 0, y1: 0, x2: 100, y2: 50, steps: 5 }).length, 8);
 	assert.equal(buildRfbScrollSequence({ x: 10, y: 20, dy: 3 }).length, 7);
 	assert.equal(buildRfbScrollSequence({ x: 10, y: 20, dy: 0 }).length, 0);
 

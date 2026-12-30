@@ -256,6 +256,33 @@ export async function handleLinuxApp(ctx: IpcHandlerContext,
 				? { id, ok: true, data: { nodeId, x, y } }
 				: { id, ok: false, error: res.error ?? "Falha ao mover ponteiro no app Linux." };
 		}
+		case "drag": {
+			const x1 = asNumber(params.x1);
+			const y1 = asNumber(params.y1);
+			const x2 = asNumber(params.x2);
+			const y2 = asNumber(params.y2);
+			if (x1 === undefined || y1 === undefined || x2 === undefined || y2 === undefined) {
+				return { id, ok: false, error: "Informe x1, y1, x2 e y2 numéricos para arrastar." };
+			}
+			const button =
+				params.button === "right" || params.button === "middle" ? params.button : "left";
+			const steps = asNumber(params.steps);
+			const res = await mgr.drag(nodeId, x1, y1, x2, y2, { button, steps });
+			return res.ok
+				? { id, ok: true, data: { nodeId, x1, y1, x2, y2, button } }
+				: { id, ok: false, error: res.error ?? "Falha ao arrastar no app Linux." };
+		}
+		case "resize": {
+			const width = asNumber(params.width);
+			const height = asNumber(params.height);
+			if (width === undefined || height === undefined) {
+				return { id, ok: false, error: "Informe largura e altura numéricas (ex.: 1280 720)." };
+			}
+			const res = await mgr.resize(nodeId, width, height);
+			return res.ok
+				? { id, ok: true, data: { nodeId, width: res.width, height: res.height, output: res.output } }
+				: { id, ok: false, error: res.error ?? "Falha ao redimensionar app Linux." };
+		}
 		case "scroll": {
 			const dy = asNumber(params.dy);
 			if (dy === undefined) {
@@ -280,7 +307,7 @@ export async function handleLinuxApp(ctx: IpcHandlerContext,
 			return {
 				id,
 				ok: false,
-				error: `Subação 'app ${sub}' desconhecida. Use: check, list, start, stop, status, maximize, screenshot, type, key, click, move, scroll ou wait.`,
+				error: `Subação 'app ${sub}' desconhecida. Use: check, list, start, stop, status, maximize, resize, screenshot, type, key, click, move, drag, scroll ou wait.`,
 			};
 	}
 }

@@ -10,7 +10,6 @@
 import { type ChildProcess, execFile as execFileCb, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -22,22 +21,26 @@ import type {
 	LinuxAppSessionInfo,
 	LinuxAppStartResult,
 } from "../shared/types.ts";
+import { buildWtypeKeyArgs, formatCliToolError } from "./linux-app-controls.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "./linux-app-profiles.ts";
 import { applyHeadlessResolution, type HeadlessResizeResult } from "./linux-app-resize.ts";
 import {
 	buildRfbClickSequence,
+	buildRfbDragSequence,
 	buildRfbScrollSequence,
 	encodeRfbPointerEvent,
 	type RfbMouseButton,
 	sendRfbPointerEvents,
 } from "./linux-app-rfb.ts";
+import { startWsTcpBridge, type WsTcpBridge } from "./linux-app-ws-bridge.ts";
+
+export { buildWtypeKeyArgs, startWsTcpBridge, type WsTcpBridge };
 
 const execFile = promisify(execFileCb);
 const CLI_TOOL_TIMEOUT_MS = 10_000;
 
 const DEFAULT_WIDTH = 1280;
 const DEFAULT_HEIGHT = 720;
-const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const INSTALL_CMD = "sudo pacman -S labwc wayvnc";
 const PROFILE_LOCK_APP_RE =
 	/\b(?:spotify|spotify-launcher|firefox|chromium|google-chrome(?:-stable)?|chrome|brave)\b/i;
@@ -83,111 +86,6 @@ export function detectWayvncKeyboardLayout(
 		return "br";
 	}
 	return undefined;
-}
-
-const WTYPE_MODIFIER_MAP: Record<string, string> = {
-	ctrl: "ctrl",
-	control: "ctrl",
-	alt: "alt",
-	shift: "shift",
-	super: "logo",
-	meta: "logo",
-	logo: "logo",
-};
-
-const WTYPE_KEY_MAP: Record<string, string> = {
-	enter: "Return",
-	return: "Return",
-	esc: "Escape",
-	escape: "Escape",
-	tab: "Tab",
-	space: "space",
-	backspace: "BackSpace",
-	delete: "Delete",
-	del: "Delete",
-	up: "Up",
-	down: "Down",
-	left: "Left",
-	right: "Right",
-	home: "Home",
-	end: "End",
-	pageup: "Prior",
-	pagedown: "Next",
-	f1: "F1",
-	f2: "F2",
-	f3: "F3",
-	f4: "F4",
-	f5: "F5",
-	f6: "F6",
-	f7: "F7",
-	f8: "F8",
-	f9: "F9",
-	f10: "F10",
-	f11: "F11",
-	f12: "F12",
-};
-
-/**
- * Converte uma especificação de tecla ou atalho (ex.: `enter`, `ctrl+shift+t`)
- * em argumentos seguros para `wtype`, sem uso de shell.
- */
-export function buildWtypeKeyArgs(spec: string): string[] {
-	if (typeof spec !== "string" || /[\0\r\n]/.test(spec)) {
-		throw new Error("Especificação de tecla contém caracteres de controle inválidos.");
-	}
-	const trimmed = spec.trim();
-	if (!trimmed) {
-		throw new Error("Informe uma tecla ou atalho válido.");
-	}
-
-	const rawParts = trimmed.split("+").map((part) => part.trim());
-	if (rawParts.some((part) => !part || /\s/.test(part))) {
-		throw new Error(`Especificação de tecla inválida: "${spec}".`);
-	}
-
-	const keyRaw = rawParts[rawParts.length - 1]!;
-	const modRaws = rawParts.slice(0, -1);
-
-	const modifiers: string[] = [];
-	for (const modRaw of modRaws) {
-		const mod = WTYPE_MODIFIER_MAP[modRaw.toLowerCase()];
-		if (!mod) {
-			throw new Error(`Modificador de tecla desconhecido: "${modRaw}".`);
-		}
-		if (!modifiers.includes(mod)) {
-			modifiers.push(mod);
-		}
-	}
-
-	if (modRaws.length === 0 && WTYPE_MODIFIER_MAP[keyRaw.toLowerCase()]) {
-		throw new Error(`Informe uma tecla principal além do modificador "${keyRaw}".`);
-	}
-
-	const mappedKey = WTYPE_KEY_MAP[keyRaw.toLowerCase()] ?? keyRaw;
-	const args: string[] = [];
-	for (const mod of modifiers) {
-		args.push("-M", mod);
-	}
-	args.push("-k", mappedKey);
-	for (let i = modifiers.length - 1; i >= 0; i--) {
-		args.push("-m", modifiers[i]!);
-	}
-	return args;
-}
-
-function formatCliToolError(tool: string, err: unknown): string {
-	const errObj = err as NodeJS.ErrnoException & { stderr?: string; killed?: boolean };
-	if (errObj?.code === "ENOENT") {
-		return `Utilitário "${tool}" não encontrado no sistema.`;
-	}
-	if (errObj?.killed) {
-		return `Tempo esgotado ao executar "${tool}".`;
-	}
-	const stderr = typeof errObj?.stderr === "string" ? errObj.stderr.trim() : "";
-	if (stderr) {
-		return `Falha ao executar "${tool}": ${stderr}`;
-	}
-	return err instanceof Error ? err.message : String(err);
 }
 
 export interface StderrCollector {
@@ -546,207 +444,6 @@ async function waitForUnixSocket(
 	throw new Error("Tempo esgotado aguardando o servidor VNC (wayvnc) responder.");
 }
 
-function encodeWsHeader(opcode: number, len: number): Buffer {
-	let header: Buffer;
-	if (len < 126) {
-		header = Buffer.allocUnsafe(2);
-		header[0] = 0x80 | (opcode & 0x0f);
-		header[1] = len;
-	} else if (len < 65536) {
-		header = Buffer.allocUnsafe(4);
-		header[0] = 0x80 | (opcode & 0x0f);
-		header[1] = 126;
-		header.writeUInt16BE(len, 2);
-	} else {
-		header = Buffer.allocUnsafe(10);
-		header[0] = 0x80 | (opcode & 0x0f);
-		header[1] = 127;
-		header.writeBigUInt64BE(BigInt(len), 2);
-	}
-	return header;
-}
-
-function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
-	return Buffer.concat([encodeWsHeader(opcode, payload.length), payload]);
-}
-
-function tokensEqual(a: string, b: string): boolean {
-	const ba = Buffer.from(a);
-	const bb = Buffer.from(b);
-	if (ba.length !== bb.length) return false;
-	return crypto.timingSafeEqual(ba, bb);
-}
-
-export interface WsTcpBridge {
-	url: string;
-	port: number;
-	close(): Promise<void>;
-	closeSync?(): void;
-}
-
-/**
- * Ponte mínima RFC 6455 (WebSocket binário ↔ TCP loopback) sem dependências externas.
- * Protegida por token efêmero na query string (`?token=...`) comparado em tempo constante.
- */
-export async function startWsTcpBridge(
-	target: number | string,
-	token: string,
-): Promise<WsTcpBridge> {
-	const sockets = new Set<net.Socket>();
-	const server = http.createServer((_req, res) => {
-		res.writeHead(404);
-		res.end();
-	});
-
-	server.on("upgrade", (req, rawClient, head) => {
-		const client = rawClient as net.Socket;
-		const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
-		const provided = reqUrl.searchParams.get("token") ?? "";
-		const key = req.headers["sec-websocket-key"];
-		if (!tokensEqual(provided, token) || typeof key !== "string" || !key) {
-			client.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
-			client.destroy();
-			return;
-		}
-
-		const accept = crypto.createHash("sha1").update(key + WS_GUID).digest("base64");
-		const headers = [
-			"HTTP/1.1 101 Switching Protocols",
-			"Upgrade: websocket",
-			"Connection: Upgrade",
-			`Sec-WebSocket-Accept: ${accept}`,
-		];
-		const proto = req.headers["sec-websocket-protocol"];
-		if (typeof proto === "string" && proto.includes("binary")) {
-			headers.push("Sec-WebSocket-Protocol: binary");
-		}
-		client.write(`${headers.join("\r\n")}\r\n\r\n`);
-
-		const upstream =
-			typeof target === "string"
-				? net.connect({ path: target })
-				: net.connect({ host: "127.0.0.1", port: target });
-		client.setNoDelay(true);
-		upstream.setNoDelay(true);
-		sockets.add(client);
-		sockets.add(upstream);
-
-		let buffer: Buffer = head.length > 0 ? Buffer.from(head) : Buffer.alloc(0);
-		let closed = false;
-		const teardown = () => {
-			if (closed) return;
-			closed = true;
-			sockets.delete(client);
-			sockets.delete(upstream);
-			if (!client.destroyed) client.destroy();
-			if (!upstream.destroyed) upstream.destroy();
-		};
-
-		const parseFrames = () => {
-			while (buffer.length >= 2) {
-				const b0 = buffer[0]!;
-				const b1 = buffer[1]!;
-				const opcode = b0 & 0x0f;
-				const masked = (b1 & 0x80) !== 0;
-				let payloadLen = b1 & 0x7f;
-				let offset = 2;
-
-				if (payloadLen === 126) {
-					if (buffer.length < 4) return;
-					payloadLen = buffer.readUInt16BE(2);
-					offset = 4;
-				} else if (payloadLen === 127) {
-					if (buffer.length < 10) return;
-					const big = buffer.readBigUInt64BE(2);
-					if (big > BigInt(16 * 1024 * 1024)) {
-						teardown();
-						return;
-					}
-					payloadLen = Number(big);
-					offset = 10;
-				}
-
-				const maskLen = masked ? 4 : 0;
-				const frameLen = offset + maskLen + payloadLen;
-				if (buffer.length < frameLen) return;
-
-				const maskKey = masked ? buffer.subarray(offset, offset + 4) : null;
-				const payload = Buffer.from(buffer.subarray(offset + maskLen, frameLen));
-				buffer = buffer.subarray(frameLen);
-
-				if (maskKey) {
-					for (let i = 0; i < payload.length; i++) {
-						payload[i] = payload[i]! ^ maskKey[i & 3]!;
-					}
-				}
-
-				if (opcode === 0x08) {
-					if (!client.destroyed) client.write(encodeWsFrame(0x08, Buffer.alloc(0)));
-					teardown();
-					return;
-				}
-				if (opcode === 0x09) {
-					if (!client.destroyed) client.write(encodeWsFrame(0x0a, payload));
-					continue;
-				}
-				if (opcode === 0x02 || opcode === 0x00 || opcode === 0x01) {
-					if (!upstream.destroyed && payload.length > 0) upstream.write(payload);
-				}
-			}
-		};
-
-		client.on("data", (chunk: Buffer) => {
-			buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
-			parseFrames();
-		});
-		upstream.on("data", (chunk: Buffer) => {
-			if (client.destroyed) return;
-			const header = encodeWsHeader(0x02, chunk.length);
-			client.cork();
-			client.write(header);
-			const ok = client.write(chunk);
-			client.uncork();
-			if (!ok && !upstream.destroyed) upstream.pause();
-		});
-		client.on("drain", () => {
-			if (!upstream.destroyed) upstream.resume();
-		});
-		client.on("error", teardown);
-		client.on("close", teardown);
-		upstream.on("error", teardown);
-		upstream.on("close", teardown);
-		if (buffer.length > 0) parseFrames();
-	});
-
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => resolve());
-	});
-	const addr = server.address();
-	const port = typeof addr === "object" && addr ? addr.port : 0;
-	if (!port) throw new Error("Falha ao iniciar ponte WebSocket local.");
-
-	return {
-		port,
-		url: `ws://127.0.0.1:${port}/vnc?token=${encodeURIComponent(token)}`,
-		close: () =>
-			new Promise<void>((resolve) => {
-				for (const s of sockets) s.destroy();
-				sockets.clear();
-				server.close(() => resolve());
-			}),
-		closeSync: () => {
-			for (const s of sockets) s.destroy();
-			sockets.clear();
-			try {
-				server.close();
-			} catch {
-				// servidor já fechado
-			}
-		},
-	};
-}
-
 function sendSigtermToProcessGroup(proc: ChildProcess | undefined): boolean {
 	if (!proc || proc.exitCode !== null || !proc.pid) return false;
 	const pid = proc.pid;
@@ -1038,6 +735,34 @@ export class LinuxAppPortalManager {
 			return { ok: false, error: "Coordenadas x e y devem ser números válidos." };
 		}
 		return sendRfbPointerEvents(session.vncSocketPath, [encodeRfbPointerEvent(0, x, y)]);
+	}
+
+	/**
+	 * Arrasta o ponteiro de `(x1, y1)` até `(x2, y2)` via RFB 3.8.
+	 */
+	async drag(
+		nodeId: string,
+		x1: number,
+		y1: number,
+		x2: number,
+		y2: number,
+		opts: { button?: RfbMouseButton; steps?: number } = {},
+	): Promise<{ ok: boolean; error?: string }> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.vncSocketPath) {
+			return {
+				ok: false,
+				error: `Nenhuma sessão Linux ativa encontrada para o nó "${nodeId}".`,
+			};
+		}
+		if (![x1, y1, x2, y2].every(Number.isFinite)) {
+			return { ok: false, error: "Coordenadas x1, y1, x2 e y2 devem ser números válidos." };
+		}
+		return sendRfbPointerEvents(
+			session.vncSocketPath,
+			buildRfbDragSequence({ x1, y1, x2, y2, button: opts.button, steps: opts.steps }),
+			{ stepDelayMs: 12 },
+		);
 	}
 
 	/**

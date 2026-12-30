@@ -66,6 +66,38 @@ export function buildRfbScrollSequence(opts: { x: number; y: number; dy: number 
 }
 
 /**
+ * Gera a sequência de eventos RFB para arrastar o ponteiro de `(x1, y1)` até `(x2, y2)`
+ * com interpolação suave em `steps` passos (padrão: 8).
+ */
+export function buildRfbDragSequence(opts: {
+	x1: number;
+	y1: number;
+	x2: number;
+	y2: number;
+	button?: RfbMouseButton;
+	steps?: number;
+}): Buffer[] {
+	const mask = BUTTON_MASKS[opts.button ?? "left"];
+	const steps = Math.max(1, Math.min(40, Math.round(opts.steps ?? 8)));
+	const events: Buffer[] = [
+		encodeRfbPointerEvent(0, opts.x1, opts.y1),
+		encodeRfbPointerEvent(mask, opts.x1, opts.y1),
+	];
+	for (let i = 1; i <= steps; i++) {
+		const t = i / steps;
+		events.push(
+			encodeRfbPointerEvent(
+				mask,
+				opts.x1 + (opts.x2 - opts.x1) * t,
+				opts.y1 + (opts.y2 - opts.y1) * t,
+			),
+		);
+	}
+	events.push(encodeRfbPointerEvent(0, opts.x2, opts.y2));
+	return events;
+}
+
+/**
  * Realiza handshake RFB 3.8 compartilhado (`shared=1`) no socket Unix do `wayvnc`,
  * envia os eventos `PointerEvent` na ordem e encerra a conexão com segurança.
  */

@@ -78,7 +78,9 @@ export interface IpcSocketServerDeps {
 		| "sendKey"
 		| "click"
 		| "movePointer"
+		| "drag"
 		| "scroll"
+		| "resize"
 		| "waitForState"
 	>;
 	notify?: (title: string, body: string) => void | Promise<void>;

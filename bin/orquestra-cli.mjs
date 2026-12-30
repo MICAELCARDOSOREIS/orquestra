@@ -434,6 +434,35 @@ function buildRequest(positionals, flags) {
 					},
 				};
 			}
+			if (sub === "drag") {
+				const button = flags.right ? "right" : flags.middle ? "middle" : "left";
+				return {
+					action: "app",
+					subaction: "drag",
+					params: {
+						...baseParams,
+						target: rest[0],
+						x1: toNum(rest[1]),
+						y1: toNum(rest[2]),
+						x2: toNum(rest[3]),
+						y2: toNum(rest[4]),
+						button,
+						...(toNum(flags.steps) !== undefined ? { steps: toNum(flags.steps) } : {}),
+					},
+				};
+			}
+			if (sub === "resize") {
+				return {
+					action: "app",
+					subaction: "resize",
+					params: {
+						...baseParams,
+						target: rest[0],
+						width: toNum(rest[1]),
+						height: toNum(rest[2]),
+					},
+				};
+			}
 			if (sub === "scroll") {
 				return {
 					action: "app",
