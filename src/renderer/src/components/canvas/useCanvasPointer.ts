@@ -1,4 +1,4 @@
-import type { MutableRefObject, PointerEvent as ReactPointerEvent, RefObject, WheelEvent as ReactWheelEvent } from "react";
+import { type MutableRefObject, type PointerEvent as ReactPointerEvent, type RefObject, useEffect, useRef } from "react";
 import {
 	DEFAULT_NODE_HEIGHT,
 	DEFAULT_NODE_WIDTH,
@@ -20,6 +20,7 @@ import { hitTestStroke, shape, type Tool } from "../DrawTools.tsx";
 import type { ToastItem } from "../ToastHost.tsx";
 import { plural } from "../../shared/ui-format.ts";
 import type { BoxRect, ContextMenuState, ExtendedDrawingStroke } from "./canvas-types.ts";
+import type { LiveCamera } from "./useLiveCamera.ts";
 
 interface UseCanvasPointerParams {
 	stageRef: RefObject<HTMLDivElement | null>;
@@ -54,12 +55,11 @@ interface UseCanvasPointerParams {
 	) => string;
 	onSetErasingIds: (ids: Set<string>) => void;
 	onSetDraftStroke: (pts: Array<{ x: number; y: number }> | null) => void;
-	onPushDrawUndoSnapshot: (snapshot: readonly DrawingStroke[]) => void;
 	onReplaceFloorDrawings: (nextStrokes: readonly DrawingStroke[]) => void;
 	onAddDrawing: (stroke: DrawingStroke) => void;
 	onRestoreDrawings?: (strokes: readonly DrawingStroke[]) => void;
 	onSetPanning: (v: boolean) => void;
-	onChangeViewport: (viewport: Viewport) => void;
+	camera: LiveCamera;
 	onSetConnectMode: (v: boolean) => void;
 	onSetConnectFromId: (v: string | null) => void;
 	onSelectNode: (nodeId: string | null) => void;
@@ -207,7 +207,6 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 					params.onSetErasingIds(new Set());
 					if (event.type !== "pointercancel" && hitIds.size > 0) {
 						const remaining = snapshot.filter((s) => !hitIds.has(s.id));
-						params.onPushDrawUndoSnapshot(snapshot);
 						params.onReplaceFloorDrawings(remaining);
 						params.onNotify?.({
 							kind: "info",
@@ -258,7 +257,6 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onUp);
 				if (event.type !== "pointercancel" && points.length >= 2) {
-					params.onPushDrawUndoSnapshot(visibleDrawings);
 					const stroke: ExtendedDrawingStroke = {
 						id: `${isHighlighter ? "draw-hl" : "draw"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
 						floorId: activeFloorId,
@@ -287,7 +285,7 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 				if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 4 && !moved) return;
 				moved = true;
 				params.onSetPanning(true);
-				params.onChangeViewport({
+				params.camera.move({
 					...viewport,
 					x: viewport.x + ev.clientX - startX,
 					y: viewport.y + ev.clientY - startY,
@@ -297,6 +295,7 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 				window.removeEventListener("pointermove", move);
 				window.removeEventListener("pointerup", end);
 				window.removeEventListener("pointercancel", end);
+				params.camera.commit();
 				params.onSetPanning(false);
 				if (!moved && ev.type === "pointerup") {
 					if (document.activeElement instanceof HTMLElement) {
@@ -390,23 +389,27 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 		params.onSetPanning(true);
 
 		const onMove = (ev: PointerEvent) => {
-			params.onChangeViewport({
+			params.camera.move({
 				...viewport,
 				x: Math.round(originX + (ev.clientX - startX)),
 				y: Math.round(originY + (ev.clientY - startY)),
 			});
 		};
 		const onUp = () => {
+			params.camera.commit();
 			params.onSetPanning(false);
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
+			window.removeEventListener("pointercancel", onUp);
 		};
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
+		window.addEventListener("pointercancel", onUp);
 	};
 
-	const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+	const handleWheel = (e: WheelEvent) => {
 		if (overview || focused) return;
+		const view = params.camera.current();
 		const targetEl = e.target instanceof Element ? e.target : null;
 		if (e.ctrlKey || e.metaKey) {
 			e.preventDefault();
@@ -415,7 +418,7 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 			const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 			if (targetEl?.closest(".modal-backdrop, .orq-panel, .hud-submenu") || !e.deltaY) return;
 			const step = Math.min(zoomDelta / 100, Math.abs(e.deltaY) * 0.002);
-			params.onChangeViewport(zoomAtPoint(viewport, viewport.zoom - Math.sign(e.deltaY) * step, anchor));
+			params.camera.move(zoomAtPoint(view, view.zoom - Math.sign(e.deltaY) * step, anchor));
 			return;
 		}
 		// Permite rolar conteúdo interno de cards, menus e diálogos sem mover a câmera
@@ -428,12 +431,23 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 		}
 		if (e.deltaX === 0 && e.deltaY === 0) return;
 		e.preventDefault();
-		params.onChangeViewport({
-			...viewport,
-			x: Math.round(viewport.x - e.deltaX),
-			y: Math.round(viewport.y - e.deltaY),
+		params.camera.move({
+			...view,
+			x: Math.round(view.x - e.deltaX),
+			y: Math.round(view.y - e.deltaY),
 		});
 	};
 
-	return { handleStagePointerDown, handleWheel };
+	// O React registra `wheel` como passivo, e aí o `preventDefault` acima não funciona.
+	const wheelRef = useRef(handleWheel);
+	wheelRef.current = handleWheel;
+	useEffect(() => {
+		const stage = stageRef.current;
+		if (!stage) return;
+		const onWheel = (e: WheelEvent) => wheelRef.current(e);
+		stage.addEventListener("wheel", onWheel, { passive: false });
+		return () => stage.removeEventListener("wheel", onWheel);
+	}, [stageRef]);
+
+	return { handleStagePointerDown };
 }

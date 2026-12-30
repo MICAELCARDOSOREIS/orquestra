@@ -39,6 +39,9 @@ Comandos disponíveis:
   notify <mensagem> [--title <titulo>]
       Envia uma notificação ao usuário (limite de 500 caracteres).
 
+  status <working|waiting|done|idle>
+      Informa o estado deste agente à Central de agentes (o Claude Code faz isso sozinho).
+
   recruit [nome] [--preset <id>] [--command <cmd>] [--role <id>] [--account <conta>]
                  [--dir <caminho>] [--band <nome>] [--space <id|nome>] [--workspace <ref>]
                  [--floor <id>] [--replace <antigo>] [--icon <icone>] [--color <cor>] [--accent <hex>]
@@ -181,6 +184,7 @@ export const COMMAND_HELP = {
 	say: `Uso:\n  orquestra say [mensagem] [--thread <cor>] [--progress] [--file [caminho]] [--attach <arquivo>...]\n  orquestra say --question <texto> --option <A> [--detail <nota>] [--recommended] --option <B>\n  cat resposta.md | orquestra say\nEnvia mensagem no chat do terminal. --file limitado a 256 KB; --question exige ao menos 2 --option.`,
 	recall: `Uso:\n  orquestra recall [blue|purple|pink|red|orange|yellow|green] [--turns <1-500> | --last <day|week|month|N> | --from <DATA> [--to <DATA>] | --all] [--json]\n  orquestra recall list\n  orquestra recall attachment <idOuNome>\nPadrão: últimos 10 turnos da thread ativa, omitindo atualizações --progress.`,
 	notify: `Uso: orquestra notify <mensagem> [--title <titulo>]\nEnvia notificação do sistema (máximo de 500 caracteres).`,
+	status: `Uso: orquestra status <working|waiting|done|idle>\nInforma o estado do agente deste terminal: trabalhando, à espera de você, terminou ou parado.`,
 	recruit: `Uso:\n  orquestra recruit [nome] [--preset <p>] [--role <r>] [--dir <caminho>] [--floor <f>] [--workspace <w>] [--space <s>] [--band <b>] [--command <c>] [--account <a>] [--icon <i>] [--color <cor>]\n  orquestra recruit [novoNome] --replace <antigo> [--preset <p>] [--account <a>]\nCria ou substitui um agente in-place preservando conexões e reiniciando o PTY.`,
 	dismiss: `Uso: orquestra dismiss <alvo>\nEncerra o PTY e remove o card e suas conexões.`,
 	connect: `Uso: orquestra connect [de] <para> [--band <nome>] [--disconnect]\nConecta ou desconecta dois cards no canvas (Maestro only).`,

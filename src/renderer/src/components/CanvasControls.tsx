@@ -39,6 +39,7 @@ export const ACCENT_SWATCHES = [
 
 export const GRID_GAP_OPTIONS = [16, 28, 48] as const;
 export const AUTO_SLEEP_OPTIONS = [0, 15, 30, 60] as const;
+export const AGENT_SLEEP_OPTIONS = [0, 30, 60, 120] as const;
 
 export const defaults = {
 	mode: "assist" as Mode,
@@ -58,6 +59,8 @@ export const defaults = {
 	liteMode: false,
 	gridGap: 28,
 	autoSleepMinutes: 0,
+	/** Agentes parados entram em repouso e retomam a conversa ao abrir o card. */
+	agentSleepMinutes: 60,
 	lowMemoryAlert: true,
 	sharedPortalSession: false,
 };
@@ -90,8 +93,8 @@ export function useCanvasPreferences() {
 const modes = [
 	["assist", "Assistido", Magnet, "Evita sobreposições ao soltar."],
 	["free", "Livre", Hand, "Posicione e sobreponha à vontade."],
-	["grid", "Grade", Grid2X2, "Distribui os cartões em linhas e colunas."],
-	["focus", "Foco", Maximize2, "Amplia o cartão atual. Esc para voltar."],
+	["grid", "Grade", Grid2X2, "Distribui os cards em linhas e colunas."],
+	["focus", "Foco", Maximize2, "Amplia o card atual. Esc para voltar."],
 ] as const;
 
 const tabs: ReadonlyArray<{ id: ControlsTab; label: string; Icon: typeof Grid2X2 }> = [
@@ -265,12 +268,12 @@ export function CanvasControls({
 										key={key}
 										aria-pressed={prefs.mode === key}
 										disabled={disabled}
-										title={disabled ? "Selecione um cartão no canvas para focar" : undefined}
+										title={disabled ? "Selecione um card no canvas para focar" : undefined}
 										onClick={() => (key === "focus" ? focus?.() : mode(key))}
 									>
 										<Icon size={18} aria-hidden="true" />
 										<strong>{title}</strong>
-										<small>{disabled ? "Selecione um cartão para focar." : hint}</small>
+										<small>{disabled ? "Selecione um card para focar." : hint}</small>
 									</button>
 								);
 							})}
@@ -322,7 +325,7 @@ export function CanvasControls({
 
 						{node && (
 							<section className="layout-section">
-								<h3>Cartão selecionado: {node.name}</h3>
+								<h3>Card selecionado: {node.name}</h3>
 								<div className="layout-actions">
 									<button type="button" onClick={lock}>
 										{node.positionLocked ? (
@@ -516,14 +519,29 @@ export function CanvasControls({
 						<section className="layout-section">
 							<h3>Economia automática (11 GiB RAM)</h3>
 							<div className="layout-inline-row">
-								<span className="layout-row-label">Hibernar inativos após</span>
-								<div className="layout-segmented" role="group" aria-label="Tempo para hibernar inativos">
+								<span className="layout-row-label">Descarregar andares após</span>
+								<div className="layout-segmented" role="group" aria-label="Tempo para descarregar andares inativos">
 									{AUTO_SLEEP_OPTIONS.map((mins) => (
 										<button
 											type="button"
 											key={mins}
 											aria-pressed={(prefs.autoSleepMinutes ?? 0) === mins}
 											onClick={() => update({ autoSleepMinutes: mins })}
+										>
+											{mins === 0 ? "Off" : `${mins}m`}
+										</button>
+									))}
+								</div>
+							</div>
+							<div className="layout-inline-row">
+								<span className="layout-row-label">Repousar agentes após</span>
+								<div className="layout-segmented" role="group" aria-label="Tempo parado até o agente repousar">
+									{AGENT_SLEEP_OPTIONS.map((mins) => (
+										<button
+											type="button"
+											key={mins}
+											aria-pressed={prefs.agentSleepMinutes === mins}
+											onClick={() => update({ agentSleepMinutes: mins })}
 										>
 											{mins === 0 ? "Off" : `${mins}m`}
 										</button>
@@ -549,6 +567,7 @@ export function CanvasControls({
 								</label>
 							</div>
 							<p className="layout-hint">
+								Um agente em repouso libera a RAM e retoma a conversa ao abrir o card.
 								Terminais no Modo leve usam scrollback de 2.000 linhas (5.000 no padrão).
 								O Electron limita processos renderer (máx. 6) e cache em disco (64 MiB).
 							</p>

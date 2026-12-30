@@ -447,17 +447,17 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 		const ws = findWorkspaceOrThrow(state, workspaceId);
 		const cleanName = name.trim();
 		if (!cleanName) {
-			throw new ValidationError("Informe um nome para a banda.");
+			throw new ValidationError("Informe um nome para o grupo.");
 		}
 		const cleanColor = color.trim();
 		if (!HEX_COLOR_RE.test(cleanColor)) {
-			throw new ValidationError("Informe uma cor hexadecimal válida (#RRGGBB) para a banda.");
+			throw new ValidationError("Informe uma cor hexadecimal válida (#RRGGBB) para o grupo.");
 		}
 
 		const existingIds = new Set(ws.nodes.map((n) => n.id));
 		const uniqueMembers = Array.from(new Set(memberIds)).filter((id) => existingIds.has(id));
 		if (uniqueMembers.length < 2) {
-			throw new ValidationError("Uma banda precisa de pelo menos 2 cards válidos.");
+			throw new ValidationError("Um grupo precisa de pelo menos 2 cards válidos.");
 		}
 
 		const firstMember = ws.nodes.find((n) => n.id === uniqueMembers[0]);
@@ -484,7 +484,7 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 		}
 		const band = (ws.bands ?? []).find((b) => b.id === bandId);
 		if (!band) {
-			throw new DomainError("Banda não encontrada neste workspace.", "BAND_NOT_FOUND");
+			throw new DomainError("Grupo não encontrado neste workspace.", "BAND_NOT_FOUND");
 		}
 		if (band.memberIds.includes(nodeId)) return state;
 		return mapWorkspace(state, workspaceId, (w) => ({
@@ -504,7 +504,7 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 		const ws = findWorkspaceOrThrow(state, workspaceId);
 		const band = (ws.bands ?? []).find((b) => b.id === bandId);
 		if (!band) {
-			throw new DomainError("Banda não encontrada neste workspace.", "BAND_NOT_FOUND");
+			throw new DomainError("Grupo não encontrado neste workspace.", "BAND_NOT_FOUND");
 		}
 		return mapWorkspace(state, workspaceId, (w) => ({
 			...w,
@@ -521,7 +521,7 @@ export class WorkspaceUseCases implements IWorkspaceUseCases {
 	dissolveBand(state: AppState, workspaceId: string, bandId: string): AppState {
 		const ws = findWorkspaceOrThrow(state, workspaceId);
 		if (!(ws.bands ?? []).some((b) => b.id === bandId)) {
-			throw new DomainError("Banda não encontrada neste workspace.", "BAND_NOT_FOUND");
+			throw new DomainError("Grupo não encontrado neste workspace.", "BAND_NOT_FOUND");
 		}
 		return mapWorkspace(state, workspaceId, (w) => ({
 			...w,

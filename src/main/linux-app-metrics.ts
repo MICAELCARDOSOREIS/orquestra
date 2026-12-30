@@ -1,5 +1,7 @@
 /**
- * Leitura leve de memória RSS (em MiB) de uma árvore de processos Linux via `/proc/<pid>/statm`.
+ * Leitura leve da memória (em MiB) de processos Linux via `/proc`.
+ * Usa PSS, que divide cada página compartilhada entre os processos que a usam: somar RSS conta
+ * as mesmas bibliotecas uma vez por processo e quase dobra o total do Electron.
  * Pensado para hardware de 11 GiB RAM: zero subprocessos, zero shell e custo mínimo.
  */
 
@@ -21,6 +23,27 @@ export function parseStatmRssBytes(statmContent: string, pageSize = PAGE_SIZE_BY
 	return rssPages * pageSize;
 }
 
+export function parsePssBytes(smapsRollup: string): number | null {
+	const match = /^Pss:\s+(\d+) kB/m.exec(smapsRollup);
+	return match ? Number(match[1]) * 1024 : null;
+}
+
+/** Memória de um processo, ou `null` se ele já encerrou. Sem acesso ao PSS, usa RSS. */
+export function readProcessMemoryBytes(pid: number, procRoot = "/proc"): number | null {
+	const dir = path.join(procRoot, String(pid));
+	try {
+		const pss = parsePssBytes(fs.readFileSync(path.join(dir, "smaps_rollup"), "utf8"));
+		if (pss !== null) return pss;
+	} catch {
+		// Kernel antigo ou processo de outro usuário.
+	}
+	try {
+		return parseStatmRssBytes(fs.readFileSync(path.join(dir, "statm"), "utf8"));
+	} catch {
+		return null;
+	}
+}
+
 export function measureProcessTreeMetrics(
 	rootPid: number,
 	procRoot = "/proc",
@@ -30,13 +53,10 @@ export function measureProcessTreeMetrics(
 	let totalBytes = 0;
 	let alive = 0;
 	for (const pid of pids) {
-		try {
-			const statm = fs.readFileSync(path.join(procRoot, String(pid), "statm"), "utf8");
-			totalBytes += parseStatmRssBytes(statm);
-			alive++;
-		} catch {
-			// processo encerrou entre a listagem e a leitura
-		}
+		const bytes = readProcessMemoryBytes(pid, procRoot);
+		if (bytes === null) continue;
+		totalBytes += bytes;
+		alive++;
 	}
 	return {
 		pids: alive,

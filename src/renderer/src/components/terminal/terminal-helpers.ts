@@ -1,4 +1,3 @@
-import type { NoteNode, TerminalNode, Workspace } from "../../../../shared/types.ts";
 
 export const XTERM_FONT_FAMILY =
 	'"JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", monospace';
@@ -25,56 +24,6 @@ export const XTERM_THEME = {
 	white: "#e5e5e5",
 	brightWhite: "#fafafa",
 } as const;
-
-export interface MentionCandidate {
-	label: string;
-	insert: string;
-	kind: string;
-}
-
-/** Constrói a lista de candidatos para menções `@` no composer. */
-export function buildMentionCandidates(
-	notes: readonly NoteNode[],
-	peerAgents: readonly TerminalNode[],
-	workspaces: readonly Workspace[],
-): MentionCandidate[] {
-	return [
-		...notes.map((n) => ({ label: `@${n.name}`, insert: `@${n.name} `, kind: "nota" })),
-		...peerAgents.map((a) => ({ label: `@${a.name}`, insert: `@${a.name} `, kind: "agente" })),
-		...workspaces.map((w) => ({
-			label: `@Workspace:${w.name}`,
-			insert: `[Workspace ${w.name}: ${w.rootDir}] `,
-			kind: "ws",
-		})),
-		{
-			label: "@NovoFloor",
-			insert: "crie um novo floor isolado com `orquestra floor create` ",
-			kind: "ação",
-		},
-	];
-}
-
-/** Filtra candidatos de menção com base no sufixo `@...` ao final do texto. */
-export function filterMentionCandidates(
-	candidates: readonly MentionCandidate[],
-	prompt: string,
-): MentionCandidate[] {
-	const mentionMatch = /@([^\s]*)$/.exec(prompt);
-	const mentionFilter = mentionMatch ? mentionMatch[1]!.toLowerCase() : "";
-	return candidates.filter(
-		(m) => !mentionFilter || m.label.toLowerCase().includes(mentionFilter),
-	);
-}
-
-/** Verifica se há uma consulta de menção ativa no final do prompt. */
-export function hasActiveMentionQuery(prompt: string): boolean {
-	return /@[^\s]*$/.test(prompt);
-}
-
-/** Substitui o sufixo `@...` pelo texto inserido da menção selecionada. */
-export function applyMentionInsert(prompt: string, insert: string): string {
-	return prompt.replace(/@[^\s]*$/, insert);
-}
 
 /** Formata o caminho exibido no rodapé substituindo o diretório home por `~`. */
 export function formatFooterPath(effectiveCwd: string): string {

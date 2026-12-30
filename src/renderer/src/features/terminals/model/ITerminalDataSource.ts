@@ -10,6 +10,7 @@ export type TerminalSessionStatus =
 	| { kind: "starting" }
 	| { kind: "running"; pid?: number }
 	| { kind: "exited"; exitCode?: number }
+	| { kind: "sleeping" }
 	| { kind: "error"; message: string };
 
 export interface ITerminalDataSource {

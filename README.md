@@ -27,7 +27,6 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 | Foco | Amplia um cartão temporariamente. Clique duas vezes no cabeçalho do terminal ou pressione Esc para voltar. |
 
 - No modo Assistido, arraste o cabeçalho do terminal até a borda esquerda, direita, superior ou inferior. A divisão usa o outro terminal desbloqueado mais à frente quando há espaço.
-- No canvas, use **Ctrl+Z** e **Ctrl+Shift+Z** para desfazer e refazer movimentos. O histórico guarda até 40 ajustes e é reiniciado ao trocar de andar ou espaço de trabalho.
 - Selecione um cartão e abra **Organizar canvas** para bloquear sua posição. Para terminais, ajuste também a fonte ou revise uma cópia das configurações antes de criar uma nova sessão.
 - Selecione vários cartões por arraste para agrupá-los por projeto. Use **Salvar ou aplicar layout** para abrir Partituras.
 - Arraste as alças pontilhadas para mover as barras. Use **Repor posição das barras** se precisar recuperá-las. O minimapa permite ir diretamente a um cartão pelo nome.
@@ -37,6 +36,24 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 
 - Linux (Wayland/Niri ou X11), Node.js 24+, `npm`, toolchain C++ (`make`, `g++`, `python3`) para o módulo nativo `node-pty`.
 - **Opcional — Portal de Apps Linux embutidos:** `labwc` e `wayvnc` (no Arch/CachyOS: `sudo pacman -S labwc wayvnc`), além de `grim` (screenshots) e `wtype` (digitação/teclas via CLI). O controle de mouse (`click`, `move`, `scroll`) usa RFB 3.8 nativo em Node sem exigir `ydotool` ou root.
+
+## Central de agentes, busca e desfazer
+
+- **Central de agentes:** o botão no rodapé da barra lateral mostra quem precisa de você, quem terminou e quem trabalha. `Ctrl+Shift+A` leva ao próximo que pede atenção.
+- **Responder pela Central:** permita ou negue um pedido, responda a uma pergunta ou envie a próxima instrução sem ir até o card. O pedido aparece inteiro, e só a interface aprova: nenhum agente aprova outro.
+- **Planos do Claude Code:** leia o plano na Central e aprove, ou escreva o que mudar. Aprovado por ali, ele ainda pede permissão para cada edição.
+- **Histórico:** o que cada agente recebeu, quanto tempo levou, quantos comandos rodou e quais arquivos alterou com ferramentas de edição. Fica só neste computador, com os 200 pedidos mais recentes. Clique em um arquivo para ver o que o agente mudou nele naquele pedido; alterações feitas por comandos, como `sed`, podem não aparecer.
+- **Repouso:** um agente parado há 60 minutos é encerrado para liberar RAM e retoma a conversa quando você abre o card. Ajuste ou desligue em "Organizar canvas" → Memória. Não entram em repouso agentes trabalhando, à espera de você, com texto não enviado, com processos próprios abertos ou sem estado confirmado pelos hooks.
+- **Estado real:** o Claude Code avisa sozinho. Codex e OpenCode são ativados em Configurações, Agentes; no Codex, também é preciso confiar nos hooks com `/hooks`. Nos demais, o estado é estimado pela saída do terminal ou informado com `orquestra status <working|waiting|done|idle>`.
+- **Terminais persistentes:** ligue em Configurações, Sistema, "Manter terminais abertos ao fechar o Orquestra" (requer `tmux`). Os agentes continuam trabalhando com o app fechado e voltam com o histórico. Fechar o card encerra de verdade. Nesse modo, programas de tela cheia não recebem a roda do mouse.
+- **Central no celular:** em Configurações → Agentes, ative o acesso, leia o QR e responda aos agentes pelo navegador do celular. Exige o Tailscale nos dois aparelhos e vem desligada.
+- **Uso das contas:** a Central mostra quanto das cotas do Claude e do Codex já foi usado e quando renovam, por conta, sem enviar nada para fora. O Claude só informa depois da primeira resposta em um card do Orquestra.
+- **Automação dos andares:** em Andares → Automação, defina o que roda ao criar um andar, um comando Executar (abre em um card) e o que roda antes de remover. Um andar também pode ser concluído com a abertura de um PR.
+- **Prompts salvos:** guarde mensagens pelo menu de anexos e insira digitando `$` no campo de mensagem.
+- **Revisão no canvas:** no card de Arquivos, a aba Revisão mostra o que mudou e acompanha os agentes. Escolha linhas do trecho (Shift amplia), escreva o pedido e envie ao agente. Dali também saem commit só dos arquivos marcados, envio, atualização, PR (`gh` ou `glab`) e histórico.
+- **Memória:** o monitor mostra o uso real, inclui os agentes e permite encerrar os que estão parados.
+- **Busca no conteúdo:** em `Ctrl+K`, a partir de três letras, a busca inclui o texto de notas e terminais de todos os workspaces.
+- **Desfazer:** `Ctrl+Z` e `Ctrl+Shift+Z` valem para mover, editar, conectar, desenhar e fechar cards. O histórico é separado por andar e nunca encerra terminais.
 
 ## CLI para agentes de IA (`orquestra app`)
 
@@ -55,6 +72,15 @@ orquestra app maximize <alvo> | stop <alvo>
 
 Use `--` antes de comandos com flags próprias (ex.: `orquestra app start --name ok -- zenity --info --text="OK"`).
 
+## Terminal, chat e arquivos
+
+- **Buscar no terminal:** menu ⋯ do card. `Enter` avança, `Shift+Enter` volta e `Esc` fecha.
+- **Aparência e cópia:** em Configurações, Terminal, escolha as cores (Orquestra, Dracula, Nord, Gruvbox ou Claro) e ligue "Copiar ao selecionar".
+- **GPU:** opcional, na mesma página. Vale para o terminal selecionado com zoom em 100%; fora disso o texto ficaria borrado.
+- **Diagramas:** um bloco `mermaid` enviado por um agente aparece desenhado no chat.
+- **Editor:** no card de Arquivos, abra um arquivo e clique em "Editar" (`Ctrl+S` salva; UTF-8, até 1 MiB). Se um agente mudar o arquivo enquanto você edita, nada é sobrescrito sem você escolher.
+- **Rotinas:** a pré-condição aceita vários comandos com `&&`. Pipes e redirecionamentos continuam sem efeito, porque nada passa pelo shell.
+
 ## Execução, Testes e Instalação Local
 
 ```bash
@@ -66,9 +92,18 @@ npm run build                # build de produção (main + preload + renderer co
 npm run check                # executa arquitetura + typecheck + testes + build
 npm run dev                  # abre o app Electron em desenvolvimento (Wayland automático no Niri)
 npm run smoke:e2e            # smoke test E2E real do Electron compilado e da CLI via socket Unix
+npm run test:ui:todos        # todas as suítes de interface em paralelo, cada uma em um labwc virtual
 npm run test:ui              # suíte Playwright de regressão (Modo Foco, navegação, composer, Portal Linux e CLI)
 node scripts/install-desktop.mjs  # instala launcher ~/Applications/Orquestra/orquestra e atalho .desktop
 ```
+
+### Pacotes e atualização
+
+`npm run package` gera o AppImage e o `.deb` em `release/`. Nenhum dos dois exige Node no computador, nem para a CLI.
+
+Em Configurações, Atualizações, o app instalado procura, baixa e instala a versão nova quando você pede. A troca acontece ao fechar, depois de salvar tudo; no `.deb`, o sistema pede a senha de administrador.
+
+Para publicar, aumente a versão no `package.json` e envie a tag `v<versão>`. O workflow `release.yml` testa, gera os pacotes e cria um rascunho no GitHub. As pessoas só recebem a versão quando você publica o rascunho.
 
 Scripts interativos opcionais (usam Playwright local, resolvido automaticamente via `ORQUESTRA_PLAYWRIGHT_PATH`, `playwright` ou `~/Projetos/diario/node_modules/playwright`):
 
@@ -77,3 +112,7 @@ node scripts/ui-paridade.cjs
 node scripts/ui-fluxos.cjs
 node scripts/benchmark.mjs --help
 ```
+
+## Licença
+
+[MIT](LICENSE).

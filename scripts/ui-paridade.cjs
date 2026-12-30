@@ -30,13 +30,14 @@ const errors = [];
 	await new Promise((r) => server.listen(0, "127.0.0.1", r));
 	const app = await _electron.launch({
 		executablePath: process.cwd() + "/node_modules/electron/dist/electron",
-		args: [".", "--ozone-platform-hint=auto", "--user-data-dir=" + tmp],
+		args: [".", "--user-data-dir=" + tmp],
 		env: { ...process.env, HOME: tmp },
 		timeout: 15000,
 	});
 	try {
 		const p = await app.firstWindow();
 		p.setDefaultTimeout(3000);
+		await require("./ui-comum.cjs").fecharAvisoDeRam(p);
 		p.on("pageerror", (e) => errors.push(e.message));
 		const click = (name) =>
 			p
@@ -155,6 +156,7 @@ const errors = [];
 		await p.locator(".orq-shortcut-key-btn.recording").waitFor();
 		await p.keyboard.press("Control+Shift+Comma");
 		await click("Fechar configurações");
+		await p.locator("dialog[open]").waitFor({state:"hidden"});
 		await p.keyboard.press("Control+Shift+Comma");
 		// Regressão: fechar Configurações durante gravação não pode sequestrar tecla simples (A).
 		await p.locator('[aria-label^="Gravar atalho para Paleta de comandos"]').first().click();
@@ -306,17 +308,17 @@ const errors = [];
 		await snap("conexoes");
 		await click("Fechar conexões");
 		console.log("Tamanho, páginas e conexões OK");
-		await click("Floors e Git Worktrees");
+		await click("Andares e Git Worktrees");
 		await p.locator(".floor-scene[inert]").waitFor();
 		await snap("andares");
 		await p.getByText("+ Novo Andar",{exact:true}).click();
 		await p.locator("#floor-name-input").waitFor();
 		await p.locator("#floor-name-input").fill("Revisão");
 		await p.getByText("Camada visual", {exact:true}).click();
-		await p.getByRole("button",{name:"Criar floor",exact:true}).click();
+		await p.getByRole("button",{name:"Criar andar",exact:true}).click();
 		await p.locator("#floor-name-input").waitFor({state:"hidden"});
-		if (await p.locator('[aria-label="Fechar painel de floors"]').isVisible()) await click("Fechar painel de floors");
-		await click("Floors e Git Worktrees");
+		if (await p.locator('[aria-label="Fechar painel de andares"]').isVisible()) await click("Fechar painel de andares");
+		await click("Andares e Git Worktrees");
 		await p.locator(".floor-preview:not(.current)").waitFor();
 		await p.waitForTimeout(230);
 		await snap("dois-andares");
@@ -350,7 +352,7 @@ const errors = [];
 		await p.locator('button[form="new-terminal"]').click();
 		await p.getByText("Teste local", {exact:true}).first().waitFor();
 		await p.keyboard.press("Control+Shift+f");
-		await click("Localizar cartão");
+		await click("Localizar card");
 		await p.locator(".terminal-card.selected").getByLabel("Mais ações do terminal").click();
 		await snap("term");
 		await p.keyboard.press("Escape");

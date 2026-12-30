@@ -3,10 +3,10 @@
 	flex-direction: column;
 	gap: 10px;
 	padding: 12px;
-	border-radius: 10px;
+	border-radius: var(--r-lg);
 	border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
-	background: var(--bg-sidebar, #1c1c1c);
-	color: var(--text-primary, #ececec);
+	background: var(--bg-sidebar, var(--gray-23));
+	color: var(--text-primary, var(--gray-97));
 	min-width: 0;
 }
 
@@ -26,7 +26,7 @@
 }
 
 .providers-title-icon {
-	color: var(--accent, #3b82f6);
+	color: var(--accent, var(--blue-62));
 	flex-shrink: 0;
 }
 
@@ -40,7 +40,7 @@
 .providers-subtitle {
 	margin: 1px 0 0;
 	font-size:var(--ui-label);
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 }
 
 .providers-actions {
@@ -55,16 +55,16 @@
 	gap: 5px;
 	height: 26px;
 	padding: 0 9px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-	background: var(--bg-pill, #232323);
-	color: var(--text-primary, #ececec);
+	background: var(--bg-pill, var(--gray-26));
+	color: var(--text-primary, var(--gray-97));
 	font-size:var(--ui-label);
 	transition: background 110ms ease, border-color 110ms ease;
 }
 
 .providers-btn:hover:not(:disabled) {
-	background: var(--bg-pill-hover, #2e2e2e);
+	background: var(--bg-pill-hover, var(--gray-30));
 	border-color: var(--border-strong, rgba(255, 255, 255, 0.14));
 }
 
@@ -75,14 +75,14 @@
 
 .providers-alert {
 	padding: 8px 10px;
-	border-radius: 7px;
+	border-radius: var(--r-md);
 	font-size:var(--ui-label);
 }
 
 .providers-alert.is-error {
 	background: rgba(248, 113, 113, 0.14);
 	border: 1px solid rgba(248, 113, 113, 0.35);
-	color: #fca5a5;
+	color: var(--red-81);
 }
 
 .providers-cli-grid {
@@ -93,9 +93,9 @@
 
 .providers-cli-card {
 	padding: 9px 10px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
-	background: #171717;
+	background: var(--gray-20);
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
@@ -117,21 +117,21 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	font-size:13px;
+	font-size:var(--fs-md);
 	padding: 2px 6px;
 	border-radius: 999px;
-	background: #242424;
-	color: var(--text-muted, #8a8a8a);
+	background: var(--gray-26b);
+	color: var(--text-muted, var(--gray-63));
 }
 
 .providers-status.is-ok {
 	background: rgba(52, 211, 153, 0.15);
-	color: #6ee7b7;
+	color: var(--green-85);
 }
 
 .providers-cli-path {
-	font-size:13px;
-	color: var(--text-muted, #8a8a8a);
+	font-size:var(--fs-md);
+	color: var(--text-muted, var(--gray-63));
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -145,7 +145,7 @@
 
 .providers-label {
 	font-size:var(--ui-label);
-	color: var(--text-secondary, #a3a3a3);
+	color: var(--text-secondary, var(--gray-71));
 	white-space: nowrap;
 }
 
@@ -154,10 +154,10 @@
 	min-width: 0;
 	height: 28px;
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-	background: #171717;
-	color: var(--text-primary, #ececec);
+	background: var(--gray-20);
+	color: var(--text-primary, var(--gray-97));
 	font-size:var(--ui-label);
 }
 
@@ -171,11 +171,11 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	font-size:13px;
+	font-size:var(--fs-md);
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.05em;
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 }
 
 .providers-count {
@@ -193,9 +193,9 @@
 
 .providers-card {
 	padding: 9px 10px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
-	background: #171717;
+	background: var(--gray-20);
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
@@ -219,8 +219,8 @@
 }
 
 .providers-card-meta {
-	font-size:13px;
-	color: var(--text-muted, #8a8a8a);
+	font-size:var(--fs-md);
+	color: var(--text-muted, var(--gray-63));
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -228,21 +228,21 @@
 
 .providers-card-error {
 	font-size:var(--ui-label);
-	color: #fca5a5;
+	color: var(--red-81);
 }
 
 .providers-badge {
 	font-size:var(--ui-label);
 	padding: 2px 6px;
-	border-radius: 5px;
-	background: #232323;
+	border-radius: var(--r-xs);
+	background: var(--gray-26);
 	border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
-	color: var(--text-secondary, #b5b5b5);
+	color: var(--text-secondary, var(--gray-77));
 }
 
 .providers-badge.is-github {
 	background: rgba(59, 130, 246, 0.14);
-	color: #93c5fd;
+	color: var(--blue-81);
 }
 
 .providers-badge.is-gitlab {
@@ -252,12 +252,12 @@
 
 .providers-badge.is-bitbucket {
 	background: rgba(96, 165, 250, 0.14);
-	color: #bfdbfe;
+	color: var(--blue-88);
 }
 
 .providers-badge.is-error {
 	background: rgba(248, 113, 113, 0.14);
-	color: #fca5a5;
+	color: var(--red-81);
 }
 
 .providers-pr-list {
@@ -274,7 +274,7 @@
 	align-items: center;
 	gap: 6px;
 	font-size:var(--ui-label);
-	color: var(--text-secondary, #b5b5b5);
+	color: var(--text-secondary, var(--gray-77));
 }
 
 .providers-pr-label {
@@ -289,7 +289,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	color: #60a5fa;
+	color: var(--blue-71);
 	text-decoration: none;
 	font-size:var(--ui-label);
 }
@@ -300,10 +300,10 @@
 
 .providers-empty {
 	padding: 12px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	border: 1px dashed var(--border-strong, rgba(255, 255, 255, 0.13));
-	background: #171717;
-	color: var(--text-secondary, #a3a3a3);
+	background: var(--gray-20);
+	color: var(--text-secondary, var(--gray-71));
 	font-size:var(--ui-label);
 	text-align: center;
 	word-break: break-word;
@@ -311,8 +311,8 @@
 
 .providers-footnote {
 	margin: 2px 0 0;
-	font-size:13px;
-	color: var(--text-muted, #8a8a8a);
+	font-size:var(--fs-md);
+	color: var(--text-muted, var(--gray-63));
 	line-height: 1.4;
 }
 
@@ -336,7 +336,7 @@
 .providers-panel button:focus-visible,
 .providers-panel select:focus-visible,
 .providers-panel a:focus-visible {
-	outline: 2px solid var(--accent, #3b82f6);
+	outline: 2px solid var(--accent, var(--blue-62));
 	outline-offset: 1px;
 }
 

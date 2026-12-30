@@ -9,6 +9,18 @@ export interface Viewport {
  * Aberto para presets customizados ilimitados (ex.: "claude-opus", "codex-fast"),
  * mantendo os IDs padrão conhecidos.
  */
+import type { GitReply, GitRequest } from "./git.ts";
+import type { MobileAccessStatus, MobilePairing } from "./mobile-access.ts";
+import type {
+	AgentActivity,
+	AgentDecision,
+	AgentIntegration,
+	AgentIntegrationId,
+	AgentTurn,
+	AgentUsage,
+	TerminalMatch,
+} from "./agent-activity.ts";
+
 export type TerminalPresetId = string;
 
 export interface TerminalPreset {
@@ -330,7 +342,34 @@ export interface Partitura {
 	createdAt: string;
 }
 
+/** Comandos do usuário para o ciclo de vida dos andares. Nunca lidos do repositório. */
+export interface FloorScripts {
+	/** Ao criar um andar com pasta própria. */
+	setup?: string;
+	/** Sob demanda, em um card de terminal. */
+	run?: string;
+	/** Antes de apagar a pasta do andar. */
+	teardown?: string;
+}
+
+export type UpdateAction = "check" | "download" | "restart";
+export interface UpdateStatus {
+	message: string;
+	/** Próximo passo oferecido ao usuário. */
+	next?: UpdateAction;
+}
+
+export type TextFile = { ok: true; content: string; version: string } | { ok: false; error: string };
+export type TextFileSaved = { ok: true; version: string } | { ok: false; error: string; conflict?: boolean };
+
+export interface SavedPrompt {
+	id: string;
+	name: string;
+	text: string;
+}
+
 export interface Workspace {
+	scripts?: FloorScripts;
 	id: string;
 	spaceId: string;
 	groupName?: string;
@@ -381,6 +420,7 @@ export interface AppState {
 	roles: AgentRole[];
 	routines: Routine[];
 	partituras: Partitura[];
+	savedPrompts?: SavedPrompt[];
 }
 
 export interface PtyStartRequest {
@@ -393,12 +433,18 @@ export interface PtyStartRequest {
 	rows: number;
 	extraEnv?: Record<string, string>;
 	remote?: RemoteSpaceConfig;
+	/** Retoma um agente em repouso; sem isto ele continua em repouso. */
+	wake?: boolean;
+	/** Mantém a sessão viva ao fechar o app. Decidido pelo processo principal. */
+	persistent?: boolean;
 }
 
 export interface PtyStartResponse {
 	ok: boolean;
 	pid?: number;
 	reused?: boolean;
+	/** Nada foi aberto: o agente segue em repouso e `replay` traz a última tela. */
+	sleeping?: boolean;
 	replay?: string;
 	error?: string;
 }
@@ -411,7 +457,7 @@ export interface PtyDataEvent {
 export interface PtyStatusEvent {
 	nodeId: string;
 	workspaceId: string;
-	status: "running" | "exited" | "error";
+	status: "running" | "exited" | "error" | "sleeping";
 	pid?: number;
 	exitCode?: number;
 	error?: string;
@@ -539,9 +585,10 @@ export interface OrquestraApi {
 	backups: typeof import("../preload/backups.ts").backups;
 	preferences(value?: import("./preferences.ts").Preferences): Promise<import("./preferences.ts").Preferences>;
 	desktopInfo(action:string): Promise<string>;
+	appUpdate(action: UpdateAction): Promise<UpdateStatus>;
 	openEditor(workspaceId: string, floorId: string, editor: "code" | "antigravity"): Promise<boolean>;
 	loadState(): Promise<AppState>;
-	saveState(state: AppState): Promise<{ ok: true; revision?: number }>;
+	saveState(state: AppState): Promise<{ ok: boolean; revision?: number }>;
 	onStateChanged(cb: (state: AppState) => void): () => void;
 	pickDirectory(defaultPath?: string): Promise<string | null>;
 	pickFiles(defaultPath?: string): Promise<string[]>;
@@ -553,6 +600,11 @@ export interface OrquestraApi {
 	moveLinkedNote(id: string): Promise<{ok: boolean; error?: string; canceled?: boolean}>;
 	writeLinkedNoteFile(filePath: string, content: string): Promise<{ ok: boolean; error?: string }>;
 	gitDiff(dirPath: string): Promise<{ branch: string; status: string; diff: string }>;
+	gitRun(req: GitRequest): Promise<GitReply>;
+	readTextFile(filePath: string): Promise<TextFile>;
+	writeTextFile(filePath: string, content: string, version: string): Promise<TextFileSaved>;
+	/** Entrega uma instrução a um agente, abrindo-o se estiver parado. */
+	sendToAgent(nodeId: string, text: string): Promise<boolean>;
 	floorCreate(req: {
 		workspaceId: string;
 		name: string;
@@ -642,10 +694,35 @@ export interface OrquestraApi {
 	ptyWrite(nodeId: string, data: string): void;
 	ptyResize(nodeId: string, cols: number, rows: number): void;
 	ptyKill(nodeId: string): Promise<void>;
+	/** Encerra e deixa o card no estado "sessão encerrada". */
+	ptyStop(nodeId: string): Promise<boolean>;
 	ptyKillMany(nodeIds: string[]): Promise<number>;
 	ptyUnloadWorkspace(workspaceId: string): Promise<number>;
 	ptyListActive(): Promise<Record<string, ActivePtyInfo>>;
 	ptyListProcesses(nodeId: string): Promise<PtyProcessInfo[]>;
+	agentActivity(): Promise<AgentActivity[]>;
+	agentSeen(nodeId: string): void;
+	/** Informa o card em uso com a janela em foco. */
+	agentFocus(nodeId: string | null): void;
+	/** Responde ao pedido exibido; `false` se ele já não estiver pendente. */
+	agentDecide(requestId: string, decision: AgentDecision): Promise<boolean>;
+	/** Envia texto a um agente parado; `false` se ele não puder receber agora. */
+	agentReply(nodeId: string, text: string): Promise<boolean>;
+	mobileStatus(): Promise<MobileAccessStatus>;
+	mobileSetEnabled(enabled: boolean): Promise<MobileAccessStatus>;
+	mobilePair(): Promise<MobilePairing | null>;
+	mobileRevoke(id: string): Promise<MobileAccessStatus>;
+	agentUsage(): Promise<AgentUsage[]>;
+	agentHistory(): Promise<AgentTurn[]>;
+	agentHistoryClear(): Promise<void>;
+	/** O que o agente mudou no arquivo naquele pedido; `null` se não houver registro. */
+	agentHistoryDiff(turnId: string, file: string): Promise<string | null>;
+	/** Minutos parado até um agente entrar em repouso; 0 desliga. */
+	agentSleepAfter(minutes: number): void;
+	agentIntegrations(): Promise<AgentIntegration[]>;
+	agentIntegrationSet(id: AgentIntegrationId, enabled: boolean): Promise<AgentIntegration>;
+	onAgentActivity(cb: (items: AgentActivity[]) => void): () => void;
+	searchTerminals(query: string): Promise<TerminalMatch[]>;
 	onPtyData(cb: (ev: PtyDataEvent) => void): () => void;
 	onPtyStatus(cb: (ev: PtyStatusEvent) => void): () => void;
 }
@@ -658,6 +735,15 @@ export interface MemoryLinuxAppItem {
 	pids: number;
 }
 
+export interface MemoryTerminalItem {
+	nodeId: string;
+	name: string;
+	memoryMb: number;
+	pids: number;
+	/** Trabalhando, à espera de resposta ou com um processo que não se sabe se terminou. */
+	busy: boolean;
+}
+
 export interface MemorySnapshot {
 	systemTotalMb: number;
 	systemAvailableMb: number;
@@ -666,6 +752,9 @@ export interface MemorySnapshot {
 	electronProcesses: number;
 	linuxAppsMb: number;
 	linuxApps: MemoryLinuxAppItem[];
+	/** Terminais com tudo o que roda neles, do maior para o menor. */
+	terminals: MemoryTerminalItem[];
+	terminalsMb: number;
 	activePtys: number;
 	exitedReplays: number;
 	exitedReplayMb: number;
@@ -675,13 +764,18 @@ export interface MemorySnapshot {
 }
 
 export interface MemoryReclaimOptions {
+	/** Descarrega andares fora de uso. Andares com terminal ocupado são sempre preservados. */
 	unloadInactive?: boolean;
+	/** Restringe `unloadInactive` a estes andares, no formato `workspaceId:floorId`. */
+	floorKeys?: string[];
 	clearCaches?: boolean;
 	clearReplays?: boolean;
 }
 
 export interface MemoryReclaimResult {
 	ok: boolean;
+	/** Terminais mantidos porque há trabalho em andamento no andar. */
+	keptBusyPtys: number;
 	unloadedPtys: number;
 	stoppedLinuxApps: number;
 	unloadedPortals: number;

@@ -12,12 +12,14 @@ import {
 	Paperclip,
 	Pencil,
 	RotateCw,
+	Search,
 	Sparkles,
 	Square,
 	Terminal as TerminalIcon,
 	Unlock,
 } from "lucide-react";
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { AGENT_STATE_LABELS, type AgentState } from "../../../../shared/agent-activity.ts";
 import type { AgentRole, PtyProcessInfo, TerminalNode } from "../../../../shared/types.ts";
 import type { TerminalSessionStatus } from "../../features/terminals/model/ITerminalDataSource.ts";
 import { positionHeaderPopover } from "./terminal-helpers.ts";
@@ -26,7 +28,7 @@ export interface TerminalHeaderProps {
 	node: TerminalNode;
 	availableRoles: readonly AgentRole[];
 	sessionStatus: TerminalSessionStatus;
-	busy: boolean;
+	agentState: AgentState | null;
 	autoScrollLocked: boolean;
 	effectiveCwd: string;
 	renameSignal: number;
@@ -36,6 +38,7 @@ export interface TerminalHeaderProps {
 	onToggleAutoScrollLock: () => void;
 	onRestart: () => Promise<void>;
 	onClearTerminal: () => void;
+	onSearch: () => void;
 	onAttach: (pickFolder: boolean) => Promise<void>;
 	onKillSession: () => Promise<void>;
 	onListProcesses: () => Promise<PtyProcessInfo[]>;
@@ -47,7 +50,7 @@ export function TerminalHeader({
 	node,
 	availableRoles,
 	sessionStatus,
-	busy,
+	agentState,
 	autoScrollLocked,
 	effectiveCwd,
 	renameSignal,
@@ -57,6 +60,7 @@ export function TerminalHeader({
 	onToggleAutoScrollLock,
 	onRestart,
 	onClearTerminal,
+	onSearch,
 	onAttach,
 	onKillSession,
 	onListProcesses,
@@ -315,10 +319,10 @@ export function TerminalHeader({
 			{sessionStatus.kind === "running" && (
 				<span
 					className="pty-activity"
-					data-busy={busy}
-					title="Atividade estimada pela saída do terminal nos últimos 2,5 segundos"
+					data-state={agentState ?? "idle"}
+					title="Veja todos na Central de agentes, na barra lateral"
 				>
-					{busy ? "Em atividade" : "Aguardando"}
+					{AGENT_STATE_LABELS[agentState ?? "idle"]}
 				</span>
 			)}
 			<div className="terminal-header-actions" onPointerDown={(e) => e.stopPropagation()}>
@@ -348,7 +352,7 @@ export function TerminalHeader({
 					aria-pressed={Boolean(node.maestro)}
 					title={
 						node.maestro
-							? "Modo Maestro ATIVO (autorizado a recrutar, gerenciar floors e times)"
+							? "Modo Maestro ATIVO (autorizado a recrutar, gerenciar andares e times)"
 							: "Ativar modo Maestro neste terminal"
 					}
 					aria-label="Alternar modo Maestro"
@@ -594,6 +598,19 @@ export function TerminalHeader({
 							>
 								<Eraser size={13} />
 								<span>Limpar tela</span>
+							</button>
+							<button
+								type="button"
+								className="terminal-menu-item"
+								role="menuitem"
+								disabled={node.chatMode}
+								onClick={() => {
+									closeActionsMenu(false);
+									onSearch();
+								}}
+							>
+								<Search size={13} />
+								<span>Buscar no terminal</span>
 							</button>
 
 							<div className="terminal-menu-divider" role="separator" />

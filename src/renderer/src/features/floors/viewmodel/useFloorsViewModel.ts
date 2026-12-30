@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import type { Floor, Workspace } from "../../../../../shared/types.ts";
+import type { Floor, FloorScripts, Workspace } from "../../../../../shared/types.ts";
 import { InfrastructureError } from "../../../shared/errors/domain-errors.ts";
 import { plural } from "../../../shared/ui-format.ts";
 import type {
@@ -7,6 +7,7 @@ import type {
 	DeleteFloorInput,
 	IFloorUseCases,
 	LandFloorInput,
+	OpenFloorPrInput,
 	UpdateFloorStatusInput,
 } from "../usecase/IFloorUseCases.ts";
 
@@ -33,6 +34,13 @@ const unconfiguredFloorUseCases: IFloorUseCases = {
 		throw new InfrastructureError(
 			"FloorUseCases não configurado. Injete via parâmetro ou registre no container DI.",
 		);
+	},
+	setScripts: (workspace) => workspace,
+	runFloor: () => {
+		throw new InfrastructureError("FloorUseCases não configurado.");
+	},
+	openPr: async () => {
+		throw new InfrastructureError("FloorUseCases não configurado.");
 	},
 	loadFloor: () => {
 		throw new InfrastructureError(
@@ -78,6 +86,9 @@ export interface FloorsViewModel {
 	readonly loadFloor: (floorId: string) => void;
 	readonly switchFloor: (floorId: string) => void;
 	readonly updateFloorStatus: (input: UpdateFloorStatusInput) => void;
+	readonly setScripts: (scripts: FloorScripts) => void;
+	readonly runFloor: (floorId: string) => string | null;
+	readonly openPr: (input: OpenFloorPrInput) => Promise<boolean>;
 	readonly clearFeedback: () => void;
 }
 
@@ -109,10 +120,10 @@ export function useFloorsViewModel(
 			try {
 				const { workspace: nextWorkspace, floor } = await useCases.createFloor(workspace, input);
 				onWorkspaceChange(nextWorkspace);
-				setNotice(`Floor "${floor.name}" criado.`);
+				setNotice(`Andar "${floor.name}" criado.`);
 				return floor;
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Não foi possível criar o floor.");
+				setError(err instanceof Error ? err.message : "Não foi possível criar o andar.");
 				return null;
 			} finally {
 				setCreating(false);
@@ -132,7 +143,7 @@ export function useFloorsViewModel(
 				setNotice(message);
 				return true;
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Não foi possível integrar o floor.");
+				setError(err instanceof Error ? err.message : "Não foi possível integrar o andar.");
 				return false;
 			} finally {
 				setBusyFloorId(null);
@@ -149,10 +160,10 @@ export function useFloorsViewModel(
 			try {
 				const nextWorkspace = await useCases.deleteFloor(workspace, input);
 				onWorkspaceChange(nextWorkspace);
-				setNotice("Floor removido do workspace.");
+				setNotice("Andar removido do workspace.");
 				return true;
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Não foi possível excluir o floor.");
+				setError(err instanceof Error ? err.message : "Não foi possível excluir o andar.");
 				return false;
 			} finally {
 				setBusyFloorId(null);
@@ -174,12 +185,12 @@ export function useFloorsViewModel(
 				onWorkspaceChange(nextWorkspace);
 				setNotice(
 					killedCount > 0
-						? `Floor descarregado (${plural(killedCount, "processo encerrado", "processos encerrados")}).`
-						: "Floor descarregado para economizar memória.",
+						? `Andar descarregado (${plural(killedCount, "processo encerrado", "processos encerrados")}).`
+						: "Andar descarregado para economizar memória.",
 				);
 				return true;
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Não foi possível descarregar o floor.");
+				setError(err instanceof Error ? err.message : "Não foi possível descarregar o andar.");
 				return false;
 			} finally {
 				setBusyFloorId(null);
@@ -195,9 +206,9 @@ export function useFloorsViewModel(
 			try {
 				const nextWorkspace = useCases.loadFloor(workspace, floorId);
 				onWorkspaceChange(nextWorkspace);
-				setNotice("Floor reativado.");
+				setNotice("Andar reativado.");
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Não foi possível reativar o floor.");
+				setError(err instanceof Error ? err.message : "Não foi possível reativar o andar.");
 			}
 		},
 		[onWorkspaceChange, useCases, workspace],
@@ -212,7 +223,7 @@ export function useFloorsViewModel(
 					onWorkspaceChange(nextWorkspace);
 				}
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Não foi possível alternar o floor.");
+				setError(err instanceof Error ? err.message : "Não foi possível alternar o andar.");
 			}
 		},
 		[onWorkspaceChange, useCases, workspace],
@@ -231,7 +242,54 @@ export function useFloorsViewModel(
 		[onWorkspaceChange, useCases, workspace],
 	);
 
+	const setScripts = useCallback(
+		(scripts: FloorScripts) => {
+			setError(null);
+			onWorkspaceChange(useCases.setScripts(workspace, scripts));
+			setNotice("Automação salva.");
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
+	const runFloor = useCallback(
+		(floorId: string): string | null => {
+			setError(null);
+			try {
+				const { workspace: nextWorkspace, nodeId } = useCases.runFloor(workspace, floorId);
+				onWorkspaceChange(nextWorkspace);
+				return nodeId;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível executar.");
+				return null;
+			}
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
+	const openPr = useCallback(
+		async (input: OpenFloorPrInput): Promise<boolean> => {
+			setBusyFloorId(input.floorId);
+			setError(null);
+			setNotice(null);
+			try {
+				const { workspace: nextWorkspace, message } = await useCases.openPr(workspace, input);
+				onWorkspaceChange(nextWorkspace);
+				setNotice(message);
+				return true;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível abrir o PR.");
+				return false;
+			} finally {
+				setBusyFloorId(null);
+			}
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
 	return {
+		setScripts,
+		runFloor,
+		openPr,
 		floors,
 		activeFloor,
 		busyFloorId,

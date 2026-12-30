@@ -201,8 +201,8 @@ export function CanvasBandsLayer({
 							<button
 								type="button"
 								className="card-mini-btn"
-								title="Dissolver esquadrão (mantém agentes ativos)"
-								aria-label={`Dissolver esquadrão ${band.name}`}
+								title="Desfazer grupo (mantém agentes ativos)"
+								aria-label={`Desfazer grupo ${band.name}`}
 								onClick={() => onDissolveBand(band.id)}
 							>
 								<X size={12} aria-hidden="true" />
@@ -354,7 +354,7 @@ export function CanvasEmptyState({
 				</h2>
 				<p>
 					Adicione um agente de IA, terminal, nota Markdown, árvore de arquivos ou portal web
-					diretamente neste floor.
+					diretamente neste andar.
 				</p>
 				<div className="empty-actions">
 					<button

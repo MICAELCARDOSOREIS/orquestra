@@ -33,7 +33,7 @@ async function run() {
 	try {
 		app = await _electron.launch({
 			executablePath: path.resolve("node_modules/electron/dist/electron"),
-			args: [".", "--ozone-platform-hint=auto", "--user-data-dir=" + tmp],
+			args: [".", "--user-data-dir=" + tmp],
 			env: { ...process.env, HOME: tmp },
 			timeout: 15000,
 		});
@@ -104,7 +104,8 @@ async function run() {
 		await snap("fontes");
 		await p.keyboard.press("Escape");
 		console.log("Fontes, paleta, Markdown e edição OK");
-		await button("Partituras");
+		await button("Opções do canvas");
+		await p.getByRole("menuitem",{name:"Partituras",exact:true}).click();
 		await text("Salvar canvas atual");
 		await p.locator("#partitura-name-input").fill("Revisão local");
 		await text("Salvar partitura");

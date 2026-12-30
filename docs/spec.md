@@ -67,6 +67,24 @@ Referências do Obsidian Mind em `work/active/Orquestra.md` e na verificação a
 
 As partituras são transferidas em JSON do Orquestra sem comandos, sessões, URLs de portais ou conteúdo das notas. Importar não equivale a aplicar. Rotinas registram os últimos 100 disparos por rotina, com limpeza separada dos dados de agendamento. Registros antigos podem conter apenas a última execução.
 
+### Auditoria da v0.4.2: confiabilidade, fluidez e central de agentes — 30/12/2026
+
+- **Gravação sem perda:** edições locais e mudanças do processo principal são mescladas em três vias (`src/shared/state-merge.ts`), e o encerramento espera a fila de gravação.
+- **Hibernação segura:** liberar RAM não encerra terminais trabalhando ou à espera de resposta.
+- **Câmera fora do React:** durante o gesto, pan e zoom escrevem direto no DOM (`useLiveCamera.ts`); o estado é gravado no fim.
+- **Central de agentes:** estado por hooks do Claude Code, por `orquestra status` ou estimado pela saída, nessa ordem de confiança (`src/shared/agent-activity.ts`).
+- **Resposta pela Central:** o hook `PermissionRequest` espera a decisão no socket (`src/main/agent-requests.ts`). A decisão entra só por IPC da interface e vale para o pedido exato exibido. Sem resposta, o hook sai em silêncio e a pergunta do agente continua no terminal. Pedidos com mais de 8.000 caracteres só podem ser negados pela Central.
+- **Codex:** esconde a pergunta dele enquanto o hook roda; por isso a espera é de 10 minutos e termina assim que o card é selecionado.
+- **Integrações opcionais:** `hooks.json` do Codex e plugin de terminal do OpenCode, gravados só quando o usuário ativa, sem alterar o que já existe (`src/main/agent-integrations.ts`).
+- **Histórico por agente:** `agent-history.json` (0600) nos dados do app, com até 200 pedidos. Arquivos alterados por comandos não são detectados. O conteúdo alterado vem do aviso da própria ferramenta (`agent-changes.ts`), não do Git: mostra o que mudou naquele pedido, mesmo fora de repositório. Limites: 20 mil caracteres por arquivo e 2 milhões no total, descartando primeiro os pedidos antigos.
+- **Repouso de agentes:** `AgentHub.sleepIdle` encerra quem está parado além do limite (padrão 60 min) e `resumeCommand` (`agent-resume.ts`) reabre com `claude --resume`, `codex resume` ou `opencode --session`. O id da sessão vem dos hooks. Na dúvida, o agente fica acordado; comandos com pedido embutido ou sessão própria nunca são retomados.
+- **Retomada que falha:** se o agente sai com erro em até 20 s, o card esquece a sessão e o próximo início é do zero.
+- **Planos:** `ExitPlanMode` aparece na Central com aprovar ou pedir mudanças; o texto do usuário volta ao agente como motivo da recusa.
+- **Memória por PSS:** cada página compartilhada é contada uma vez; os processos dos terminais entram no total.
+- **Desfazer geral:** histórico por andar que reverte só edições locais e nunca encerra terminais (`workspace-history.ts`).
+- **Escala visual única:** cores, fontes e raios em `src/renderer/src/tokens.css`; vocabulário da interface: card, andar, campo de mensagem e grupo.
+- **Electron 45**, em `dependencies`, porque o pacote portável instala com `--omit=dev`.
+
 ### Portal de Apps Linux embutidos, CLI e higiene modular — 29/12/2026
 
 - **Sessão isolada:** apps gráficos Linux rodam dentro de `labwc` headless + `wayvnc` em socket Unix privado (`0700`, sem porta TCP de VNC) + ponte WebSocket RFC 6455 efêmera em `127.0.0.1` + `@novnc/novnc`. Preserva áudio do host, clipboard bidirecional, auto-maximização para apps lentos (CEF/Wayland), layout de teclado `br` quando em `pt_BR`, coleta limitada de `stderr` e encerramento automático em *unload*, *land*/*delete* de floor e `before-quit`.
@@ -75,3 +93,61 @@ As partituras são transferidas em JSON do Orquestra sem comandos, sessões, URL
 - **Modo Foco e navegação:** tela cheia no palco com barra superior de `44px`, alternância `Ctrl+Tab`/`Ctrl+Shift+Tab`/`Alt+Setas` mesmo com foco no terminal, composer acoplado em largura total com toggle no rodapé (`Ctrl+Shift+P`).
 - **Limite arquitetural de tamanho:** `scripts/check-architecture.mjs` impõe teto máximo de **1500 linhas** para todos os arquivos `.ts`, `.tsx`, `.mjs`, `.js` e `.css` em `src/` e `bin/` (executado automaticamente em `npm run check`).
 - **Regressão de UI:** suíte Playwright versionada em `scripts/test-ui.cjs` (`npm run test:ui`) cobrindo inicialização limpa, Modo Foco, navegação enquanto digita, composer acoplado + toggle, Portal Linux real (`zenity`, com *skip* gracioso se faltar `labwc`/`wayvnc`) e `orquestra app check` via socket real.
+
+### Sessões persistentes — 30/12/2026
+
+Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: `work/active/Orquestra.md`.
+
+- Preferência `persist`, desligada por padrão. Sem `tmux`, o terminal comum continua sendo usado.
+- Ao abrir, o app reconecta todas as sessões vivas de cards existentes; a Central volta com o estado real.
+- Encerrar o card, liberar RAM e repouso encerram a sessão. Só fechar o app preserva.
+- Espaços do tipo tmux local também sobrevivem ao fechamento.
+- Verificação: `test/persistent-sessions.test.ts` e `scripts/ui-persistencia.cjs`.
+
+### Revisão no canvas — 30/12/2026
+
+- Contrato em `src/shared/git.ts`; operações em `src/main/git-actions.ts`, sempre `execFile`, caminhos literais e pasta dentro das raízes autorizadas.
+- O commit usa `--only`: o que estava preparado e não foi marcado fica de fora. A atualização é só `--ff-only`.
+- O PR nunca sai da própria branch de destino e envia a branch antes.
+- Pedido ao agente: colagem protegida, sem caracteres de controle, e só para cards de agente. Em um shell comum o texto viraria comando.
+- Enquanto há linhas escolhidas o trecho não se atualiza, para não citar a linha errada.
+- Verificação: `test/git-actions.test.ts` e `scripts/ui-revisao.cjs`. O PR real em GitHub/GitLab não foi exercitado, só simulado.
+
+### Automação dos andares e prompts salvos — 30/12/2026
+
+- `Workspace.scripts` (`setup`, `run`, `teardown`) e `AppState.savedPrompts` ficam no estado do aplicativo. Os scripts não são lidos do repositório: clonar um projeto não pode executar código.
+- `setup` roda em segundo plano (limite de 15 min) e informa o resultado no status do andar; `teardown` roda por até 1 min, só quando a remoção já é certa, e sua falha não prende o andar. Ao estourar o tempo, o grupo de processos é encerrado.
+- Andares só visuais usam a pasta do Térreo e, por isso, não executam `setup` nem `teardown`.
+- Valem para andares criados pela interface e pela CLI. `run` abre ou reaproveita um card de terminal.
+- `$` só abre a lista no começo de uma palavra e insere o texto literalmente.
+- Verificação: `test/floor-scripts.test.ts` e `scripts/ui-andares.cjs`.
+
+### Uso das contas — 30/12/2026
+
+- Só dados que os agentes já produzem na máquina; nenhuma credencial é lida e nada é consultado na rede.
+- Claude Code: `rate_limits` chega apenas ao comando de `statusLine`. O arquivo somado por `--settings` define um que grava o JSON por conta em `agent-usage/` (permissão 600) e repassa a entrada ao `statusLine` do usuário. Um `statusLine` definido só no projeto deixa de aparecer nos cards.
+- Codex: última cota válida nos registros de sessão mais recentes. É um formato interno dele, sem garantia de estabilidade; se mudar, o medidor some.
+- Janelas vencidas são descartadas, para não mostrar um número velho como atual.
+- Verificação: `test/agent-usage.test.ts` e `scripts/ui-uso.cjs`. O `statusLine` por `--settings` foi confirmado no Claude Code 2.1.358; a leitura de uma cota real do Claude não foi, por exigir uma resposta paga.
+
+### Central no celular — 30/12/2026
+
+- Decisão e limites no ADR 0004; servidor em `src/main/mobile-access.ts` e página em `src/main/mobile-page.ts`.
+- `ORQUESTRA_MOBILE_LOOPBACK=1` troca o endereço por `127.0.0.1` para os testes; nenhuma variável abre para outra rede.
+- Verificação: `test/mobile-access.test.ts` e `scripts/ui-celular.cjs`. Um celular físico pelo Tailscale não foi testado.
+
+## Terminal, diagramas e editor de arquivos
+
+- As preferências (`terminal-prefs.ts`) ficam no `localStorage` deste computador e valem para todos os cards sem recriar a sessão.
+- O WebGL é opcional e só entra no card selecionado, com zoom em 100%. O Chromium limita os contextos por página, e o canvas ampliaria a imagem pronta. Se o contexto se perde, o xterm volta ao modo normal.
+- O Mermaid é carregado no primeiro diagrama, com `securityLevel: "strict"`. Se a sintaxe for inválida, o texto original permanece.
+- O editor lê e grava só dentro das raízes permitidas (`text-files.ts`). A gravação confere o hash lido ao abrir e recusa se o arquivo mudou. O rascunho sobrevive à troca de andar, mas não ao fechamento do app.
+- A pré-condição das rotinas separa `&&` fora de aspas e roda cada passo com `execFile`, sem shell. Para no primeiro que falhar.
+
+## Pacotes e atualização
+
+- O AppImage e o `.deb` são gerados pelo `electron-builder`. O AppImage usa o runtime estático e dispensa a `libfuse2`.
+- A CLI do app instalado roda com o Node do próprio Electron, por um lançador em `<perfil>/bin/orquestra`. O caminho é estável, embora o AppImage seja montado em uma pasta nova a cada abertura; assim as sessões persistentes continuam achando a CLI.
+- `dropBundlePaths` tira as pastas do AppImage do ambiente antes de abrir qualquer terminal.
+- `updates.ts` nunca baixa sozinho e instala no evento `quit`, depois da gravação do estado. `quitAndInstall` não é usado porque abriria a versão nova com a antiga ainda gravando.
+- A integridade do pacote depende do HTTPS do GitHub e do SHA-512 em `latest-linux.yml`. Não há assinatura própria.

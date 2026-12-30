@@ -17,11 +17,13 @@ import { promisify } from "node:util";
 const execFile = promisify(execFileCb);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
-const electronBin = path.join(repoRoot, "node_modules", "electron", "dist", "electron");
-const cliPath = path.join(repoRoot, "bin", "orquestra-cli.mjs");
+// `ORQUESTRA_APP=<executável>` testa um pacote pronto no lugar do código compilado.
+const packaged = process.env.ORQUESTRA_APP;
+const electronBin = packaged ?? path.join(repoRoot, "node_modules", "electron", "dist", "electron");
 const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
 
 const tmpUserData = await fs.mkdtemp(path.join(os.tmpdir(), "orq-e2e-"));
+const cliPath = packaged ? path.join(tmpUserData, "bin", "orquestra") : path.join(repoRoot, "bin", "orquestra-cli.mjs");
 const stderrLines = [];
 const existingSockets = new Set(
 	(await fs.readdir(runtimeDir).catch(() => [])).filter((f) => /^orquestra-\d+\.sock$/.test(f)),
@@ -29,7 +31,7 @@ const existingSockets = new Set(
 
 const child = spawn(
 	electronBin,
-	[".", "--ozone-platform-hint=auto", `--user-data-dir=${tmpUserData}`],
+	[...(packaged ? [] : ["."]), `--user-data-dir=${tmpUserData}`],
 	{
 		cwd: repoRoot,
 		stdio: ["ignore", "pipe", "pipe"],

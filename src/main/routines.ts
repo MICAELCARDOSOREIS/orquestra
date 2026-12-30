@@ -251,7 +251,50 @@ export function parseCommandArgs(commandLine: string): string[] {
 	return args;
 }
 
+/**
+ * Separa os passos ligados por `&&` fora de aspas. Continua sem shell: pipes, redirecionamentos e
+ * substituições chegam ao programa como texto comum.
+ */
+export function splitCommandSteps(commandLine: string): string[] {
+	const steps: string[] = [];
+	let quote = "";
+	let start = 0;
+	for (let i = 0; i < commandLine.length; i++) {
+		const ch = commandLine[i]!;
+		if (ch === "\\" && quote !== "'") i++;
+		else if (quote) {
+			if (ch === quote) quote = "";
+		} else if (ch === "'" || ch === '"') quote = ch;
+		else if (ch === "&" && commandLine[i + 1] === "&") {
+			steps.push(commandLine.slice(start, i).trim());
+			start = i + 2;
+			i++;
+		}
+	}
+	steps.push(commandLine.slice(start).trim());
+	return steps;
+}
+
+/** Roda os passos em ordem e para no primeiro que falhar. */
 export async function defaultExecPreRun(
+	preRun: string,
+	cwd: string,
+	extraEnv?: Record<string, string>,
+): Promise<PreRunResult> {
+	const steps = splitCommandSteps(preRun);
+	if (steps.length > 1 && steps.includes("")) {
+		return { ok: false, output: "", exitCode: 1, error: "Falta um comando antes ou depois de &&." };
+	}
+	const outputs: string[] = [];
+	for (const step of steps) {
+		const res = await execStep(step, cwd, extraEnv);
+		if (res.output) outputs.push(res.output);
+		if (!res.ok) return { ...res, output: outputs.join("\n") };
+	}
+	return { ok: true, output: outputs.join("\n"), exitCode: 0 };
+}
+
+async function execStep(
 	preRun: string,
 	cwd: string,
 	extraEnv?: Record<string, string>,

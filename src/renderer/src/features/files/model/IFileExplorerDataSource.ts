@@ -1,4 +1,5 @@
-import type { DirEntry } from "../../../../../shared/types.ts";
+import type { GitReply, GitRequest } from "../../../../../shared/git.ts";
+import type { DirEntry, TextFile, TextFileSaved } from "../../../../../shared/types.ts";
 
 export interface FileSnippetResult {
 	readonly content: string;
@@ -21,8 +22,12 @@ export type FileExplorerTab = "files" | "diff";
 export interface IFileExplorerDataSource {
 	listDir(dirPath: string): Promise<DirEntry[]>;
 	readFileSnippet(filePath: string): Promise<FileSnippetResult>;
+	readText(filePath: string): Promise<TextFile>;
+	writeText(filePath: string, content: string, version: string): Promise<TextFileSaved>;
 	writeLinkedNoteFile(filePath: string, content: string): Promise<WriteLinkedNoteResult>;
 	gitDiff(dirPath: string): Promise<GitDiffResult>;
+	git(req: GitRequest): Promise<GitReply>;
+	sendToAgent(nodeId: string, text: string): Promise<boolean>;
 }
 
 export type DiffLineKind = "add" | "del" | "hunk" | "meta" | "context";

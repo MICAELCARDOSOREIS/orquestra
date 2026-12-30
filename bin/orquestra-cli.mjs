@@ -143,6 +143,9 @@ function buildRequest(positionals, flags) {
 			};
 		}
 
+		case "status":
+			return { action: "status", params: { state: sub } };
+
 		case "notify": {
 			const message = [sub, ...rest].filter(Boolean).join(" ");
 			return {
@@ -1124,18 +1127,21 @@ function resolveSocketTimeoutMs(req) {
 	return 65_000;
 }
 
-function sendRequest(socketPath, payload) {
-	const timeoutMs = resolveSocketTimeoutMs(payload);
+/** `timeoutMs` nulo espera sem limite, até o servidor responder ou fechar a conexão. */
+function sendRequest(socketPath, payload, timeoutMs = resolveSocketTimeoutMs(payload)) {
 	return new Promise((resolve, reject) => {
 		const socket = net.createConnection(socketPath);
 		let buffer = "";
 		socket.setEncoding("utf8");
 
-		const timer = setTimeout(() => {
-			socket.destroy();
-			reject(new Error("Tempo esgotado aguardando resposta do Orquestra."));
-		}, timeoutMs);
-		timer.unref();
+		const timer =
+			timeoutMs === null
+				? undefined
+				: setTimeout(() => {
+						socket.destroy();
+						reject(new Error("Tempo esgotado aguardando resposta do Orquestra."));
+					}, timeoutMs);
+		timer?.unref();
 
 		socket.on("connect", () => {
 			socket.write(`${JSON.stringify(payload)}\n`);
@@ -1160,10 +1166,72 @@ function sendRequest(socketPath, payload) {
 			clearTimeout(timer);
 			reject(err);
 		});
+		socket.on("close", () => reject(new Error("O Orquestra encerrou a conexão.")));
 	});
 }
 
+/**
+ * Uso interno, chamado pelos hooks dos agentes: repassa o aviso e, em pedidos de permissão,
+ * espera a decisão do usuário. Qualquer falha termina em silêncio e o agente segue normalmente.
+ */
+async function runHook(agent) {
+	const { ORQUESTRA_SOCKET: socketPath, ORQUESTRA_NODE_ID, ORQUESTRA_TOKEN } = process.env;
+	if (!socketPath || !ORQUESTRA_NODE_ID) return;
+	try {
+		const event = JSON.parse(await readStdinUtf8());
+		const res = await sendRequest(
+			socketPath,
+			{
+				action: "hook",
+				params: { agent, event: compactHookEvent(event) },
+				callerNodeId: ORQUESTRA_NODE_ID,
+				token: ORQUESTRA_TOKEN,
+			},
+			event.hook_event_name === "PermissionRequest" ? null : 8_000,
+		);
+		const output = res.ok ? res.data?.output : null;
+		if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
+	} catch {
+		// O agente não pode falhar por causa do Orquestra.
+	}
+}
+
+/** Resultado das ferramentas pode ser enorme: só segue o que o histórico usa. */
+function compactHookEvent(event) {
+	if (event.hook_event_name !== "PostToolUse") return event;
+	const { command, file_path, notebook_path, old_string, new_string, new_source, content } =
+		event.tool_input ?? {};
+	const { bashEditDiff, structuredPatch } = event.tool_response ?? {};
+	const hunks = Array.isArray(structuredPatch) ? structuredPatch.slice(0, 200) : [];
+	const clip = (text) => (typeof text === "string" ? text.slice(0, 20_000) : undefined);
+	// Com o patch pronto, o texto completo do arquivo não acrescenta nada.
+	const text = hunks.length
+		? {}
+		: {
+				old_string: clip(old_string),
+				new_string: clip(new_string),
+				new_source: clip(new_source),
+				content: clip(content),
+			};
+	return {
+		hook_event_name: event.hook_event_name,
+		cwd: event.cwd,
+		prompt_id: event.prompt_id,
+		turn_id: event.turn_id,
+		tool_name: event.tool_name,
+		tool_input:
+			command || file_path || notebook_path
+				? { command, file_path, notebook_path, ...text }
+				: event.tool_input,
+		tool_response: {
+			...(hunks.length ? { structuredPatch: hunks } : {}),
+			...(bashEditDiff ? { bashEditDiff: { changedFiles: bashEditDiff.changedFiles } } : {}),
+		},
+	};
+}
+
 async function main() {
+	if (process.argv[2] === "hook") return runHook(process.argv[3]);
 	const { positionals, flags } = parseArgv(process.argv.slice(2));
 	if (flags.help || positionals.length === 0 || positionals[0] === "help") {
 		const topic =

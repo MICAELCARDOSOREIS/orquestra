@@ -67,7 +67,7 @@ async function run() {
 	try {
 		app = await _electron.launch({
 			executablePath: path.resolve("node_modules/electron/dist/electron"),
-			args: [".", "--ozone-platform-hint=auto", `--user-data-dir=${tmp}`],
+			args: [".", `--user-data-dir=${tmp}`],
 			env: { ...process.env, HOME: tmp },
 			timeout: 15000,
 		});
@@ -125,8 +125,8 @@ async function run() {
 		await p.locator(".note-card").first().waitFor({ state: "visible" });
 		assert.equal(await p.locator(".terminal-card").first().isVisible(), false);
 
-		// Botão Cartão anterior volta para .terminal-card
-		await p.locator('.focus-switcher button[aria-label="Cartão anterior"]').first().click();
+		// Botão Card anterior volta para .terminal-card
+		await p.locator('.focus-switcher button[aria-label="Card anterior"]').first().click();
 		await p.locator(".terminal-card").first().waitFor({ state: "visible" });
 		assert.equal(await p.locator(".note-card").first().isVisible(), false);
 		console.log("2. Modo Foco + Navegação enquanto escreve OK");

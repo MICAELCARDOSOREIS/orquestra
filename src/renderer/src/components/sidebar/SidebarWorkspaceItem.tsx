@@ -15,6 +15,7 @@ import { FLOOR_DOT } from "./sidebar-helpers.ts";
 interface SidebarWorkspaceItemProps {
 	ws: Workspace;
 	livePtysCount: number;
+	waitingCount: number;
 	isActive: boolean;
 	isRenaming: boolean;
 	renameDraft: string;
@@ -44,6 +45,7 @@ interface SidebarWorkspaceItemProps {
 export function SidebarWorkspaceItem({
 	ws,
 	livePtysCount: live,
+	waitingCount,
 	isActive,
 	isRenaming,
 	renameDraft,
@@ -158,7 +160,7 @@ export function SidebarWorkspaceItem({
 							<button
 								type="button"
 								className="workspace-name"
-								title={ws.rootDir}
+								title={`${ws.name}\n${ws.rootDir}`}
 								aria-current={isActive ? "true" : undefined}
 							>
 								{ws.name}
@@ -180,13 +182,25 @@ export function SidebarWorkspaceItem({
 							aria-label="Fixado"
 						/>
 					)}
-					<span
-						className={`workspace-count ${live > 0 ? "is-live" : ""}`}
-						title={`${plural(live, "ativo", "ativos")} de ${plural(termCount, "terminal", "terminais")}`}
-					>
-						<Terminal size={11} aria-hidden="true" />
-						{live > 0 ? live : termCount}
-					</span>
+					{waitingCount > 0 && (
+						<span
+							className="workspace-attention"
+							title={`${plural(waitingCount, "agente precisa", "agentes precisam")} de você`}
+						>
+							<span className="agent-dot" data-state="waiting" aria-hidden="true" />
+							{waitingCount}
+							<span className="orq-sr-only">à espera de você</span>
+						</span>
+					)}
+					{live > 0 && waitingCount === 0 && (
+						<span
+							className="workspace-count is-live"
+							title={`${plural(live, "ativo", "ativos")} de ${plural(termCount, "terminal", "terminais")}`}
+						>
+							<Terminal size={11} aria-hidden="true" />
+							{live}
+						</span>
+					)}
 					<button
 						type="button"
 						className="workspace-more-btn"

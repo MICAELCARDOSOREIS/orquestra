@@ -26,8 +26,10 @@ import {
 	handleAsk,
 	handleCheck,
 	handleDebug,
+	handleHook,
 	handleList,
 	handleNotify,
+	handleStatus,
 	handleRecall,
 	handleSay,
 } from "./ipc/handlers-terminal.ts";
@@ -206,6 +208,23 @@ export class IpcSocketServer {
 
 		// Requisições longas (ask síncrono e automação de portal) rodam fora da fila global
 		// para evitar deadlock quando o agente alvo chama orquestra list/note/say/ask.
+		if (baseAction === "hook") {
+			// O pedido vale enquanto o hook do agente estiver esperando por ele.
+			const abort = new AbortController();
+			const onClose = () => abort.abort();
+			socket.once("close", onClose);
+			void this.dispatch(req, abort.signal)
+				.catch((err) => ({
+					id: req.id,
+					ok: false,
+					error: err instanceof Error ? err.message : String(err),
+				}))
+				.then((response) => {
+					socket.off("close", onClose);
+					this.#writeResponse(socket, response);
+				});
+			return;
+		}
 		if (isLongRunning) {
 			void this.dispatch(req)
 				.then((response) => this.#writeResponse(socket, response))
@@ -268,7 +287,7 @@ export class IpcSocketServer {
 		return null;
 	}
 
-	async dispatch(req: IpcRequest): Promise<IpcResponse> {
+	async dispatch(req: IpcRequest, signal?: AbortSignal): Promise<IpcResponse> {
 		const id = req.id;
 		const params = req.params ?? {};
 		const callerNodeId = asString(req.callerNodeId);
@@ -311,6 +330,10 @@ export class IpcSocketServer {
 					return await handleSay(ctx, id, params, callerNodeId);
 				case "recall":
 					return await handleRecall(ctx, id, subaction, params, callerNodeId);
+				case "status":
+					return handleStatus(ctx, id, params, callerNodeId);
+				case "hook":
+					return await handleHook(ctx, id, params, callerNodeId, signal);
 				case "notify":
 					return await handleNotify(ctx, id, params);
 				case "recruit":

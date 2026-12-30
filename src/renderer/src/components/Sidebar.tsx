@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Folder, Plus } from "lucide-react";
 import { type DragEvent, useEffect, useRef, useState } from "react";
+import { useAgentActivityList } from "../features/agents/viewmodel/useAgentActivity.ts";
 import type {
 	ActivePtyInfo,
 	RemoteSpaceConfig,
@@ -32,6 +33,8 @@ export interface SidebarProps {
 	workspaces: readonly Workspace[];
 	activeWorkspaceId: string;
 	activePtys: Readonly<Record<string, ActivePtyInfo>>;
+	onGoToNode: (workspaceId: string, nodeId: string) => void;
+	onReleaseInactive: () => void;
 	onSelectSpace: (spaceId: string) => void;
 	onCreateSpace: (remoteKind?: RemoteSpaceKind) => void;
 	onEditSpace?: (
@@ -59,6 +62,8 @@ export function Sidebar({
 	workspaces,
 	activeWorkspaceId,
 	activePtys,
+	onGoToNode,
+	onReleaseInactive,
 	onSelectSpace,
 	onCreateSpace,
 	onEditSpace,
@@ -253,7 +258,7 @@ export function Sidebar({
 	const pinnedList = filtered.filter((ws) => ws.pinned);
 	const unpinned = filtered.filter((ws) => !ws.pinned);
 	const { rootItems, groupMap } = groupUnpinnedWorkspaces(unpinned);
-	const totalLivePtys = Object.keys(activePtys).length;
+	const agentActivity = useAgentActivityList();
 
 	const handleDragStart = (workspaceId: string, e: DragEvent<HTMLDivElement>) => {
 		setDragWorkspaceId(workspaceId);
@@ -290,6 +295,9 @@ export function Sidebar({
 			key={ws.id}
 			ws={ws}
 			livePtysCount={countLivePtys(activePtys, ws.id)}
+			waitingCount={
+				agentActivity.filter((a) => a.workspaceId === ws.id && a.state === "waiting").length
+			}
 			isActive={ws.id === activeWorkspaceId}
 			isRenaming={renamingId === ws.id}
 			renameDraft={renameDraft}
@@ -448,9 +456,6 @@ export function Sidebar({
 					activeSpaceId={activeSpaceId}
 					activeSpace={activeSpace}
 					workspaces={workspaces}
-					activeWorkspaceId={activeWorkspaceId}
-					activePtys={activePtys}
-					totalLivePtys={totalLivePtys}
 					editingSpaceId={editingSpaceId}
 					hasSpaceEditor={Boolean(onEditSpace)}
 					telemetryOpen={telemetryOpen}
@@ -470,7 +475,8 @@ export function Sidebar({
 						closeContextMenu(false);
 					}}
 					onCloseTelemetry={() => setTelemetryOpen(false)}
-					onUnloadWorkspace={onUnloadWorkspace}
+					onGoToNode={onGoToNode}
+					onReleaseInactive={onReleaseInactive}
 					onToggleSpaceMenu={() => {
 						setSpaceMenuOpen((v) => !v);
 						setTelemetryOpen(false);

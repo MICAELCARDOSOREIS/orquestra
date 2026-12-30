@@ -162,7 +162,7 @@ export function CanvasContextMenu({
 							onClick={() => {
 								onClose();
 								onCreateBand(
-									`Esquadrão ${visibleBands.length + 1}`,
+									`Grupo ${visibleBands.length + 1}`,
 									terminalNodes.map((t) => t.id),
 								);
 							}}

@@ -1,8 +1,10 @@
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { Folder, Rows2 } from "lucide-react";
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
+import { useAgentState } from "../features/agents/viewmodel/useAgentActivity.ts";
 import type {
 	AgentRole,
 	ChatMessage,
@@ -19,8 +21,9 @@ import { TerminalHeader } from "./terminal/TerminalHeader.tsx";
 import {
 	formatFooterPath,
 	XTERM_FONT_FAMILY,
-	XTERM_THEME,
 } from "./terminal/terminal-helpers.ts";
+import { currentTerminalPrefs, TERMINAL_THEMES, useTerminalPrefs } from "./terminal/terminal-prefs.ts";
+import { TerminalSearch } from "./terminal/TerminalSearch.tsx";
 import "./TerminalCard.css";
 
 interface TerminalCardProps {
@@ -77,6 +80,10 @@ export function TerminalCard({
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const termRef = useRef<XTerm | null>(null);
 	const fitRef = useRef<FitAddon | null>(null);
+	const [searchAddon, setSearchAddon] = useState<SearchAddon | null>(null);
+	const [searching, setSearching] = useState(false);
+	const prefs = useTerminalPrefs();
+	const palette = TERMINAL_THEMES[prefs.theme].theme;
 	const [localRestart, setLocalRestart] = useState(0);
 	const [prompt, setPrompt] = useState("");
 	const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
@@ -107,21 +114,7 @@ export function TerminalCard({
 		});
 	}, []);
 
-	const [busy, setBusy] = useState(false);
-	const idleTimer = useRef<number | undefined>(undefined);
-	useEffect(() => () => window.clearTimeout(idleTimer.current), []);
-	const handleIncomingPtyData = useCallback(
-		(data: string) => {
-			writeToTerminal(data);
-			if (idleTimer.current === undefined) setBusy(true);
-			window.clearTimeout(idleTimer.current);
-			idleTimer.current = window.setTimeout(() => {
-				idleTimer.current = undefined;
-				setBusy(false);
-			}, 2500);
-		},
-		[writeToTerminal],
-	);
+	const agentState = useAgentState(node.id);
 
 	const toggleAutoScrollLock = useCallback(() => {
 		setAutoScrollLocked((prev) => {
@@ -136,10 +129,11 @@ export function TerminalCard({
 
 	const session = useTerminalSessionViewModel({
 		nodeId: node.id,
-		onData: handleIncomingPtyData,
+		onData: writeToTerminal,
 	});
 	const onReleaseFocusRef = useRef(onReleaseFocus);
 	const previousStatus = useRef(session.status.kind);
+	const wakeRef = useRef(false);
 	useEffect(() => {
 		if (
 			node.monitorActivity &&
@@ -174,11 +168,16 @@ export function TerminalCard({
 			fontSize,
 			lineHeight: 1.28,
 			fontFamily: XTERM_FONT_FAMILY,
-			theme: { ...XTERM_THEME },
+			theme: { ...TERMINAL_THEMES[currentTerminalPrefs().theme].theme },
+			// Exigido pelas marcações da busca.
+			allowProposedApi: true,
 		});
 
 		const fitAddon = new FitAddon();
+		const search = new SearchAddon();
 		term.loadAddon(fitAddon);
+		term.loadAddon(search);
+		setSearchAddon(search);
 		term.open(host);
 		fitAddon.fit();
 		void document.fonts?.ready.then(() => {
@@ -223,11 +222,21 @@ export function TerminalCard({
 			return true;
 		});
 
+		// Ao soltar o botão, e não a cada mudança: arrastar gravaria dezenas de trechos.
+		const copySelection = () => {
+			if (!currentTerminalPrefs().copyOnSelect) return;
+			const text = term.getSelection();
+			if (text.trim()) void navigator.clipboard?.writeText(text).catch(() => {});
+		};
+		host.addEventListener("mouseup", copySelection);
+
 		const onDataDisposable = term.onData((data) => {
 			sessionRef.current.write(data);
 		});
 
 		let cancelled = false;
+		const wake = wakeRef.current;
+		wakeRef.current = false;
 		const roleChanged = prevRoleIdRef.current !== node.roleId;
 		prevRoleIdRef.current = node.roleId;
 		const boot = roleChanged ? sessionRef.current.restart : sessionRef.current.startSession;
@@ -239,6 +248,7 @@ export function TerminalCard({
 			roleId: node.roleId,
 			cols: term.cols,
 			rows: term.rows,
+			wake,
 		}).then((res) => {
 			if (cancelled || !res) return;
 			if (res.replay) {
@@ -249,6 +259,8 @@ export function TerminalCard({
 		return () => {
 			cancelled = true;
 			onDataDisposable.dispose();
+			host.removeEventListener("mouseup", copySelection);
+			setSearchAddon(null);
 			term.dispose();
 			termRef.current = null;
 			fitRef.current = null;
@@ -271,6 +283,36 @@ export function TerminalCard({
 			}
 		}
 	}, [fontSize, cursorBlink, node.chatMode]);
+
+	useEffect(() => {
+		if (termRef.current) termRef.current.options.theme = { ...palette };
+	}, [palette]);
+
+	// Só o card selecionado: o Chromium limita os contextos WebGL. E só em 100%: fora disso o canvas
+	// amplia a imagem pronta e o texto borra, enquanto o modo normal o redesenha nítido.
+	const useGpu = prefs.gpu && selected && zoom === 1 && !node.chatMode;
+	useEffect(() => {
+		const term = termRef.current;
+		if (!useGpu || !term) return;
+		let dispose = () => {};
+		let active = true;
+		void import("@xterm/addon-webgl")
+			.then(({ WebglAddon }) => {
+				if (!active || termRef.current !== term) return;
+				const addon = new WebglAddon();
+				addon.onContextLoss(() => addon.dispose());
+				term.loadAddon(addon);
+				dispose = () => {
+					// Se o terminal já foi descartado, levou o complemento junto.
+					if (termRef.current === term) addon.dispose();
+				};
+			})
+			.catch((err) => console.warn("[terminal] GPU indisponível:", err));
+		return () => {
+			active = false;
+			dispose();
+		};
+	}, [useGpu, searchAddon]);
 
 	useEffect(() => {
 		const host = hostRef.current;
@@ -348,6 +390,22 @@ export function TerminalCard({
 		window.addEventListener("pointerup", onUp);
 	};
 
+	const handleWake = useCallback(() => {
+		wakeRef.current = true;
+		setLocalRestart((n) => n + 1);
+	}, []);
+	// Abrir o card retoma a conversa; com a janela fora de foco, espera o usuário voltar.
+	const sleeping = session.status.kind === "sleeping";
+	useEffect(() => {
+		if (!sleeping || !selected) return;
+		if (document.hasFocus()) {
+			handleWake();
+			return;
+		}
+		window.addEventListener("focus", handleWake, { once: true });
+		return () => window.removeEventListener("focus", handleWake);
+	}, [sleeping, selected, handleWake]);
+
 	const handleRestart = async () => {
 		await session.kill();
 		setLocalRestart((n) => n + 1);
@@ -423,7 +481,7 @@ export function TerminalCard({
 				node={node}
 				availableRoles={availableRoles}
 				sessionStatus={session.status}
-				busy={busy}
+				agentState={agentState}
 				autoScrollLocked={autoScrollLocked}
 				effectiveCwd={effectiveCwd}
 				renameSignal={renameSignal}
@@ -433,6 +491,7 @@ export function TerminalCard({
 				onToggleAutoScrollLock={toggleAutoScrollLock}
 				onRestart={handleRestart}
 				onClearTerminal={handleClearTerminal}
+				onSearch={() => setSearching(true)}
 				onAttach={handleAttach}
 				onKillSession={handleKillSession}
 				onListProcesses={handleListProcesses}
@@ -449,9 +508,18 @@ export function TerminalCard({
 				{/* O xterm fica montado para manter a sessão PTY viva mesmo em Modo Chat */}
 				<div
 					className="terminal-xterm-stage"
-					style={{ display: node.chatMode ? "none" : "flex" }}
+					style={{ display: node.chatMode ? "none" : "flex", background: palette.background }}
 				>
 					<div ref={hostRef} className="terminal-xterm-host" />
+					{searching && searchAddon && (
+						<TerminalSearch
+							addon={searchAddon}
+							onClose={() => {
+								setSearching(false);
+								termRef.current?.focus();
+							}}
+						/>
+					)}
 				</div>
 
 				{node.chatMode && (
@@ -490,6 +558,15 @@ export function TerminalCard({
 						attachMenuOpen={attachMenuOpen}
 						onAttachMenuOpenChange={setAttachMenuOpen}
 					/>
+				)}
+
+				{sleeping && (
+					<div className="terminal-banner" role="status">
+						<span>Em repouso para poupar RAM. A conversa foi mantida.</span>
+						<button type="button" className="btn accent" onClick={handleWake}>
+							Retomar
+						</button>
+					</div>
 				)}
 
 				{session.status.kind === "exited" && (
