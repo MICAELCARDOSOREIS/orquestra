@@ -24,6 +24,12 @@ import {
 	parsePactlSinkInputs,
 } from "../src/main/linux-app-audio.ts";
 import { parseStatmRssBytes } from "../src/main/linux-app-metrics.ts";
+import { matchNiriWindow, parseNiriWindowsJson } from "../src/main/niri-ipc.ts";
+import {
+	compactMacroEvents,
+	formatMacroScript,
+	normalizeMacroKey,
+} from "../src/renderer/src/components/linux-app-macro.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "../src/main/linux-app-profiles.ts";
 import {
 	applyHeadlessResolution,
@@ -615,4 +621,34 @@ test("parseStatmRssBytes calcula RSS em bytes corretamente a partir de /proc/<pi
 	assert.equal(parseStatmRssBytes("1024 256 64 0 0 0 0", 4096), 256 * 4096);
 	assert.equal(parseStatmRssBytes(""), 0);
 	assert.equal(parseStatmRssBytes("10 -5 0", 4096), 0);
+});
+
+test("niri-ipc parseia janelas JSON e localiza por id, app_id ou título", () => {
+	const json = JSON.stringify([
+		{ id: 7, title: "Orquestra", app_id: "orquestra", pid: 100, workspace_id: 2, is_focused: false, is_floating: false },
+		{ id: 12, title: "Spotify", app_id: "Spotify", pid: 200, workspace_id: 3, is_focused: true, is_floating: false },
+	]);
+	const wins = parseNiriWindowsJson(json);
+	assert.equal(wins.length, 2);
+	assert.equal(matchNiriWindow(wins, "12")?.title, "Spotify");
+	assert.equal(matchNiriWindow(wins, "orquestra")?.id, 7);
+	assert.equal(matchNiriWindow(wins, "spot")?.id, 12);
+	assert.equal(matchNiriWindow(wins, "inexistente"), null);
+});
+
+test("linux-app-macro agrupa digitação, normaliza teclas e gera script shell seguro", () => {
+	assert.deepEqual(normalizeMacroKey({ key: "Enter" }), { kind: "key", key: "enter" });
+	assert.deepEqual(normalizeMacroKey({ key: "l", ctrlKey: true }), { kind: "key", key: "ctrl+l" });
+	assert.deepEqual(normalizeMacroKey({ key: "a" }), { kind: "type", text: "a" });
+	const compacted = compactMacroEvents([
+		{ kind: "click", x: 100.4, y: 50.6, button: "left" },
+		{ kind: "type", text: "o" },
+		{ kind: "type", text: "i" },
+		{ kind: "key", key: "enter" },
+	]);
+	assert.equal(compacted.length, 3);
+	const script = formatMacroScript("Meu App", compacted);
+	assert.match(script, /orquestra app click 'Meu App' 100 51/);
+	assert.match(script, /orquestra app type 'Meu App' -- 'oi'/);
+	assert.match(script, /orquestra app key 'Meu App' 'enter'/);
 });

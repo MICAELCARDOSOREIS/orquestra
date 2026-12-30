@@ -26,6 +26,7 @@ import {
 	androidType,
 	listAndroidDevices,
 } from "../android-portal.ts";
+import { focusNiriWindow, listNiriWindows } from "../niri-ipc.ts";
 import {
 	addEdgeIfMissing,
 	ANDROID_PORTAL_VERBS,
@@ -46,6 +47,35 @@ import {
 	savePrivateCapture,
 } from "./helpers.ts";
 import type { IpcHandlerContext, IpcResponse } from "./types.ts";
+
+export async function handleNiri(
+	id: string | undefined,
+	subaction: string | undefined,
+	params: Record<string, unknown>,
+): Promise<IpcResponse> {
+	const sub = (subaction ?? "windows").toLowerCase();
+	if (sub === "windows" || sub === "list") {
+		const res = await listNiriWindows();
+		return res.available
+			? { id, ok: true, data: { windows: res.windows } }
+			: { id, ok: false, error: res.error ?? "Sessão Niri indisponível." };
+	}
+	if (sub === "focus" || sub === "toggle-orquestra") {
+		const query = sub === "toggle-orquestra" ? "orquestra" : asString(params.target);
+		if (!query) {
+			return { id, ok: false, error: "Informe o id, app_id ou título da janela Niri." };
+		}
+		const res = await focusNiriWindow(query);
+		return res.ok
+			? { id, ok: true, data: { window: res.window } }
+			: { id, ok: false, error: res.error ?? "Falha ao focar janela no Niri." };
+	}
+	return {
+		id,
+		ok: false,
+		error: `Subação 'niri ${sub}' desconhecida. Use: windows, focus ou toggle-orquestra.`,
+	};
+}
 
 export async function handleLinuxApp(ctx: IpcHandlerContext, 
 	id: string | undefined,
