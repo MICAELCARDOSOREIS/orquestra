@@ -151,7 +151,19 @@ async function syncRoleFiles(workspaceRoot: string, role: AgentRole): Promise<st
 	const safeId = role.id.replace(/[^a-zA-Z0-9_-]/g, "_");
 	const roleDir = path.join(workspaceRoot, ".orquestra", "roles", safeId);
 	await fsp.mkdir(roleDir, { recursive: true });
-	const body = `<working_directory>\n${workspaceRoot}\n</working_directory>\n\n<your_assigned_role>\n# ${role.name}\n\n${role.prompt}\n</your_assigned_role>\n`;
+	const cliGuide = [
+		"<orquestra_cli>",
+		"Apps gráficos Linux embutidos podem ser lançados e controlados via `orquestra app ...`:",
+		"- `orquestra app check | list | status <alvo>`",
+		"- `orquestra app start [--name <nome>] [--width <n>] [--height <n>] [--isolated] [--] <comando...>`",
+		"- `orquestra app wait <alvo> [--state <running|stopped>] [--timeout <ms>]`",
+		"- `orquestra app screenshot <alvo> [--out <arquivo.png>]`",
+		"- `orquestra app type <alvo> [--] <texto>` | `orquestra app key <alvo> <tecla>`",
+		"- `orquestra app click <alvo> <x> <y> [--right|--middle|--double]` | `move` | `drag` | `scroll`",
+		"- `orquestra app resize <alvo> <largura> <altura>` | `maximize <alvo>` | `stop <alvo>`",
+		"</orquestra_cli>",
+	].join("\n");
+	const body = `<working_directory>\n${workspaceRoot}\n</working_directory>\n\n<your_assigned_role>\n# ${role.name}\n\n${role.prompt}\n</your_assigned_role>\n\n${cliGuide}\n`;
 	const agentsFile = path.join(roleDir, "AGENTS.md");
 	const claudeFile = path.join(roleDir, "CLAUDE.md");
 	await Promise.all([
@@ -1149,6 +1161,44 @@ void app.whenReady().then(async () => {
 				return { ok: false, error: "Parâmetros de redimensionamento inválidos." };
 			}
 			return linuxAppManager.resize(payload.nodeId, payload.width, payload.height);
+		},
+	);
+	ipcMain.handle(
+		"linux-app:detach",
+		async (
+			ev,
+			payload: {
+				nodeId?: string;
+				config?: {
+					command?: string;
+					args?: string[];
+					preset?: string;
+					width?: number;
+					height?: number;
+					isolatedProfile?: boolean;
+				};
+			},
+		) => {
+			assertAuthorizedSender(ev);
+			if (
+				!payload ||
+				typeof payload.nodeId !== "string" ||
+				!payload.nodeId.trim() ||
+				!payload.config ||
+				typeof payload.config.command !== "string"
+			) {
+				return { ok: false, error: "Configuração inválida para destacar aplicativo." };
+			}
+			return linuxAppManager.detach(payload.nodeId, {
+				command: payload.config.command,
+				args: Array.isArray(payload.config.args)
+					? payload.config.args.filter((a): a is string => typeof a === "string")
+					: undefined,
+				preset: typeof payload.config.preset === "string" ? payload.config.preset : undefined,
+				width: typeof payload.config.width === "number" ? payload.config.width : undefined,
+				height: typeof payload.config.height === "number" ? payload.config.height : undefined,
+				...(payload.config.isolatedProfile === true ? { isolatedProfile: true } : {}),
+			});
 		},
 	);
 	ipcMain.handle("linux-app:status", (ev, nodeId: string) => {

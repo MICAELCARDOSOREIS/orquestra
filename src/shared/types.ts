@@ -592,6 +592,10 @@ export interface OrquestraApi {
 		installCommand?: string;
 		error?: string;
 	}>;
+	linuxAppDetach(
+		nodeId: string,
+		config: LinuxAppConfig,
+	): Promise<{ ok: boolean; pid?: number; error?: string }>;
 	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
 	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
 	onLinuxAppStatus(cb: (info: LinuxAppSessionInfo) => void): () => void;

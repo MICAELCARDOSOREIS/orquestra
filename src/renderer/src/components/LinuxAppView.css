@@ -310,3 +310,70 @@
 #canvas-main[data-focused="true"] .linux-app-footer:focus-within {
 	display: flex;
 }
+
+/* Mini-player flutuante (PiP) fora do transform do canvas */
+.linux-app-pip {
+	position: fixed;
+	right: 16px;
+	bottom: 60px;
+	width: 384px;
+	height: 248px;
+	z-index: 900;
+	display: flex;
+	flex-direction: column;
+	background: #0b0b0e;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 10px;
+	overflow: hidden;
+	box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
+}
+
+.linux-app-pip-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 8px;
+	background: #141418;
+	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+	cursor: move;
+	user-select: none;
+	flex-shrink: 0;
+}
+
+.linux-app-pip-title {
+	font-size: 12px;
+	font-weight: 500;
+	color: #f4f4f5;
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.linux-app-pip-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	background: #0b0b0e;
+	overflow: hidden;
+}
+
+.linux-app-pip-body > div {
+	width: 100% !important;
+	height: 100% !important;
+	display: flex !important;
+	align-items: center !important;
+	justify-content: center !important;
+}
+
+.linux-app-pip-body canvas {
+	width: 100% !important;
+	height: 100% !important;
+	object-fit: contain;
+	display: block !important;
+	outline: none;
+}

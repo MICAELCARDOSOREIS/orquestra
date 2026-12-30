@@ -1130,6 +1130,42 @@ export class LinuxAppPortalManager {
 		}
 	}
 
+	/**
+	 * Encerra a sessão headless e reabre o app diretamente no compositor do host (Niri),
+	 * preservando `WAYLAND_DISPLAY`, `DISPLAY` e `NIRI_SOCKET` — sem `shell: true`.
+	 */
+	async detach(
+		nodeId: string,
+		config: LinuxAppConfig,
+	): Promise<{ ok: boolean; pid?: number; error?: string }> {
+		let parsed: ParsedCommand;
+		try {
+			parsed = parseLinuxAppCommand(config.command, config.args);
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+		let appArgs = parsed.args;
+		if (config.isolatedProfile) {
+			const profileDir = resolveSafeProfileDir(nodeId, this.#profilesDir);
+			appArgs = applyIsolatedProfileArgs(parsed.command, parsed.args, profileDir);
+		}
+		await this.stop(nodeId);
+		try {
+			const child = spawn(parsed.command, appArgs, {
+				detached: true,
+				stdio: "ignore",
+				env: { ...process.env },
+			});
+			child.unref();
+			return { ok: true, pid: child.pid };
+		} catch (err) {
+			return {
+				ok: false,
+				error: err instanceof Error ? err.message : String(err),
+			};
+		}
+	}
+
 	async stop(nodeId: string): Promise<boolean> {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return false;
