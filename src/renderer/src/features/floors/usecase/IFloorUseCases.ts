@@ -1,4 +1,4 @@
-import type { Floor, FloorStatusState, Workspace } from "../../../../../shared/types.ts";
+import type { Floor, FloorScripts, FloorStatusState, Workspace } from "../../../../../shared/types.ts";
 
 export interface CreateFloorInput {
 	readonly name: string;
@@ -29,6 +29,13 @@ export interface UpdateFloorStatusInput {
 	readonly progress?: string;
 }
 
+export interface OpenFloorPrInput {
+	readonly floorId: string;
+	readonly title: string;
+	readonly body: string;
+	readonly base?: string;
+}
+
 export interface IFloorUseCases {
 	listFloors(workspace: Workspace): readonly Floor[];
 	createFloor(
@@ -47,4 +54,8 @@ export interface IFloorUseCases {
 	loadFloor(workspace: Workspace, floorId: string): Workspace;
 	switchFloor(workspace: Workspace, floorId: string): Workspace;
 	updateFloorStatus(workspace: Workspace, input: UpdateFloorStatusInput): Workspace;
+	setScripts(workspace: Workspace, scripts: FloorScripts): Workspace;
+	/** Vai ao andar e abre (ou reaproveita) o card que roda o script "Executar". */
+	runFloor(workspace: Workspace, floorId: string): { workspace: Workspace; nodeId: string };
+	openPr(workspace: Workspace, input: OpenFloorPrInput): Promise<{ workspace: Workspace; message: string }>;
 }

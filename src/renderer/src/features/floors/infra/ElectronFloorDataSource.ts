@@ -1,9 +1,11 @@
+import type { GitReply } from "../../../../../shared/git.ts";
 import type { FloorActionResult } from "../../../../../shared/types.ts";
 import type {
 	CreateFloorRequest,
 	DeleteFloorRequest,
 	IFloorDataSource,
 	LandFloorRequest,
+	OpenPrRequest,
 	UnloadFloorRequest,
 } from "../model/IFloorDataSource.ts";
 
@@ -48,5 +50,9 @@ export class ElectronFloorDataSource implements IFloorDataSource {
 
 	killPtys(nodeIds: string[]): Promise<number> {
 		return window.orquestra.ptyKillMany(nodeIds);
+	}
+
+	openPr(req: OpenPrRequest): Promise<GitReply> {
+		return window.orquestra.gitRun({ kind: "pr", ...req });
 	}
 }

@@ -6,6 +6,9 @@ import {
 	Copy,
 	GitBranch,
 	GitMerge,
+	GitPullRequest,
+	Play,
+	Settings2,
 	Layers,
 	Plus,
 	Power,
@@ -24,6 +27,7 @@ import {
 	isGroundFloor,
 } from "../model/IFloorDataSource.ts";
 import type { IFloorUseCases } from "../usecase/IFloorUseCases.ts";
+import { FloorScriptsForm } from "./FloorScriptsForm.tsx";
 import { useFloorsViewModel } from "../viewmodel/useFloorsViewModel.ts";
 
 type FloorCreateMode = "worktree" | "copy" | "visual";
@@ -34,6 +38,8 @@ export interface FloorsPanelProps {
 	workspace: Workspace;
 	onClose: () => void;
 	onWorkspaceChange: (nextWorkspace: Workspace) => void;
+	/** O card de Executar foi aberto: a tela deve focá-lo. */
+	onRunCard?: (nodeId: string) => void;
 	useCases?: IFloorUseCases;
 }
 
@@ -43,6 +49,7 @@ export function FloorsPanel({
 	workspace,
 	onClose,
 	onWorkspaceChange,
+	onRunCard,
 	useCases,
 }: FloorsPanelProps) {
 	const vm = useFloorsViewModel({ workspace, onWorkspaceChange }, useCases);
@@ -63,6 +70,10 @@ export function FloorsPanel({
 	const [keepFloorOnLand, setKeepFloorOnLand] = useState(false);
 	const [copiedFloorId, setCopiedFloorId] = useState<string | null>(null);
 	const [confirmDiscard, setConfirmDiscard] = useState(false);
+	const [showScripts, setShowScripts] = useState(false);
+	const [landAsPr, setLandAsPr] = useState(false);
+	const [prTitle, setPrTitle] = useState("");
+	const [prBody, setPrBody] = useState("");
 
 	const nameInputRef = useRef<HTMLInputElement>(null);
 	const branchInputRef = useRef<HTMLInputElement>(null);
@@ -125,6 +136,10 @@ export function FloorsPanel({
 			setLandTarget(null);
 			return;
 		}
+		if (showScripts) {
+			setShowScripts(false);
+			return;
+		}
 		if (showCreate) {
 			if (isCreateDirty) {
 				setConfirmDiscard(true);
@@ -181,7 +196,12 @@ export function FloorsPanel({
 	const handleConfirmLand = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (!landTarget || vm.busyFloorId === landTarget.id) return;
-		const ok = await vm.landFloor({
+		const ok = landAsPr ? await vm.openPr({
+			floorId: landTarget.id,
+			title: prTitle,
+			body: prBody,
+			base: intoBranch,
+		}) : await vm.landFloor({
 			floorId: landTarget.id,
 			intoBranch: intoBranch.trim() || undefined,
 			deleteBranch: deleteBranchOnLand,
@@ -208,6 +228,19 @@ export function FloorsPanel({
 			onClose={onClose}
 			autoFocusSelector={showCreate ? "#floor-name-input" : undefined}
 			headerActions={
+				<>
+				<button
+					type="button"
+					className="btn btn-sm"
+					aria-expanded={showScripts}
+					onClick={() => {
+						vm.clearFeedback();
+						setShowScripts((v) => !v);
+					}}
+				>
+					<Settings2 size={14} aria-hidden="true" />
+					Automação
+				</button>
 				<button
 					type="button"
 					className={showCreate ? "btn btn-sm" : "btn accent btn-sm"}
@@ -228,6 +261,7 @@ export function FloorsPanel({
 					{showCreate ? <X size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
 					{showCreate ? "Fechar formulário" : "Novo andar"}
 				</button>
+				</>
 			}
 		>
 			{vm.error && (
@@ -258,6 +292,17 @@ export function FloorsPanel({
 						<X size={14} aria-hidden="true" />
 					</button>
 				</div>
+			)}
+
+			{showScripts && (
+				<FloorScriptsForm
+					scripts={workspace.scripts}
+					onCancel={() => setShowScripts(false)}
+					onSave={(scripts) => {
+						vm.setScripts(scripts);
+						setShowScripts(false);
+					}}
+				/>
 			)}
 
 			{showCreate && (
@@ -470,7 +515,40 @@ export function FloorsPanel({
 					className="orq-form-card is-accent"
 					onSubmit={(e) => void handleConfirmLand(e)}
 				>
-					<h3 className="orq-form-title">Integrar (Land) andar “{landTarget.name}”</h3>
+					<h3 className="orq-form-title">Concluir andar “{landTarget.name}”</h3>
+					<div className="orq-checkbox-list" role="radiogroup" aria-label="Como concluir">
+						<label className="orq-checkbox-label">
+							<input type="radio" name="land-mode" checked={!landAsPr} onChange={() => setLandAsPr(false)} />
+							Integrar aqui (merge local)
+						</label>
+						<label className="orq-checkbox-label">
+							<input type="radio" name="land-mode" checked={landAsPr} onChange={() => setLandAsPr(true)} />
+							Enviar a branch e abrir PR
+						</label>
+					</div>
+					{landAsPr && (
+						<>
+							<div className="orq-field">
+								<label className="orq-field-label" htmlFor="floor-pr-title">Título do PR</label>
+								<input
+									id="floor-pr-title"
+									className="orq-input"
+									value={prTitle}
+									onChange={(e) => setPrTitle(e.target.value)}
+								/>
+							</div>
+							<div className="orq-field">
+								<label className="orq-field-label" htmlFor="floor-pr-body">Descrição</label>
+								<textarea
+									id="floor-pr-body"
+									className="orq-input"
+									rows={3}
+									value={prBody}
+									onChange={(e) => setPrBody(e.target.value)}
+								/>
+							</div>
+						</>
+					)}
 					<div className="orq-field">
 						<label className="orq-field-label" htmlFor="floor-into-branch">
 							Branch de destino (opcional)
@@ -482,12 +560,12 @@ export function FloorsPanel({
 							className="orq-input orq-input-mono"
 							spellCheck={false}
 							data-autofocus
-							placeholder="ex.: develop (vazio usa a branch atual do Ground)"
+							placeholder={landAsPr ? "ex.: develop (vazio usa o padrão do repositório)" : "ex.: develop (vazio usa a branch atual do Ground)"}
 							value={intoBranch}
 							onChange={(e) => setIntoBranch(e.target.value)}
 						/>
 					</div>
-					<div className="orq-checkbox-list">
+					{!landAsPr && <div className="orq-checkbox-list">
 						<label className="orq-checkbox-label">
 							<input
 								type="checkbox"
@@ -504,7 +582,7 @@ export function FloorsPanel({
 							/>
 							Manter andar e worktree abertos após integrar
 						</label>
-					</div>
+					</div>}
 					<div className="orq-form-actions">
 						<button type="button" className="btn" onClick={() => setLandTarget(null)}>
 							Cancelar
@@ -514,8 +592,10 @@ export function FloorsPanel({
 							className="btn accent"
 							aria-disabled={vm.busyFloorId === landTarget.id}
 						>
-							<GitMerge size={14} aria-hidden="true" />
-							{vm.busyFloorId === landTarget.id ? "Integrando…" : "Confirmar Land"}
+							{landAsPr ? <GitPullRequest size={14} aria-hidden="true" /> : <GitMerge size={14} aria-hidden="true" />}
+							{vm.busyFloorId === landTarget.id
+								? landAsPr ? "Abrindo…" : "Integrando…"
+								: landAsPr ? "Enviar e abrir PR" : "Confirmar Land"}
 						</button>
 					</div>
 				</form>
@@ -623,6 +703,22 @@ export function FloorsPanel({
 										))}
 									</ChoiceField>
 
+									{workspace.scripts?.run && (
+										<button
+											type="button"
+											className="icon-btn"
+											title={`Executar: ${workspace.scripts.run}`}
+											aria-label={`Executar no andar ${floor.name}`}
+											disabled={busy}
+											onClick={() => {
+												const nodeId = vm.runFloor(floor.id);
+												if (nodeId) onRunCard?.(nodeId);
+											}}
+										>
+											<Play size={15} aria-hidden="true" />
+										</button>
+									)}
+
 									{floor.unloaded ? (
 										<button
 											type="button"
@@ -666,6 +762,9 @@ export function FloorsPanel({
 												setConfirmDeleteId(null);
 												setConfirmUnloadId(null);
 												setLandTarget(floor);
+												setLandAsPr(false);
+												setPrTitle(floor.name);
+												setPrBody("");
 												setIntoBranch("");
 												setDeleteBranchOnLand(false);
 												setKeepFloorOnLand(false);

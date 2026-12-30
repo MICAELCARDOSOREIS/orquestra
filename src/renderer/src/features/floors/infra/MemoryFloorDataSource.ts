@@ -1,9 +1,11 @@
+import type { GitReply } from "../../../../../shared/git.ts";
 import type { Floor, FloorActionResult } from "../../../../../shared/types.ts";
 import type {
 	CreateFloorRequest,
 	DeleteFloorRequest,
 	IFloorDataSource,
 	LandFloorRequest,
+	OpenPrRequest,
 	UnloadFloorRequest,
 } from "../model/IFloorDataSource.ts";
 
@@ -98,5 +100,10 @@ export class MemoryFloorDataSource implements IFloorDataSource {
 		this.killedNodeIds.push(...nodeIds);
 		this.operationLog.push(`killPtys:${nodeIds.join(",")}`);
 		return nodeIds.length;
+	}
+
+	async openPr(req: OpenPrRequest): Promise<GitReply> {
+		this.operationLog.push(`pr:${req.dir}:${req.base ?? ""}`);
+		return { ok: true, data: "https://exemplo.test/pr/7", message: "PR aberto." };
 	}
 }

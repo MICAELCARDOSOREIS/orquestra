@@ -540,6 +540,7 @@ export async function handleFloor(ctx: IpcHandlerContext,
 			freshWs.updatedAt = new Date().toISOString();
 			return { appliedPartitura, copiedNodesCount };
 		});
+		void ctx.deps.floorScripts?.afterCreate(targetWsId, createdFloor.id);
 
 		return {
 			id,
@@ -741,6 +742,7 @@ export async function handleFloor(ctx: IpcHandlerContext,
 			keepFloor: asBoolean(params.keepFloor),
 			callerFloorId: callerNode?.floorId,
 			groundFloorId: groundFloor?.id,
+			beforeRemove: async () => ctx.deps.floorScripts?.teardown(ws, floor),
 		});
 		if (!res.ok) return { id, ok: false, error: res.error ?? "Falha ao fazer land do floor." };
 
@@ -786,6 +788,7 @@ export async function handleFloor(ctx: IpcHandlerContext,
 			force: asBoolean(params.force),
 			callerFloorId: callerNode?.floorId,
 			groundFloorId: groundFloor?.id,
+			beforeRemove: async () => ctx.deps.floorScripts?.teardown(ws, floor),
 		});
 		if (!res.ok) return { id, ok: false, error: res.error ?? "Falha ao excluir floor." };
 

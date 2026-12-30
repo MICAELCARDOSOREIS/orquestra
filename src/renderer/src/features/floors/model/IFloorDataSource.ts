@@ -1,3 +1,4 @@
+import type { GitReply } from "../../../../../shared/git.ts";
 import type { Floor, FloorActionResult, FloorStatusState } from "../../../../../shared/types.ts";
 
 export interface CreateFloorRequest {
@@ -30,12 +31,20 @@ export interface UnloadFloorRequest {
 	readonly floorId: string;
 }
 
+export interface OpenPrRequest {
+	readonly dir: string;
+	readonly title: string;
+	readonly body: string;
+	readonly base?: string;
+}
+
 export interface IFloorDataSource {
 	createFloor(req: CreateFloorRequest): Promise<FloorActionResult>;
 	landFloor(req: LandFloorRequest): Promise<FloorActionResult>;
 	deleteFloor(req: DeleteFloorRequest): Promise<FloorActionResult>;
 	floorUnload(req: UnloadFloorRequest): Promise<number>;
 	killPtys(nodeIds: string[]): Promise<number>;
+	openPr(req: OpenPrRequest): Promise<GitReply>;
 }
 
 export const FLOOR_STATUS_OPTIONS: readonly FloorStatusState[] = [

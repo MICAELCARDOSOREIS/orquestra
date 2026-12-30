@@ -31,7 +31,8 @@ import { AgentIntegrations } from "./agent-integrations.ts";
 import { registerMemoryHandlers } from "./memory-monitor.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { registerGitActions, toPastedPrompt } from "./git-actions.ts";
-import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
+import { registerFloorHandlers } from "./floor-ipc.ts";
+import { FloorScriptRunner } from "./floor-scripts.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
 import { PersistentSessions } from "./persistent-sessions.ts";
 import { PtyManager } from "./pty-manager.ts";
@@ -352,6 +353,7 @@ void app.whenReady().then(async () => {
 	};
 
 	void applyPortalProxies(cachedState);
+	const floorScripts = new FloorScriptRunner(() => cachedState, mutateState);
 
 	const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
 	const socketPath = path.join(runtimeDir, `orquestra-${process.pid}.sock`);
@@ -793,11 +795,7 @@ void app.whenReady().then(async () => {
 				if (key.startsWith(`${partition}|`)) proxyAuthAttempts.delete(key);
 			}
 		},
-		floorOps: {
-			create: createFloorWorktree,
-			land: landFloorWorktree,
-			delete: deleteFloorWorktree,
-		},
+		floorScripts,
 	});
 	await ipcServer.start().catch((err) => {
 		process.stderr.write(`orquestra: falha ao iniciar socket IPC: ${String(err)}\n`);
@@ -1015,153 +1013,15 @@ void app.whenReady().then(async () => {
 		return true;
 	});
 
-	ipcMain.handle(
-		"floor:create",
-		async (
-			ev,
-			req: {
-				workspaceId: string;
-				name: string;
-				branch?: string;
-				existingBranch?: boolean;
-				noGit?: boolean;
-				copyMode?: boolean;
-				dirPath?: string;
-			},
-		) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.name !== "string") {
-				return { ok: false, error: "Requisição de criação de andar inválida." };
-			}
-			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
-			if (!ws) return { ok: false, error: "Workspace não encontrado." };
-			return createFloorWorktree({
-				rootDir: ws.rootDir,
-				name: req.name,
-				branch: req.branch,
-				existingBranch: req.existingBranch,
-				noGit: req.noGit,
-				copyMode: req.copyMode,
-				dirPath: req.dirPath,
-			});
-		},
-	);
-
-	ipcMain.handle(
-		"floor:land",
-		async (
-			ev,
-			req: {
-				workspaceId: string;
-				floorId: string;
-				intoBranch?: string;
-				deleteBranch?: boolean;
-				keepFloor?: boolean;
-			},
-		) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") {
-				return { ok: false, error: "Requisição de land inválida." };
-			}
-			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
-			const floor = ws?.floors.find((f) => f.id === req.floorId);
-			if (!ws || !floor) return { ok: false, error: "Andar não encontrado." };
-			const res = await landFloorWorktree({
-				rootDir: ws.rootDir,
-				floor,
-				intoBranch: req.intoBranch,
-				deleteBranch: req.deleteBranch,
-				keepFloor: req.keepFloor,
-			});
-			if (res.ok && res.worktreeRemoved && !req.keepFloor) {
-				const floorNodeIds = ws.nodes
-					.filter((n) => n.floorId === floor.id && n.kind === "terminal")
-					.map((n) => n.id);
-				ptyManager.killMany(floorNodeIds);
-				const floorLinuxAppIds = ws.nodes
-					.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
-					.map((n) => n.id);
-				if (floorLinuxAppIds.length > 0) {
-					await linuxAppManager.stopMany(floorLinuxAppIds);
-				}
-			}
-			return res;
-		},
-	);
-
-	ipcMain.handle(
-		"floor:delete",
-		async (
-			ev,
-			req: {
-				workspaceId: string;
-				floorId: string;
-				keepBranch?: boolean;
-				keepFolder?: boolean;
-				force?: boolean;
-			},
-		) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") {
-				return { ok: false, error: "Requisição de exclusão de andar inválida." };
-			}
-			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
-			const floor = ws?.floors.find((f) => f.id === req.floorId);
-			if (!ws || !floor) return { ok: false, error: "Andar não encontrado." };
-			const floorNodeIds = ws.nodes
-				.filter((n) => n.floorId === floor.id && n.kind === "terminal")
-				.map((n) => n.id);
-			ptyManager.killMany(floorNodeIds);
-			const floorLinuxAppIds = ws.nodes
-				.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
-				.map((n) => n.id);
-			if (floorLinuxAppIds.length > 0) {
-				await linuxAppManager.stopMany(floorLinuxAppIds);
-			}
-			return deleteFloorWorktree({
-				rootDir: ws.rootDir,
-				floor,
-				keepBranch: req.keepBranch,
-				keepFolder: req.keepFolder,
-				force: req.force,
-			});
-		},
-	);
-
-	ipcMain.handle(
-		"floor:unload",
-		async (ev, req: { workspaceId: string; floorId: string }) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") return 0;
-			let killed = 0;
-			let linuxAppIds: string[] = [];
-			await mutateState((draft) => {
-				const ws = draft.workspaces.find((w) => w.id === req.workspaceId);
-				const floor = ws?.floors.find((f) => f.id === req.floorId);
-				if (!ws || !floor) return;
-				const floorNodes = ws.nodes.filter(
-					(n) => (n.floorId ?? ws.floors[0]?.id) === floor.id,
-				);
-				const floorNodeIds = floorNodes
-					.filter((n) => n.kind === "terminal")
-					.map((n) => n.id);
-				linuxAppIds = floorNodes
-					.filter((n) => n.kind === "portal" && Boolean(n.linuxApp))
-					.map((n) => n.id);
-				for (const node of floorNodes) {
-					if (node.kind === "portal" && !node.unloaded) {
-						node.unloaded = true;
-					}
-				}
-				killed = ptyManager.killMany(floorNodeIds);
-				floor.unloaded = true;
-			}, true);
-			if (linuxAppIds.length > 0) {
-				killed += await linuxAppManager.stopMany(linuxAppIds);
-			}
-			return killed;
-		},
-	);
+	registerFloorHandlers({
+		ipcMain,
+		assertSender: assertAuthorizedSender,
+		getState: () => cachedState,
+		mutateState,
+		ptyManager,
+		linuxAppManager,
+		floorScripts,
+	});
 
 	ipcMain.handle("android:devices", (ev) => {
 		assertAuthorizedSender(ev);

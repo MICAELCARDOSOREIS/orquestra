@@ -1,13 +1,16 @@
-import { ArrowUp, FileText, Folder, Paperclip } from "lucide-react";
+import { ArrowUp, BookmarkPlus, FileText, Folder, MessageSquareText, Paperclip } from "lucide-react";
 import { type Dispatch, type SetStateAction, useEffect, useId, useRef, useState } from "react";
 import type { NoteNode, TerminalNode, Workspace } from "../../../../shared/types.ts";
+import { useSavedPrompts } from "../../features/prompts/view/SavedPrompts.tsx";
 import { handleRovingKeyDown } from "../../shared/ui-format.ts";
 import {
 	applyMentionInsert,
 	buildMentionCandidates,
 	filterMentionCandidates,
-	getAttachmentFileName,
 	hasActiveMentionQuery,
+} from "./mentions.ts";
+import {
+	getAttachmentFileName,
 	positionAttachPopover,
 	positionMentionsPopover,
 } from "./terminal-helpers.ts";
@@ -71,7 +74,8 @@ export function TerminalComposer({
 	const [showMentions, setShowMentions] = useState(false);
 	const [mentionIdx, setMentionIdx] = useState(0);
 
-	const mentionCandidates = buildMentionCandidates(notes, peerAgents, workspaces);
+	const savedPrompts = useSavedPrompts();
+	const mentionCandidates = buildMentionCandidates(notes, peerAgents, workspaces, savedPrompts.prompts);
 	const filteredMentions = filterMentionCandidates(mentionCandidates, prompt);
 	const mentionsVisible = showMentions && filteredMentions.length > 0;
 
@@ -174,7 +178,7 @@ export function TerminalComposer({
 					popover="manual"
 					className="mentions-popover composer-popover-top"
 					role="listbox"
-					aria-label="Mencionar contexto"
+					aria-label="Mencionar contexto ou inserir prompt"
 					onPointerDown={(e) => e.stopPropagation()}
 				>
 					{visibleMentions.map((item, idx) => {
@@ -303,6 +307,34 @@ export function TerminalComposer({
 								<span>Inserir caminho de pasta</span>
 							</button>
 							<div className="hud-submenu-divider" role="separator" />
+							<div className="hud-submenu-header">Prompts</div>
+							{prompt.trim() && (
+								<button
+									type="button"
+									role="menuitem"
+									className="hud-submenu-item"
+									onClick={() => {
+										onAttachMenuOpenChange(false);
+										savedPrompts.open(prompt);
+									}}
+								>
+									<BookmarkPlus size={13} aria-hidden="true" />
+									<span>Salvar mensagem como prompt</span>
+								</button>
+							)}
+							<button
+								type="button"
+								role="menuitem"
+								className="hud-submenu-item"
+								onClick={() => {
+									onAttachMenuOpenChange(false);
+									savedPrompts.open();
+								}}
+							>
+								<MessageSquareText size={13} aria-hidden="true" />
+								<span>Prompts salvos ({savedPrompts.prompts.length})</span>
+							</button>
+							<div className="hud-submenu-divider" role="separator" />
 							<div className="hud-submenu-header">Mencionar</div>
 							{notes.length > 0 && (
 								<button
@@ -383,7 +415,7 @@ export function TerminalComposer({
 					}
 					className="composer-textarea"
 					aria-label={`Enviar mensagem para ${nodeName}`}
-					placeholder={`Mensagem para ${nodeName} · @ para mencionar`}
+					placeholder={`Mensagem para ${nodeName} · @ menciona, $ insere prompt`}
 					title="Shift + Enter para nova linha · Ctrl+Shift+P para ocultar"
 					value={prompt}
 					onChange={(e) => {

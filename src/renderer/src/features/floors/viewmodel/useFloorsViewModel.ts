@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import type { Floor, Workspace } from "../../../../../shared/types.ts";
+import type { Floor, FloorScripts, Workspace } from "../../../../../shared/types.ts";
 import { InfrastructureError } from "../../../shared/errors/domain-errors.ts";
 import { plural } from "../../../shared/ui-format.ts";
 import type {
@@ -7,6 +7,7 @@ import type {
 	DeleteFloorInput,
 	IFloorUseCases,
 	LandFloorInput,
+	OpenFloorPrInput,
 	UpdateFloorStatusInput,
 } from "../usecase/IFloorUseCases.ts";
 
@@ -33,6 +34,13 @@ const unconfiguredFloorUseCases: IFloorUseCases = {
 		throw new InfrastructureError(
 			"FloorUseCases não configurado. Injete via parâmetro ou registre no container DI.",
 		);
+	},
+	setScripts: (workspace) => workspace,
+	runFloor: () => {
+		throw new InfrastructureError("FloorUseCases não configurado.");
+	},
+	openPr: async () => {
+		throw new InfrastructureError("FloorUseCases não configurado.");
 	},
 	loadFloor: () => {
 		throw new InfrastructureError(
@@ -78,6 +86,9 @@ export interface FloorsViewModel {
 	readonly loadFloor: (floorId: string) => void;
 	readonly switchFloor: (floorId: string) => void;
 	readonly updateFloorStatus: (input: UpdateFloorStatusInput) => void;
+	readonly setScripts: (scripts: FloorScripts) => void;
+	readonly runFloor: (floorId: string) => string | null;
+	readonly openPr: (input: OpenFloorPrInput) => Promise<boolean>;
 	readonly clearFeedback: () => void;
 }
 
@@ -231,7 +242,54 @@ export function useFloorsViewModel(
 		[onWorkspaceChange, useCases, workspace],
 	);
 
+	const setScripts = useCallback(
+		(scripts: FloorScripts) => {
+			setError(null);
+			onWorkspaceChange(useCases.setScripts(workspace, scripts));
+			setNotice("Automação salva.");
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
+	const runFloor = useCallback(
+		(floorId: string): string | null => {
+			setError(null);
+			try {
+				const { workspace: nextWorkspace, nodeId } = useCases.runFloor(workspace, floorId);
+				onWorkspaceChange(nextWorkspace);
+				return nodeId;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível executar.");
+				return null;
+			}
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
+	const openPr = useCallback(
+		async (input: OpenFloorPrInput): Promise<boolean> => {
+			setBusyFloorId(input.floorId);
+			setError(null);
+			setNotice(null);
+			try {
+				const { workspace: nextWorkspace, message } = await useCases.openPr(workspace, input);
+				onWorkspaceChange(nextWorkspace);
+				setNotice(message);
+				return true;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Não foi possível abrir o PR.");
+				return false;
+			} finally {
+				setBusyFloorId(null);
+			}
+		},
+		[onWorkspaceChange, useCases, workspace],
+	);
+
 	return {
+		setScripts,
+		runFloor,
+		openPr,
 		floors,
 		activeFloor,
 		busyFloorId,

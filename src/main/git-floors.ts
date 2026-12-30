@@ -28,6 +28,8 @@ export interface CreateFloorWorktreeOptions {
 }
 
 export interface LandFloorWorktreeOptions {
+	/** Chamado quando a remoção já é certa, antes de a pasta sumir. */
+	beforeRemove?: () => Promise<void>;
 	rootDir: string;
 	floor: Floor;
 	intoBranch?: string;
@@ -38,6 +40,8 @@ export interface LandFloorWorktreeOptions {
 }
 
 export interface DeleteFloorWorktreeOptions {
+	/** Chamado quando a remoção já é certa, antes de a pasta sumir. */
+	beforeRemove?: () => Promise<void>;
 	rootDir: string;
 	floor: Floor;
 	keepBranch?: boolean;
@@ -435,6 +439,7 @@ export async function landFloorWorktree(
 
 	let worktreeRemoved = false;
 	if (!opts.keepFloor) {
+		await opts.beforeRemove?.();
 		const removeRes = await runGit(rootDir, ["worktree", "remove", floorDir]);
 		if (!removeRes.ok) {
 			await runGit(rootDir, ["worktree", "remove", "--force", floorDir]);
@@ -507,6 +512,7 @@ export async function deleteFloorWorktree(
 				};
 			}
 		}
+		await opts.beforeRemove?.();
 		const rmArgs = opts.force
 			? ["worktree", "remove", "--force", floorDir]
 			: ["worktree", "remove", floorDir];
@@ -535,6 +541,7 @@ export async function deleteFloorWorktree(
 				error: `Operação bloqueada: recusando apagar pasta externa não gerenciada (${floorDir}). Use --keep-folder.`,
 			};
 		}
+		await opts.beforeRemove?.();
 		await fs.rm(floorDir, { recursive: true, force: true });
 		worktreeRemoved = true;
 	}

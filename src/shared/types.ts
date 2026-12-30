@@ -340,7 +340,24 @@ export interface Partitura {
 	createdAt: string;
 }
 
+/** Comandos do usuário para o ciclo de vida dos andares. Nunca lidos do repositório. */
+export interface FloorScripts {
+	/** Ao criar um andar com pasta própria. */
+	setup?: string;
+	/** Sob demanda, em um card de terminal. */
+	run?: string;
+	/** Antes de apagar a pasta do andar. */
+	teardown?: string;
+}
+
+export interface SavedPrompt {
+	id: string;
+	name: string;
+	text: string;
+}
+
 export interface Workspace {
+	scripts?: FloorScripts;
 	id: string;
 	spaceId: string;
 	groupName?: string;
@@ -391,6 +408,7 @@ export interface AppState {
 	roles: AgentRole[];
 	routines: Routine[];
 	partituras: Partitura[];
+	savedPrompts?: SavedPrompt[];
 }
 
 export interface PtyStartRequest {

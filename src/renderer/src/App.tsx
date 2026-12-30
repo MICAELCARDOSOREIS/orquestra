@@ -1,3 +1,4 @@
+import { SavedPromptsProvider } from "./features/prompts/view/SavedPrompts.tsx";
 import { useCanvasPreferences } from "./components/CanvasControls.tsx";
 import { DEFAULT_TERMINAL_PRESETS } from "../../shared/types.ts";
 import { ArrowRight, AudioLines, Bot, Code2, Cpu, Sparkles, Terminal } from "lucide-react";
@@ -826,6 +827,10 @@ export function App() {
 	};
 
 	return (
+		<SavedPromptsProvider
+			prompts={state.savedPrompts}
+			onChange={(savedPrompts) => vm.commitState((prev) => ({ ...prev, savedPrompts }))}
+		>
 		<div style={{"--layout-scale":layout.prefs.scale/100,"--layout-accent":layout.prefs.color} as React.CSSProperties} className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
 			<a className="skip-link" href="#canvas-main">
 				Pular para o canvas
@@ -1103,6 +1108,11 @@ export function App() {
 						open={floorsOpen}
 						workspace={activeWorkspace}
 						useCases={container.floorUseCases}
+						onRunCard={(nodeId) => {
+							setSelectedNodeId(nodeId);
+							setCreateFloor(false);
+							setFloorsOpen(false);
+						}}
 						startCreating={createFloor}
 						onClose={() => {
 							setCreateFloor(false);
@@ -1236,6 +1246,7 @@ export function App() {
 				)}
 			</ModalDialog>
 		</div>
+		</SavedPromptsProvider>
 	);
 }
 

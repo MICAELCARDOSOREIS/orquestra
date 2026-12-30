@@ -20,6 +20,7 @@ import {
 	MIN_NODE_HEIGHT,
 	MIN_NODE_WIDTH,
 } from "../shared/canvas-math.ts";
+import type { FloorScripts, SavedPrompt } from "../shared/types.ts";
 import {
 	CHAT_THREAD_COLORS,
 	DEFAULT_TERMINAL_PRESETS,
@@ -581,6 +582,30 @@ function sanitizePresets(raw: unknown, fallback: readonly TerminalPreset[]): Ter
 	return out.length > 0 ? out : fallback.map((p) => ({ ...p }));
 }
 
+function sanitizeFloorScripts(raw: unknown): { scripts?: FloorScripts } {
+	if (!raw || typeof raw !== "object") return {};
+	const scripts: FloorScripts = {};
+	for (const kind of ["setup", "run", "teardown"] as const) {
+		const value = (raw as Record<string, unknown>)[kind];
+		if (typeof value === "string" && value.trim() && !value.includes("\0")) scripts[kind] = value.trim().slice(0, 8_000);
+	}
+	return Object.keys(scripts).length > 0 ? { scripts } : {};
+}
+
+function sanitizeSavedPrompts(raw: unknown): SavedPrompt[] {
+	if (!Array.isArray(raw)) return [];
+	const seen = new Set<string>();
+	const out: SavedPrompt[] = [];
+	for (const item of raw) {
+		const p = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+		if (typeof p.id !== "string" || typeof p.name !== "string" || typeof p.text !== "string") continue;
+		if (!p.id.trim() || !p.name.trim() || !p.text.trim() || seen.has(p.id)) continue;
+		seen.add(p.id);
+		out.push({ id: p.id, name: p.name.trim(), text: p.text });
+	}
+	return out;
+}
+
 function sanitizeRoles(raw: unknown, workspaceIds: Set<string>): AgentRole[] {
 	if (!Array.isArray(raw)) return [];
 	const out: AgentRole[] = [];
@@ -798,6 +823,7 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 						viewport: sanitizeViewport(w.viewport),
 						nodes,
 						edges: sanitizeEdges(w.edges, nodeIds),
+						...sanitizeFloorScripts(w.scripts),
 						createdAt: typeof w.createdAt === "string" ? w.createdAt : now,
 						updatedAt: typeof w.updatedAt === "string" ? w.updatedAt : now,
 					};
@@ -832,6 +858,7 @@ export function sanitizeState(raw: unknown, homeDir: string): AppState {
 		roles: sanitizeRoles(data.roles, workspaceIds),
 		routines: sanitizeRoutines(data.routines, workspaceIds),
 		partituras: sanitizePartituras(data.partituras, workspaceIds),
+		savedPrompts: sanitizeSavedPrompts(data.savedPrompts),
 	};
 }
 

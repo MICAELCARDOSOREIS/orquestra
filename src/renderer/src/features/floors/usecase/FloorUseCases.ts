@@ -1,4 +1,5 @@
-import type { Floor, Workspace } from "../../../../../shared/types.ts";
+import { DEFAULT_NODE_HEIGHT, DEFAULT_NODE_WIDTH } from "../../../../../shared/canvas-math.ts";
+import type { Floor, FloorScripts, TerminalNode, Workspace } from "../../../../../shared/types.ts";
 import {
 	DomainError,
 	InfrastructureError,
@@ -16,6 +17,7 @@ import type {
 	DeleteFloorInput,
 	IFloorUseCases,
 	LandFloorInput,
+	OpenFloorPrInput,
 	UpdateFloorStatusInput,
 } from "./IFloorUseCases.ts";
 
@@ -299,6 +301,93 @@ export class FloorUseCases implements IFloorUseCases {
 					: f,
 			),
 			updatedAt: new Date().toISOString(),
+		};
+	}
+
+	setScripts(workspace: Workspace, scripts: FloorScripts): Workspace {
+		const clean: FloorScripts = {};
+		for (const kind of ["setup", "run", "teardown"] as const) {
+			const value = scripts[kind]?.trim();
+			if (value) clean[kind] = value;
+		}
+		const { scripts: _previous, ...rest } = workspace;
+		return {
+			...rest,
+			...(Object.keys(clean).length > 0 ? { scripts: clean } : {}),
+			updatedAt: new Date().toISOString(),
+		};
+	}
+
+	runFloor(workspace: Workspace, floorId: string): { workspace: Workspace; nodeId: string } {
+		const command = workspace.scripts?.run;
+		if (!command) throw new ValidationError("Defina o comando Executar em Automação.");
+		const floor = workspace.floors.find((f) => f.id === floorId);
+		if (!floor) throw new DomainError("Andar não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+		const onFloor = workspace.nodes.filter(
+			(n) => n.floorId === floorId || (!n.floorId && isGroundFloor(floor)),
+		);
+		const existing = onFloor.find((n) => n.kind === "terminal" && n.name === "Executar" && n.command === command);
+		const nodeId = existing?.id ?? `term-exec-${crypto.randomUUID()}`;
+		const card: TerminalNode = {
+			id: nodeId,
+			kind: "terminal",
+			floorId,
+			name: "Executar",
+			preset: "custom",
+			command,
+			cwd: floor.dirPath,
+			x: onFloor.length > 0 ? Math.max(...onFloor.map((n) => n.x + n.width)) + 40 : 0,
+			y: onFloor.length > 0 ? Math.min(...onFloor.map((n) => n.y)) : 0,
+			width: DEFAULT_NODE_WIDTH,
+			height: DEFAULT_NODE_HEIGHT,
+			zIndex: Math.max(0, ...workspace.nodes.map((n) => n.zIndex)) + 1,
+			accent: "#34d399",
+		};
+		return {
+			nodeId,
+			workspace: {
+				...workspace,
+				activeFloorId: floorId,
+				floors: workspace.floors.map((f) => (f.id === floorId ? { ...f, unloaded: false } : f)),
+				nodes: existing ? workspace.nodes : [...workspace.nodes, card],
+				updatedAt: new Date().toISOString(),
+			},
+		};
+	}
+
+	async openPr(workspace: Workspace, input: OpenFloorPrInput): Promise<{ workspace: Workspace; message: string }> {
+		const floor = workspace.floors.find((f) => f.id === input.floorId);
+		if (!floor?.isWorktree) throw new DomainError("Só andares com branch própria abrem PR.", "FLOOR_NOT_WORKTREE");
+		if (!input.title.trim()) throw new ValidationError("Informe o título do PR.");
+		const base = input.base?.trim();
+		const branchError = validateBranchName(base);
+		if (branchError) throw new ValidationError(branchError);
+		const res = await this.#dataSource.openPr({
+			dir: floor.dirPath,
+			title: input.title.trim(),
+			body: input.body,
+			...(base ? { base } : {}),
+		});
+		if (!res.ok) throw new InfrastructureError(res.error);
+		const url = typeof res.data === "string" ? res.data : "";
+		const number = Number(/\/(\d+)\/?$/.exec(url)?.[1]);
+		return {
+			message: res.message ?? "PR aberto.",
+			workspace: {
+				...workspace,
+				floors: workspace.floors.map((f) =>
+					f.id === floor.id
+						? {
+								...f,
+								statusState: "review" as const,
+								statusText: number ? `PR #${number} aberto` : "PR aberto",
+								...(url ? { prUrl: url } : {}),
+								...(number ? { prNumber: number } : {}),
+							}
+						: f,
+				),
+				updatedAt: new Date().toISOString(),
+			},
 		};
 	}
 }

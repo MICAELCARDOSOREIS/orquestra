@@ -112,3 +112,12 @@ Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: 
 - Pedido ao agente: colagem protegida, sem caracteres de controle, e só para cards de agente. Em um shell comum o texto viraria comando.
 - Enquanto há linhas escolhidas o trecho não se atualiza, para não citar a linha errada.
 - Verificação: `test/git-actions.test.ts` e `scripts/ui-revisao.cjs`. O PR real em GitHub/GitLab não foi exercitado, só simulado.
+
+### Automação dos andares e prompts salvos — 30/12/2026
+
+- `Workspace.scripts` (`setup`, `run`, `teardown`) e `AppState.savedPrompts` ficam no estado do aplicativo. Os scripts não são lidos do repositório: clonar um projeto não pode executar código.
+- `setup` roda em segundo plano (limite de 15 min) e informa o resultado no status do andar; `teardown` roda por até 1 min, só quando a remoção já é certa, e sua falha não prende o andar. Ao estourar o tempo, o grupo de processos é encerrado.
+- Andares só visuais usam a pasta do Térreo e, por isso, não executam `setup` nem `teardown`.
+- Valem para andares criados pela interface e pela CLI. `run` abre ou reaproveita um card de terminal.
+- `$` só abre a lista no começo de uma palavra e insere o texto literalmente.
+- Verificação: `test/floor-scripts.test.ts` e `scripts/ui-andares.cjs`.

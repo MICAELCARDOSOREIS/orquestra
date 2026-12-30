@@ -2,6 +2,7 @@
  * Tipos compartilhados do servidor IPC sobre Unix Domain Socket.
  */
 
+import type { FloorScriptRunner } from "../floor-scripts.ts";
 import type { AgentKind } from "../../shared/agent-activity.ts";
 import type { AgentRole, AppState } from "../../shared/types.ts";
 import type { AndroidPortalOptions } from "../android-portal.ts";
@@ -99,6 +100,7 @@ export interface IpcSocketServerDeps {
 	notify?: (title: string, body: string) => void | Promise<void>;
 	floorNotifyHandledByPreferences?: () => boolean;
 	androidOptions?: AndroidPortalOptions;
+	floorScripts?: Pick<FloorScriptRunner, "afterCreate" | "teardown">;
 	floorOps?: {
 		create: typeof createFloorWorktree;
 		land: typeof landFloorWorktree;
