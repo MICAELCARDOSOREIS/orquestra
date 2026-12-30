@@ -623,6 +623,7 @@ export interface OrquestraApi {
 		volume: number;
 		sinkInputIds: number[];
 	}>;
+	linuxAppStats(nodeId: string): Promise<{ pids: number; memoryMb: number }>;
 	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
 	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
 	onLinuxAppStatus(cb: (info: LinuxAppSessionInfo) => void): () => void;

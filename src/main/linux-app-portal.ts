@@ -28,6 +28,7 @@ import {
 	setProcessAudioVolume,
 } from "./linux-app-audio.ts";
 import { buildWtypeKeyArgs, formatCliToolError } from "./linux-app-controls.ts";
+import { measureProcessTreeMetrics, type ProcessTreeMetrics } from "./linux-app-metrics.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "./linux-app-profiles.ts";
 import { applyHeadlessResolution, type HeadlessResizeResult } from "./linux-app-resize.ts";
 import {
@@ -1134,6 +1135,15 @@ export class LinuxAppPortalManager {
 				error: err instanceof Error ? err.message : String(err),
 			};
 		}
+	}
+
+	/**
+	 * Mede memória RSS (MiB) e quantidade de processos vivos do app Linux (via `/proc`).
+	 */
+	getMetrics(nodeId: string): ProcessTreeMetrics {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.info.pid) return { pids: 0, memoryMb: 0 };
+		return measureProcessTreeMetrics(session.info.pid);
 	}
 
 	/**

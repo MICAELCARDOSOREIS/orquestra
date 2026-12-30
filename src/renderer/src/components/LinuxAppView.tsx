@@ -88,6 +88,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	const [audioMuted, setAudioMuted] = useState(false);
 	const [audioVol, setAudioVol] = useState(100);
 	const [audioOpen, setAudioOpen] = useState(false);
+	const [memoryMb, setMemoryMb] = useState<number | null>(null);
 	const [viewState, setViewState] = useState<ViewState>("idle");
 	const [sessionInfo, setSessionInfo] = useState<LinuxAppSessionInfo | null>(null);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -392,6 +393,29 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 		},
 		[nodeId, audioMuted],
 	);
+
+	useEffect(() => {
+		if (viewState !== "running") {
+			setMemoryMb(null);
+			return;
+		}
+		let cancelled = false;
+		const poll = () => {
+			if (document.hidden) return;
+			void window.orquestra
+				.linuxAppStats(nodeId)
+				.then((m) => {
+					if (!cancelled && m.pids > 0) setMemoryMb(m.memoryMb);
+				})
+				.catch(() => {});
+		};
+		poll();
+		const id = window.setInterval(poll, 4000);
+		return () => {
+			cancelled = true;
+			window.clearInterval(id);
+		};
+	}, [viewState, nodeId]);
 
 	const detachApp = useCallback(async () => {
 		setPipMode(false);
@@ -810,6 +834,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 						</span>
 					)}
 					{sessionInfo?.pid ? ` · PID ${sessionInfo.pid}` : ""}
+					{memoryMb !== null ? ` · ${memoryMb} MiB` : ""}
 				</span>
 			</div>
 
