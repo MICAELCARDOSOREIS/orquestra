@@ -97,8 +97,12 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 		}
 	}, []);
 
-	const updateFitSize = useCallback(() => {
-		syncDisplaySize();
+	const updateFitSize = useCallback((overrideFb?: { w: number; h: number }) => {
+		if (overrideFb && overrideFb.w > 0 && overrideFb.h > 0) {
+			fbSizeRef.current = overrideFb;
+		} else {
+			syncDisplaySize();
+		}
 		const stage = stageRef.current;
 		if (!stage) return;
 		const next = fitAspect(
@@ -164,9 +168,12 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 						return;
 					}
 					if (res.ok && res.width && res.height) {
-						fbSizeRef.current = { w: res.width, h: res.height };
-						updateFitSize();
+						updateFitSize({ w: res.width, h: res.height });
 						window.requestAnimationFrame(syncPointerScale);
+						window.setTimeout(() => {
+							updateFitSize();
+							syncPointerScale();
+						}, 220);
 					}
 				}).catch(() => {});
 			}, 300);
@@ -604,8 +611,11 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 											setWlrRandrMissing(true);
 											void startApp(nextConfig);
 										} else if (res.ok && res.width && res.height) {
-											fbSizeRef.current = { w: res.width, h: res.height };
-											updateFitSize();
+											updateFitSize({ w: res.width, h: res.height });
+											window.setTimeout(() => {
+												updateFitSize();
+												syncPointerScale();
+											}, 220);
 										}
 									}).catch(() => {});
 								} else if (viewState === "connecting" || viewState === "paused") {
