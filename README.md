@@ -112,3 +112,7 @@ node scripts/ui-paridade.cjs
 node scripts/ui-fluxos.cjs
 node scripts/benchmark.mjs --help
 ```
+
+## Licença
+
+[MIT](LICENSE).

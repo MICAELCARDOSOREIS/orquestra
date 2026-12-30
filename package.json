@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Workspace espacial em canvas infinito para agentes de IA, terminais PTY reais, notas e portais.",
+  "license": "MIT",
   "main": "dist-electron/main.cjs",
   "scripts": {
     "postinstall": "install-electron",
