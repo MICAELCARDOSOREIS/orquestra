@@ -168,6 +168,7 @@ export function Canvas({
 	const [portalUrl, setPortalUrl] = useState("http://localhost:3000");
 	const [linuxAppOpen, setLinuxAppOpen] = useState(false);
 	const [linuxAppCmd, setLinuxAppCmd] = useState("");
+	const [viewportMoving, setViewportMoving] = useState(false);
 	const [linuxAppName, setLinuxAppName] = useState("");
 	const [linuxAppDeps, setLinuxAppDeps] =
 		useState<import("../../../shared/types.ts").LinuxAppDependencyStatus | null>(null);
@@ -273,6 +274,11 @@ export function Canvas({
 	const assisted = prefs.mode === "assist";
 	const limits: [number, number] = workspace.viewport.limits ?? [MIN_ZOOM, MAX_ZOOM];
 	const viewport = focused ? { x: 0, y: 0, zoom: 1 } : workspace.viewport;
+	useEffect(() => {
+		setViewportMoving(true);
+		const timer = window.setTimeout(() => setViewportMoving(false), 180);
+		return () => window.clearTimeout(timer);
+	}, [viewport.x, viewport.y, viewport.zoom]);
 	const navigationCards = visibleNodes.filter((node) => !isHiddenInStack(node));
 	const selectedNode = visibleNodes.find((n) => n.id === selectedNodeId) ?? null;
 
@@ -694,15 +700,19 @@ export function Canvas({
 			data-tone={prefs.tone}
 			data-hide={prefs.hide}
 			data-focused={!!focused}
+			data-zoom-tier={!focused && viewport.zoom < 0.72 ? "far" : "normal"}
 			style={
-				grid
-					? {
-							backgroundPosition: `${viewport.x}px ${viewport.y}px`,
-							backgroundSize: `${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px ${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px`,
-						}
-					: undefined
+				{
+					"--canvas-inv-zoom": String(Math.min(2.4, Math.max(1, 1 / Math.max(0.25, viewport.zoom)))),
+					...(grid
+						? {
+								backgroundPosition: `${viewport.x}px ${viewport.y}px`,
+								backgroundSize: `${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px ${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px`,
+							}
+						: {}),
+				} as React.CSSProperties
 			}
-			className={`canvas-stage ${panning ? "panning" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""} ${placement ? "place-card-mode" : ""}`}
+			className={`canvas-stage ${panning ? "panning" : ""} ${viewportMoving ? "interacting" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""} ${placement ? "place-card-mode" : ""}`}
 			onPointerDown={handleStagePointerDown}
 			onPointerMove={
 				connectMode && connectFromId
@@ -888,7 +898,12 @@ export function Canvas({
 				<div
 					className="canvas-world"
 					style={{
-						transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
+						// Durante pan/zoom usa translate3d na GPU; em repouso usa translate inteiro
+						// para o Chromium re-rasterizar texto, ícones e bordas nítidos na escala real.
+						transform:
+							panning || viewportMoving
+								? `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`
+								: `translate(${Math.round(viewport.x)}px, ${Math.round(viewport.y)}px) scale(${viewport.zoom})`,
 					}}
 				>
 					<CanvasBandsLayer
