@@ -5,8 +5,17 @@ import {
 	Globe,
 	Smartphone,
 	Sparkles,
+	Star,
 	Terminal as TerminalIcon,
+	X,
 } from "lucide-react";
+import {
+	type LinuxAppHistoryEntry,
+	loadLinuxAppHistory,
+	recordLinuxAppHistory,
+	removeLinuxAppHistory,
+	toggleLinuxAppFavorite,
+} from "./linux-app-history.ts";
 import type {
 	CanvasNode,
 	LinuxAppConfig,
@@ -64,6 +73,7 @@ export function LinuxAppModal({
 		height: 720,
 	});
 	const [isolatedProfile, setIsolatedProfile] = useState(false);
+	const [history, setHistory] = useState<LinuxAppHistoryEntry[]>(() => loadLinuxAppHistory());
 
 	return (
 		<ModalDialog
@@ -84,6 +94,17 @@ export function LinuxAppModal({
 					const cmd = linuxAppCmd.trim();
 					if (!cmd) return;
 					const presetMatch = linuxAppDeps?.presets.find((p) => p.command === cmd);
+					const resolvedName =
+						linuxAppName.trim() || presetMatch?.label || cmd.split(/\s+/)[0];
+					setHistory(
+						recordLinuxAppHistory({
+							command: cmd,
+							name: resolvedName,
+							width: resolution.width,
+							height: resolution.height,
+							...(isolatedProfile ? { isolatedProfile: true } : {}),
+						}),
+					);
 					onAddPortal(
 						"about:blank",
 						stageSize,
@@ -96,7 +117,7 @@ export function LinuxAppModal({
 							height: resolution.height,
 							...(isolatedProfile ? { isolatedProfile: true } : {}),
 						},
-						linuxAppName.trim() || presetMatch?.label || cmd.split(/\s+/)[0],
+						resolvedName,
 					);
 					onChangeName("");
 					setIsolatedProfile(false);
@@ -172,6 +193,60 @@ export function LinuxAppModal({
 						onChange={(e) => onChangeName(e.target.value)}
 					/>
 				</div>
+				{history.length > 0 && (
+					<div className="orq-field">
+						<span className="orq-field-label">Favoritos e recentes</span>
+						<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+							{history.map((entry) => (
+								<div
+									key={entry.command}
+									style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
+								>
+									<button
+										type="button"
+										className={`btn btn-sm ${linuxAppCmd === entry.command ? "accent" : ""}`}
+										onClick={() => {
+											onChangeCmd(entry.command);
+											if (entry.name) onChangeName(entry.name);
+											setResolution({ width: entry.width, height: entry.height });
+											setIsolatedProfile(Boolean(entry.isolatedProfile));
+										}}
+										title={`${entry.command} (${entry.width}×${entry.height}${entry.isolatedProfile ? " · isolado" : ""})`}
+									>
+										{entry.favorite ? "★ " : ""}
+										{entry.name || entry.command.split(/\s+/)[0]}
+									</button>
+									<button
+										type="button"
+										className="btn btn-sm"
+										aria-label={
+											entry.favorite
+												? `Remover ${entry.command} dos favoritos`
+												: `Favoritar ${entry.command}`
+										}
+										title={entry.favorite ? "Desfavoritar" : "Fixar como favorito"}
+										onClick={() => setHistory(toggleLinuxAppFavorite(entry.command))}
+									>
+										<Star
+											size={11}
+											fill={entry.favorite ? "currentColor" : "none"}
+											aria-hidden="true"
+										/>
+									</button>
+									<button
+										type="button"
+										className="btn btn-sm"
+										aria-label={`Remover ${entry.command} do histórico`}
+										title="Remover do histórico"
+										onClick={() => setHistory(removeLinuxAppHistory(entry.command))}
+									>
+										<X size={11} aria-hidden="true" />
+									</button>
+								</div>
+							))}
+						</div>
+					</div>
+				)}
 				<div className="orq-field">
 					<span className="orq-field-label">Resolução inicial</span>
 					<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>

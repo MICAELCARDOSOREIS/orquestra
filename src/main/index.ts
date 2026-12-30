@@ -1201,6 +1201,38 @@ void app.whenReady().then(async () => {
 			});
 		},
 	);
+	ipcMain.handle("linux-app:audio-get", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) {
+			return { available: false, found: false, muted: false, volume: 100, sinkInputIds: [] };
+		}
+		return linuxAppManager.getAudio(nodeId);
+	});
+	ipcMain.handle(
+		"linux-app:audio-mute",
+		(ev, payload: { nodeId?: string; muted?: boolean }) => {
+			assertAuthorizedSender(ev);
+			if (!payload || typeof payload.nodeId !== "string" || !payload.nodeId.trim()) {
+				return { available: false, found: false, muted: false, volume: 100, sinkInputIds: [] };
+			}
+			return linuxAppManager.setAudioMute(payload.nodeId, Boolean(payload.muted));
+		},
+	);
+	ipcMain.handle(
+		"linux-app:audio-volume",
+		(ev, payload: { nodeId?: string; volume?: number }) => {
+			assertAuthorizedSender(ev);
+			if (
+				!payload ||
+				typeof payload.nodeId !== "string" ||
+				!payload.nodeId.trim() ||
+				typeof payload.volume !== "number"
+			) {
+				return { available: false, found: false, muted: false, volume: 100, sinkInputIds: [] };
+			}
+			return linuxAppManager.setAudioVolume(payload.nodeId, payload.volume);
+		},
+	);
 	ipcMain.handle("linux-app:status", (ev, nodeId: string) => {
 		assertAuthorizedSender(ev);
 		if (typeof nodeId !== "string" || !nodeId.trim()) return null;

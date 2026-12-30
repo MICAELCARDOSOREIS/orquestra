@@ -8,6 +8,8 @@ import {
 	RotateCw,
 	Square,
 	Terminal as TerminalIcon,
+	Volume2,
+	VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -83,6 +85,9 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	const [wlrRandrMissing, setWlrRandrMissing] = useState(false);
 	const [pipMode, setPipMode] = useState(false);
 	const [pipOffset, setPipOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+	const [audioMuted, setAudioMuted] = useState(false);
+	const [audioVol, setAudioVol] = useState(100);
+	const [audioOpen, setAudioOpen] = useState(false);
 	const [viewState, setViewState] = useState<ViewState>("idle");
 	const [sessionInfo, setSessionInfo] = useState<LinuxAppSessionInfo | null>(null);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -356,6 +361,38 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 		}
 	}, [nodeId, disconnectRfb]);
 
+	const toggleAudioMute = useCallback(async () => {
+		try {
+			const current = await window.orquestra.linuxAppAudioGet(nodeId);
+			if (!current.available || !current.found) {
+				setAudioOpen((v) => !v);
+				return;
+			}
+			const next = await window.orquestra.linuxAppAudioMute(nodeId, !current.muted);
+			setAudioMuted(next.muted);
+			setAudioVol(next.volume);
+		} catch {
+			// ignora se PipeWire não tiver stream ativo ainda
+		}
+	}, [nodeId]);
+
+	const handleAudioVolumeChange = useCallback(
+		(nextVol: number) => {
+			setAudioVol(nextVol);
+			if (nextVol > 0 && audioMuted) setAudioMuted(false);
+			void window.orquestra
+				.linuxAppAudioVolume(nodeId, nextVol)
+				.then((st) => {
+					if (st.found) {
+						setAudioMuted(st.muted);
+						setAudioVol(st.volume);
+					}
+				})
+				.catch(() => {});
+		},
+		[nodeId, audioMuted],
+	);
+
 	const detachApp = useCallback(async () => {
 		setPipMode(false);
 		disconnectRfb();
@@ -495,6 +532,52 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 
 					{viewState === "running" && (
 						<>
+							<span className="linux-app-audio-wrap">
+								<button
+									type="button"
+									className={`linux-app-btn icon ${audioMuted ? "danger" : ""}`}
+									onClick={() => void toggleAudioMute()}
+									onContextMenu={(e) => {
+										e.preventDefault();
+										setAudioOpen((v) => !v);
+										void window.orquestra
+											.linuxAppAudioGet(nodeId)
+											.then((st) => {
+												if (st.found) {
+													setAudioMuted(st.muted);
+													setAudioVol(st.volume);
+												}
+											})
+											.catch(() => {});
+									}}
+									title={
+										audioMuted
+											? "Ativar áudio (botão direito: volume)"
+											: "Silenciar áudio do app (botão direito: volume)"
+									}
+									aria-label={audioMuted ? "Ativar áudio do app" : "Silenciar áudio do app"}
+									aria-pressed={audioMuted}
+								>
+									{audioMuted ? (
+										<VolumeX size={12} aria-hidden="true" />
+									) : (
+										<Volume2 size={12} aria-hidden="true" />
+									)}
+								</button>
+								{audioOpen && (
+									<div className="linux-app-audio-popover" role="group" aria-label="Volume do app">
+										<input
+											type="range"
+											min={0}
+											max={100}
+											value={audioMuted ? 0 : Math.min(100, audioVol)}
+											aria-label="Volume do aplicativo"
+											onChange={(e) => handleAudioVolumeChange(Number(e.target.value))}
+										/>
+										<span>{audioMuted ? "0%" : `${Math.min(100, audioVol)}%`}</span>
+									</div>
+								)}
+							</span>
 							<button
 								type="button"
 								className={`linux-app-btn icon ${pipMode ? "primary" : ""}`}

@@ -21,6 +21,12 @@ import type {
 	LinuxAppSessionInfo,
 	LinuxAppStartResult,
 } from "../shared/types.ts";
+import {
+	getProcessAudioState,
+	type LinuxAppAudioState,
+	setProcessAudioMute,
+	setProcessAudioVolume,
+} from "./linux-app-audio.ts";
 import { buildWtypeKeyArgs, formatCliToolError } from "./linux-app-controls.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "./linux-app-profiles.ts";
 import { applyHeadlessResolution, type HeadlessResizeResult } from "./linux-app-resize.ts";
@@ -1128,6 +1134,33 @@ export class LinuxAppPortalManager {
 				error: err instanceof Error ? err.message : String(err),
 			};
 		}
+	}
+
+	/**
+	 * Consulta e controla volume/mute do app Linux via `pactl` (PipeWire/PulseAudio).
+	 */
+	async getAudio(nodeId: string): Promise<LinuxAppAudioState> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.info.pid) {
+			return { available: true, found: false, muted: false, volume: 100, sinkInputIds: [] };
+		}
+		return getProcessAudioState(session.info.pid);
+	}
+
+	async setAudioMute(nodeId: string, muted: boolean): Promise<LinuxAppAudioState> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.info.pid) {
+			return { available: true, found: false, muted: false, volume: 100, sinkInputIds: [] };
+		}
+		return setProcessAudioMute(session.info.pid, muted);
+	}
+
+	async setAudioVolume(nodeId: string, volume: number): Promise<LinuxAppAudioState> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.info.pid) {
+			return { available: true, found: false, muted: false, volume: 100, sinkInputIds: [] };
+		}
+		return setProcessAudioVolume(session.info.pid, volume);
 	}
 
 	/**

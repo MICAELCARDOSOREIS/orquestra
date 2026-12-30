@@ -596,6 +596,33 @@ export interface OrquestraApi {
 		nodeId: string,
 		config: LinuxAppConfig,
 	): Promise<{ ok: boolean; pid?: number; error?: string }>;
+	linuxAppAudioGet(nodeId: string): Promise<{
+		available: boolean;
+		found: boolean;
+		muted: boolean;
+		volume: number;
+		sinkInputIds: number[];
+	}>;
+	linuxAppAudioMute(
+		nodeId: string,
+		muted: boolean,
+	): Promise<{
+		available: boolean;
+		found: boolean;
+		muted: boolean;
+		volume: number;
+		sinkInputIds: number[];
+	}>;
+	linuxAppAudioVolume(
+		nodeId: string,
+		volume: number,
+	): Promise<{
+		available: boolean;
+		found: boolean;
+		muted: boolean;
+		volume: number;
+		sinkInputIds: number[];
+	}>;
 	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
 	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
 	onLinuxAppStatus(cb: (info: LinuxAppSessionInfo) => void): () => void;

@@ -377,3 +377,33 @@
 	display: block !important;
 	outline: none;
 }
+
+.linux-app-audio-wrap {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.linux-app-audio-popover {
+	position: absolute;
+	top: calc(100% + 6px);
+	right: 0;
+	z-index: 50;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 10px;
+	border-radius: 8px;
+	background: #18181d;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: #e4e4e7;
+}
+
+.linux-app-audio-popover input[type="range"] {
+	width: 84px;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
