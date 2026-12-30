@@ -1,3 +1,4 @@
+import type { GitReply, GitRequest } from "../../../../../shared/git.ts";
 import type { DirEntry } from "../../../../../shared/types.ts";
 
 export interface FileSnippetResult {
@@ -23,6 +24,8 @@ export interface IFileExplorerDataSource {
 	readFileSnippet(filePath: string): Promise<FileSnippetResult>;
 	writeLinkedNoteFile(filePath: string, content: string): Promise<WriteLinkedNoteResult>;
 	gitDiff(dirPath: string): Promise<GitDiffResult>;
+	git(req: GitRequest): Promise<GitReply>;
+	sendToAgent(nodeId: string, text: string): Promise<boolean>;
 }
 
 export type DiffLineKind = "add" | "del" | "hunk" | "meta" | "context";

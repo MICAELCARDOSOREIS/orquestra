@@ -30,6 +30,7 @@ import { AgentHub } from "./agent-hub.ts";
 import { AgentIntegrations } from "./agent-integrations.ts";
 import { registerMemoryHandlers } from "./memory-monitor.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
+import { registerGitActions, toPastedPrompt } from "./git-actions.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
 import { PersistentSessions } from "./persistent-sessions.ts";
@@ -998,6 +999,20 @@ void app.whenReady().then(async () => {
 		assertAuthorizedSender(ev);
 		if (typeof dirPath !== "string") return { branch: "", status: "", diff: "" };
 		return gitDiff(dirPath, getAllowedRoots(cachedState));
+	});
+
+	registerGitActions(ipcMain, assertAuthorizedSender, () => getAllowedRoots(cachedState), async (nodeId, text) => {
+		const node = cachedState.workspaces.flatMap((w) => w.nodes).find((n) => n.id === nodeId);
+		// Em um shell comum o texto viraria comando.
+		if (node?.kind !== "terminal" || node.preset === "shell" || !node.command.trim()) return false;
+		const wasRunning = ptyManager.isRunning(nodeId);
+		if (!(await ensurePtyStarted(nodeId))) return false;
+		for (let i = 0; !wasRunning && i < 40; i++) {
+			await new Promise((r) => setTimeout(r, 250));
+			if (i > 8 && !ptyManager.isBusy(nodeId)) break;
+		}
+		ptyManager.write(nodeId, `${toPastedPrompt(text)}\r`);
+		return true;
 	});
 
 	ipcMain.handle(

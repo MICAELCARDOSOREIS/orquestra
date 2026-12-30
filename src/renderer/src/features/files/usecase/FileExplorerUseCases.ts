@@ -1,3 +1,4 @@
+import { buildReviewPrompt, type DiffRow, type GitReply, type GitRequest } from "../../../../../shared/git.ts";
 import type { DirEntry } from "../../../../../shared/types.ts";
 import { InfrastructureError, ValidationError } from "../../../shared/errors/domain-errors.ts";
 import {
@@ -54,6 +55,22 @@ export class FileExplorerUseCases implements IFileExplorerUseCases {
 			throw new InfrastructureError(
 				err instanceof Error ? err.message : "Não foi possível salvar o arquivo vinculado.",
 			);
+		}
+	}
+
+	async git<T = unknown>(req: GitRequest): Promise<GitReply<T>> {
+		try {
+			return (await this.#dataSource.git(req)) as GitReply<T>;
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : "Falha ao falar com o Git." };
+		}
+	}
+
+	async askAgent(nodeId: string, path: string, rows: readonly DiffRow[], comment: string): Promise<void> {
+		if (!comment.trim()) throw new ValidationError("Escreva o que o agente deve fazer.");
+		if (!rows.some((row) => row.kind !== "hunk")) throw new ValidationError("Selecione ao menos uma linha.");
+		if (!(await this.#dataSource.sendToAgent(nodeId, buildReviewPrompt(path, rows, comment)))) {
+			throw new InfrastructureError("O agente não está disponível. Abra o card dele e tente de novo.");
 		}
 	}
 

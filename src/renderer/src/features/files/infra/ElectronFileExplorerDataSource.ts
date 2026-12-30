@@ -1,3 +1,4 @@
+import type { GitReply, GitRequest } from "../../../../../shared/git.ts";
 import type { DirEntry } from "../../../../../shared/types.ts";
 import type {
 	FileSnippetResult,
@@ -21,5 +22,13 @@ export class ElectronFileExplorerDataSource implements IFileExplorerDataSource {
 
 	gitDiff(dirPath: string): Promise<GitDiffResult> {
 		return window.orquestra.gitDiff(dirPath);
+	}
+
+	git(req: GitRequest): Promise<GitReply> {
+		return window.orquestra.gitRun(req);
+	}
+
+	sendToAgent(nodeId: string, text: string): Promise<boolean> {
+		return window.orquestra.sendToAgent(nodeId, text);
 	}
 }

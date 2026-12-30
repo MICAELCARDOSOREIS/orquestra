@@ -9,6 +9,7 @@ export interface Viewport {
  * Aberto para presets customizados ilimitados (ex.: "claude-opus", "codex-fast"),
  * mantendo os IDs padrão conhecidos.
  */
+import type { GitReply, GitRequest } from "./git.ts";
 import type {
 	AgentActivity,
 	AgentDecision,
@@ -568,6 +569,9 @@ export interface OrquestraApi {
 	moveLinkedNote(id: string): Promise<{ok: boolean; error?: string; canceled?: boolean}>;
 	writeLinkedNoteFile(filePath: string, content: string): Promise<{ ok: boolean; error?: string }>;
 	gitDiff(dirPath: string): Promise<{ branch: string; status: string; diff: string }>;
+	gitRun(req: GitRequest): Promise<GitReply>;
+	/** Entrega uma instrução a um agente, abrindo-o se estiver parado. */
+	sendToAgent(nodeId: string, text: string): Promise<boolean>;
 	floorCreate(req: {
 		workspaceId: string;
 		name: string;

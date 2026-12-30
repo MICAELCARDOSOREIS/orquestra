@@ -305,6 +305,7 @@ const NodeCard = memo(function NodeCard({
 					selected={selected}
 					connecting={connecting}
 					renameSignal={renameSignal}
+					agents={peerAgents}
 					onSelect={() => layer.current.onCardSelect(node.id)}
 					onUpdate={updateSnapped}
 				/>
@@ -370,6 +371,11 @@ export function CanvasNodeLayer(props: CanvasNodeLayerProps) {
 		[terminalNodes, selectedNodeId],
 	);
 
+	const reviewAgents = useMemo(
+		() => terminalNodes.filter((t) => t.preset !== "shell" && t.command.trim() !== ""),
+		[terminalNodes],
+	);
+
 	return (
 		<>
 			{visibleNodes.map((original) => {
@@ -399,7 +405,9 @@ export function CanvasNodeLayer(props: CanvasNodeLayerProps) {
 						roles={props.roles}
 						notes={needsContext ? props.notes : EMPTY}
 						peerAgents={
-							!needsContext
+							node.kind === "files"
+								? reviewAgents
+								: !needsContext
 								? EMPTY
 								: node.id === selectedNodeId
 									? selectedPeers

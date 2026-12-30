@@ -4,19 +4,16 @@ import {
 	FileText,
 	Folder,
 	FolderTree,
-	GitBranch,
 	GitCompareArrows,
 	RefreshCw,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FileTreeNode } from "../../../../../shared/types.ts";
 import { handleRovingKeyDown } from "../../../shared/ui-format.ts";
-import {
-	classifyDiffLine,
-	formatFileSize,
-} from "../model/IFileExplorerDataSource.ts";
+import { formatFileSize } from "../model/IFileExplorerDataSource.ts";
 import type { IFileExplorerUseCases } from "../usecase/IFileExplorerUseCases.ts";
 import { useFileExplorerViewModel } from "../viewmodel/useFileExplorerViewModel.ts";
+import { GitReview, type ReviewAgent } from "./GitReview.tsx";
 
 const MIN_FILE_CARD_WIDTH = 360;
 const MIN_FILE_CARD_HEIGHT = 260;
@@ -28,6 +25,8 @@ export interface FileTreeCardProps {
 	selected: boolean;
 	connecting: boolean;
 	renameSignal?: number;
+	/** Agentes que podem receber pedidos de ajuste. */
+	agents: readonly ReviewAgent[];
 	onSelect: () => void;
 	onUpdate: (patch: Partial<FileTreeNode>) => void;
 	useCases?: IFileExplorerUseCases;
@@ -40,6 +39,7 @@ export function FileTreeCard({
 	selected,
 	connecting,
 	renameSignal,
+	agents,
 	onSelect,
 	onUpdate,
 	useCases,
@@ -125,8 +125,6 @@ export function FileTreeCard({
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 	};
-
-	const diffLines = vm.gitDiff?.diff ? vm.gitDiff.diff.split("\n") : [];
 
 	return (
 		<section
@@ -233,7 +231,7 @@ export function FileTreeCard({
 							onClick={() => vm.setActiveTab("diff")}
 						>
 							<GitCompareArrows size={11} aria-hidden="true" />
-							Git Diff
+							Revisão
 						</button>
 					</div>
 
@@ -380,60 +378,7 @@ export function FileTreeCard({
 					</div>
 				</div>
 			) : (
-				/* Aba Git Diff */
-				<div className="file-tree-pane">
-					<div className="file-tree-diff-bar">
-						<span className="file-tree-branch">
-							<GitBranch size={12} aria-hidden="true" />
-							{vm.gitDiff?.branch || "—"}
-						</span>
-						<span style={{ color: "var(--text-muted)", fontSize: "var(--ui-label)" }}>
-							{vm.loadingDiff ? "Atualizando..." : rootDir}
-						</span>
-					</div>
-
-					{vm.loadingDiff ? (
-						<div className="file-tree-msg">Consultando Git Diff...</div>
-					) : !vm.gitDiff || (!vm.gitDiff.status.trim() && !vm.gitDiff.diff.trim()) ? (
-						<div className="file-tree-msg" style={{ color: "var(--text-secondary)" }}>
-							Nenhuma alteração pendente neste diretório.
-						</div>
-					) : (
-						<div style={{ flex: 1, overflow: "auto", padding: 8 }}>
-							{vm.gitDiff.status.trim() && (
-								<pre className="file-tree-status">{vm.gitDiff.status.trim()}</pre>
-							)}
-
-							<div
-								style={{
-									fontFamily: "var(--font-mono)",
-									fontSize: "var(--ui-label)",
-									lineHeight: 1.45,
-								}}
-							>
-								{diffLines.map((line, idx) => {
-									const kind = classifyDiffLine(line);
-									const cls =
-										kind === "add"
-											? "is-add"
-											: kind === "del"
-												? "is-del"
-												: kind === "hunk"
-													? "is-hunk"
-													: kind === "meta"
-														? "is-meta"
-														: "";
-
-									return (
-										<div key={idx} className={`file-tree-diff-line ${cls}`}>
-											{line || " "}
-										</div>
-									);
-								})}
-							</div>
-						</div>
-					)}
-				</div>
+				<GitReview dir={rootDir} agents={agents} useCases={useCases} />
 			)}
 
 			<div className="resize-handle" onPointerDown={handleResizePointerDown} />

@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "..");
-const suites = ["smoke-e2e.mjs", "test-ui.cjs", ...fs.readdirSync(path.join(root, "scripts")).filter((f) => /^ui-.*\.cjs$/.test(f))]
+const suites = ["smoke-e2e.mjs", "test-ui.cjs", ...fs.readdirSync(path.join(root, "scripts")).filter((f) => /^ui-.*\.cjs$/.test(f) && f !== "ui-comum.cjs")]
 	.filter((f) => !process.argv[2] || f.includes(process.argv[2]));
 const isolated = spawnSync("labwc", ["--version"]).status === 0;
 const jobs = isolated ? Math.max(1, Number(process.env.ORQUESTRA_UI_JOBS) || 2) : 1;

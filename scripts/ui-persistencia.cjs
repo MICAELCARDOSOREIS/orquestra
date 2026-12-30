@@ -5,30 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-function loadPlaywright() {
-	for (const candidate of [
-		process.env.ORQUESTRA_PLAYWRIGHT_PATH,
-		"playwright",
-		path.join(os.homedir(), "Projetos", "diario", "node_modules", "playwright"),
-	].filter(Boolean)) {
-		try {
-			return require(candidate);
-		} catch {
-			// tenta o próximo
-		}
-	}
-	throw new Error("Playwright não encontrado; defina ORQUESTRA_PLAYWRIGHT_PATH.");
-}
-const { _electron } = loadPlaywright();
-
-async function until(check, what, ms = 8000) {
-	const end = Date.now() + ms;
-	while (Date.now() < end) {
-		if (await check()) return;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	assert.fail(`tempo esgotado: ${what}`);
-}
+const { abrir, esperar: until } = require("./ui-comum.cjs");
 
 async function run() {
 	if (spawnSync("tmux", ["-V"]).status !== 0) {
@@ -37,25 +14,15 @@ async function run() {
 	}
 	const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orq-persist-"));
 	fs.writeFileSync(path.join(tmp, "preferences.json"), JSON.stringify({ persist: true }));
-	const open = async () => {
-		const app = await _electron.launch({
-			executablePath: path.resolve("node_modules/electron/dist/electron"),
-			args: [".", "--user-data-dir=" + tmp],
-			env: { ...process.env, HOME: tmp, SHELL: "/bin/sh" },
-			timeout: 15000,
-		});
-		const page = await app.firstWindow();
-		page.setDefaultTimeout(6000);
-		return { app, page };
+	const open = async (primeira) => {
+		const { app, p } = await abrir(tmp, { primeira });
+		return { app, page: p };
 	};
 	const confPath = path.join(tmp, "persistent", "tmux.conf");
 	let server = "";
 	let current;
 	try {
-		current = await open();
-		await current.page.locator('.cli-welcome input[value="shell"]').check();
-		await current.page.locator('.cli-welcome button[type="submit"]').click();
-		await current.page.locator(".xterm").first().waitFor();
+		current = await open(true);
 		const active = () => current.page.evaluate(() => window.orquestra.ptyListActive());
 		await until(async () => Object.keys(await active()).length > 0, "PTY ativo");
 		const [nodeId, info] = Object.entries(await active())[0];
@@ -79,8 +46,7 @@ async function run() {
 		assert.ok(fs.existsSync(`/proc/${info.pid}`), "o shell continua vivo com o app fechado");
 		console.log("Sessão viva após fechar OK");
 
-		current = await open();
-		await current.page.locator(".xterm").first().waitFor();
+		current = await open(false);
 		await until(async () => (await active())[nodeId]?.pid === info.pid, "mesmo processo ao reabrir");
 		fs.rmSync(out);
 		// Prova variável, CLI e token antigos contra o socket da nova execução.

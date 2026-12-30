@@ -647,8 +647,8 @@ export function App() {
 	const handleAddFileTree = (containerSize: { width: number; height: number }) => {
 		const pos = findFreePosition(
 			floorNodes,
-			560,
-			460,
+			820,
+			540,
 			activeWorkspace.viewport,
 			containerSize.width,
 			containerSize.height,
@@ -661,8 +661,8 @@ export function App() {
 			name: "Arquivos & Git",
 			x: pos.x,
 			y: pos.y,
-			width: 560,
-			height: 460,
+			width: 820,
+			height: 540,
 			zIndex: maxZ + 1,
 			accent: "#60a5fa",
 		};

@@ -103,3 +103,12 @@ Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: 
 - Encerrar o card, liberar RAM e repouso encerram a sessão. Só fechar o app preserva.
 - Espaços do tipo tmux local também sobrevivem ao fechamento.
 - Verificação: `test/persistent-sessions.test.ts` e `scripts/ui-persistencia.cjs`.
+
+### Revisão no canvas — 30/12/2026
+
+- Contrato em `src/shared/git.ts`; operações em `src/main/git-actions.ts`, sempre `execFile`, caminhos literais e pasta dentro das raízes autorizadas.
+- O commit usa `--only`: o que estava preparado e não foi marcado fica de fora. A atualização é só `--ff-only`.
+- O PR nunca sai da própria branch de destino e envia a branch antes.
+- Pedido ao agente: colagem protegida, sem caracteres de controle, e só para cards de agente. Em um shell comum o texto viraria comando.
+- Enquanto há linhas escolhidas o trecho não se atualiza, para não citar a linha errada.
+- Verificação: `test/git-actions.test.ts` e `scripts/ui-revisao.cjs`. O PR real em GitHub/GitLab não foi exercitado, só simulado.
