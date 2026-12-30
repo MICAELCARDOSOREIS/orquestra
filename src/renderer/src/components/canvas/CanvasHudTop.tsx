@@ -31,6 +31,7 @@ import {
 	StickyNote,
 	Terminal as TerminalIcon,
 	Users,
+	ZoomIn,
 } from "lucide-react";
 import { zoomAtPoint } from "../../../../shared/canvas-math.ts";
 import { CANVAS_PREF_KEYS, safeWriteStorage } from "../../../../shared/preferences.ts";
@@ -222,6 +223,17 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 								</button>
 								<button
 									type="button"
+									role="menuitem"
+									className="hud-submenu-item"
+									onClick={() => {
+										props.onSetCanvasMenuOpen(false);
+										props.onOpenPartituras();
+									}}
+								>
+									<BookOpen size={14} aria-hidden="true" /> Partituras
+								</button>
+								<button
+									type="button"
 									role="menuitemcheckbox"
 									aria-checked={miniSidebar}
 									className="hud-submenu-item"
@@ -309,19 +321,19 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 					<MemoryHud onNotify={props.onNotify} onSnapshot={props.onMemorySnapshot} />
 				)}
 				{focused && navigationCards.length > 1 && (
-					<div className="focus-switcher" role="group" aria-label="Trocar cartão focado">
+					<div className="focus-switcher" role="group" aria-label="Trocar card focado">
 						<button
 							type="button"
 							className="focus-nav-btn"
-							aria-label="Cartão anterior"
-							title="Cartão anterior (Alt+← ou Ctrl+Shift+Tab)"
+							aria-label="Card anterior"
+							title="Card anterior (Alt+← ou Ctrl+Shift+Tab)"
 							onClick={() => props.onStepFocused(-1)}
 						>
 							<ChevronLeft size={16} aria-hidden="true" />
 						</button>
 						<span
 							className="focus-nav-label"
-							title="Alt+Setas ou Ctrl+Tab para trocar de cartão enquanto escreve"
+							title="Alt+Setas ou Ctrl+Tab para trocar de card enquanto escreve"
 						>
 							{focusedIndex + 1} / {navigationCards.length}
 							<kbd className="focus-nav-kbd">Alt+Setas</kbd>
@@ -329,8 +341,8 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 						<button
 							type="button"
 							className="focus-nav-btn"
-							aria-label="Próximo cartão"
-							title="Próximo cartão (Alt+→ ou Ctrl+Tab)"
+							aria-label="Próximo card"
+							title="Próximo card (Alt+→ ou Ctrl+Tab)"
 							onClick={() => props.onStepFocused(1)}
 						>
 							<ChevronRight size={16} aria-hidden="true" />
@@ -340,7 +352,7 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 				{focused ? (
 					<button
 						className="exit-focus"
-						title="Sair do foco (Esc) · Alt+Setas ou Ctrl+Tab para trocar de cartão enquanto escreve"
+						title="Sair do foco (Esc) · Alt+Setas ou Ctrl+Tab para trocar de card enquanto escreve"
 						onClick={props.onExitFocus}
 					>
 						Sair do foco · Esc
@@ -411,7 +423,7 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 								className="hud-submenu-item"
 								onClick={props.onSeparateCards}
 							>
-								<LayoutGrid size={15} /> Separar cartões sobrepostos
+								<LayoutGrid size={15} /> Separar cards sobrepostos
 							</button>
 							<button
 								type="button"
@@ -424,6 +436,7 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 									);
 								}}
 							>
+								<ZoomIn size={13} aria-hidden="true" />
 								<span>Zoom 100%</span>
 								<span className="hud-submenu-shortcut">Ctrl+0</span>
 							</button>
@@ -453,7 +466,7 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 								}}
 							>
 								<MessageSquare size={13} aria-hidden="true" />
-								<span>{showComposer ? "Ocultar composer" : "Mostrar composer"}</span>
+								<span>{showComposer ? "Ocultar campo de mensagem" : "Mostrar campo de mensagem"}</span>
 							</button>
 							<button
 								type="button"
@@ -465,7 +478,7 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 								}}
 							>
 								<Layers size={13} aria-hidden="true" />
-								<span>Gerenciar Floors</span>
+								<span>Gerenciar Andares</span>
 							</button>
 							{terminalNodes.length >= 2 && (
 								<button
@@ -475,13 +488,13 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 									onClick={() => {
 										props.onSetCanvasMenuOpen(false);
 										props.onCreateBand(
-											`Esquadrão ${visibleBands.length + 1}`,
+											`Grupo ${visibleBands.length + 1}`,
 											terminalNodes.map((t) => t.id),
 										);
 									}}
 								>
 									<Users size={13} aria-hidden="true" />
-									<span>Agrupar agentes em Band</span>
+									<span>Agrupar agentes</span>
 								</button>
 							)}
 							{visibleDrawings.length > 0 && (
@@ -504,15 +517,6 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 						</div>
 					)}
 				</div>
-				<button
-					type="button"
-					className="icon-btn"
-					title="Partituras (layouts salvos de times)"
-					aria-label="Partituras"
-					onClick={props.onOpenPartituras}
-				>
-					<BookOpen size={15} />
-				</button>
 				<button
 					type="button"
 					className="icon-btn"

@@ -10,8 +10,8 @@ const groups: Record<string, Partial<Record<keyof Preferences, string>>> = {
 	Notificações: {
 		turns: "Resposta final de um agente no chat",
 		questions: "Perguntas dos agentes",
-		floors: "Floor bloqueado ou aguardando revisão",
-		pullRequests: "Alterações locais em floors de pull requests",
+		floors: "Andar bloqueado ou aguardando revisão",
+		pullRequests: "Alterações locais em andares de pull requests",
 		badge: "Exibir contador no ícone quando disponível",
 		flash: "Destacar janela em segundo plano",
 	},

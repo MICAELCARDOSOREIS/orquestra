@@ -91,11 +91,34 @@ const api: OrquestraApi = {
 	ptyResize: (nodeId: string, cols: number, rows: number) =>
 		ipcRenderer.send("pty:resize", { nodeId, cols, rows }),
 	ptyKill: (nodeId: string) => ipcRenderer.invoke("pty:kill", nodeId),
+	ptyStop: (nodeId: string) => ipcRenderer.invoke("pty:stop", nodeId),
 	ptyKillMany: (nodeIds: string[]) => ipcRenderer.invoke("pty:kill-many", nodeIds),
 	ptyUnloadWorkspace: (workspaceId: string) =>
 		ipcRenderer.invoke("pty:unload-workspace", workspaceId),
 	ptyListActive: () => ipcRenderer.invoke("pty:list-active"),
 	ptyListProcesses: (nodeId: string) => ipcRenderer.invoke("pty:list-processes", nodeId),
+	agentActivity: () => ipcRenderer.invoke("agents:activity"),
+	agentSeen: (nodeId) => ipcRenderer.send("agents:seen", nodeId),
+	agentFocus: (nodeId) => ipcRenderer.send("agents:focus", nodeId),
+	agentDecide: (requestId, decision) => ipcRenderer.invoke("agents:decide", requestId, decision),
+	agentReply: (nodeId, text) => ipcRenderer.invoke("agents:reply", nodeId, text),
+	agentHistory: () => ipcRenderer.invoke("agents:history"),
+	agentHistoryClear: () => ipcRenderer.invoke("agents:history-clear"),
+	agentHistoryDiff: (turnId, file) => ipcRenderer.invoke("agents:history-diff", turnId, file),
+	agentSleepAfter: (minutes) => ipcRenderer.send("agents:sleep-after", minutes),
+	agentIntegrations: () => ipcRenderer.invoke("agents:integrations"),
+	agentIntegrationSet: (id, enabled) => ipcRenderer.invoke("agents:integration-set", id, enabled),
+	onAgentActivity: (cb) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			payload: import("../shared/agent-activity.ts").AgentActivity[],
+		) => cb(payload);
+		ipcRenderer.on("agents:activity-changed", listener);
+		return () => {
+			ipcRenderer.removeListener("agents:activity-changed", listener);
+		};
+	},
+	searchTerminals: (query) => ipcRenderer.invoke("pty:search", query),
 	onPtyData: (cb: (ev: PtyDataEvent) => void) => {
 		const listener = (_event: Electron.IpcRendererEvent, payload: PtyDataEvent) => cb(payload);
 		ipcRenderer.on("pty:data", listener);

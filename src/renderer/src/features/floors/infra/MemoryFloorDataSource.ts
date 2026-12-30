@@ -85,7 +85,7 @@ export class MemoryFloorDataSource implements IFloorDataSource {
 			return { ok: false, error };
 		}
 		this.floors.delete(req.floorId);
-		return { ok: true, message: "Floor removido." };
+		return { ok: true, message: "Andar removido." };
 	}
 
 	async floorUnload(req: UnloadFloorRequest): Promise<number> {

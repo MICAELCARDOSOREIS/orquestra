@@ -1,7 +1,7 @@
 /**
  * Monitor leve de memória do Orquestra (Linux 11 GiB RAM).
- * Lê `/proc/meminfo` sem processos externos, soma métricas dos processos
- * Electron (`app.getAppMetrics()`) e dos Apps Linux embutidos via `/proc`.
+ * Lê `/proc` sem processos externos e soma os processos do Electron, os Apps Linux embutidos
+ * e o que roda nos terminais, que costuma ser a maior parte.
  */
 
 import fs from "node:fs";
@@ -12,12 +12,15 @@ import type {
 	MemoryReclaimOptions,
 	MemoryReclaimResult,
 	MemorySnapshot,
+	MemoryTerminalItem,
 } from "../shared/types.ts";
 import {
 	LOW_MEMORY_THRESHOLD_MB,
 	parseMeminfo,
 	type SystemMemoryInfo,
 } from "../shared/memory.ts";
+import { unloadInactiveFloors } from "./floor-unload.ts";
+import { measureProcessTreeMetrics, readProcessMemoryBytes } from "./linux-app-metrics.ts";
 import type { LinuxAppPortalManager } from "./linux-app-portal.ts";
 import type { PtyManager } from "./pty-manager.ts";
 
@@ -49,13 +52,15 @@ export function collectMemorySnapshot(deps: Pick<MemoryMonitorDeps, "getState" |
 		const metrics = app.getAppMetrics();
 		electronProcesses = metrics.length;
 		for (const proc of metrics) {
-			electronKb += proc.memory?.workingSetSize ?? 0;
+			const bytes = readProcessMemoryBytes(proc.pid);
+			electronKb += bytes === null ? (proc.memory?.workingSetSize ?? 0) : bytes / 1024;
 		}
 	} catch {
 		// ignora em contextos sem Electron completo
 	}
 	const electronMb = Math.round(electronKb / 1024);
 
+	const active = deps.ptyManager.listActive();
 	const nodeNameMap = new Map<string, string>();
 	let loadedWebPortals = 0;
 	for (const ws of state.workspaces) {
@@ -83,7 +88,26 @@ export function collectMemorySnapshot(deps: Pick<MemoryMonitorDeps, "getState" |
 	}
 	linuxApps.sort((a, b) => b.memoryMb - a.memoryMb);
 
-	const activePtys = Object.keys(deps.ptyManager.listActive()).length;
+	const terminals: MemoryTerminalItem[] = [];
+	for (const item of deps.ptyManager.listActivity()) {
+		const pid = active[item.nodeId]?.pid;
+		if (!pid) continue;
+		const stats = measureProcessTreeMetrics(pid);
+		terminals.push({
+			nodeId: item.nodeId,
+			name: nodeNameMap.get(item.nodeId) ?? "Terminal",
+			memoryMb: stats.memoryMb,
+			pids: stats.pids,
+			busy:
+				item.state === "working" ||
+				item.state === "waiting" ||
+				(item.source === "output" && stats.pids > 1),
+		});
+	}
+	terminals.sort((a, b) => b.memoryMb - a.memoryMb);
+	const terminalsMb = terminals.reduce((sum, item) => sum + item.memoryMb, 0);
+
+	const activePtys = Object.keys(active).length;
 	const replayStats = deps.ptyManager.getExitedReplayStats();
 	const exitedReplayMb = Math.round((replayStats.bytes / (1024 * 1024)) * 10) / 10;
 
@@ -95,11 +119,13 @@ export function collectMemorySnapshot(deps: Pick<MemoryMonitorDeps, "getState" |
 		electronProcesses,
 		linuxAppsMb,
 		linuxApps,
+		terminals,
+		terminalsMb,
 		activePtys,
 		exitedReplays: replayStats.count,
 		exitedReplayMb,
 		loadedWebPortals,
-		totalMb: electronMb + linuxAppsMb,
+		totalMb: electronMb + linuxAppsMb + terminalsMb,
 		lowMemory: sys.totalMb > 0 && sys.availableMb < LOW_MEMORY_THRESHOLD_MB,
 	};
 }
@@ -120,37 +146,16 @@ export async function reclaimMemory(
 
 	let unloadedPtys = 0;
 	let unloadedPortals = 0;
-	const linuxAppIdsToStop: string[] = [];
+	let keptBusyPtys = 0;
+	let linuxAppIdsToStop: string[] = [];
 
 	if (doUnloadInactive) {
 		await deps.mutateState((draft) => {
-			const activeWsId = draft.activeWorkspaceId;
-			for (const ws of draft.workspaces) {
-				const isActiveWs = ws.id === activeWsId;
-				const activeFloorId = ws.activeFloorId ?? ws.floors[0]?.id;
-				if (!isActiveWs) {
-					unloadedPtys += deps.ptyManager.unloadWorkspace(ws.id);
-				}
-				for (const floor of ws.floors) {
-					const isActiveFloor = isActiveWs && floor.id === activeFloorId;
-					if (isActiveFloor) continue;
-					const floorNodes = ws.nodes.filter((n) => (n.floorId ?? ws.floors[0]?.id) === floor.id);
-					const ptyIds = floorNodes.filter((n) => n.kind === "terminal").map((n) => n.id);
-					if (isActiveWs && ptyIds.length > 0) {
-						unloadedPtys += deps.ptyManager.killMany(ptyIds);
-					}
-					for (const n of floorNodes) {
-						if (n.kind === "portal") {
-							if (n.linuxApp) linuxAppIdsToStop.push(n.id);
-							if (!n.unloaded) {
-								n.unloaded = true;
-								unloadedPortals++;
-							}
-						}
-					}
-					floor.unloaded = true;
-				}
-			}
+			const result = unloadInactiveFloors(draft, deps.ptyManager, options.floorKeys);
+			unloadedPtys = result.unloadedPtys;
+			unloadedPortals = result.unloadedPortals;
+			keptBusyPtys = result.keptBusyPtys;
+			linuxAppIdsToStop = result.linuxAppIds;
 		}, true);
 	}
 
@@ -191,6 +196,7 @@ export async function reclaimMemory(
 		unloadedPortals,
 		clearedReplays,
 		clearedCaches,
+		keptBusyPtys,
 		reclaimedMb,
 	};
 }
@@ -209,6 +215,9 @@ export function registerMemoryHandlers(deps: MemoryMonitorDeps): void {
 			unloadInactive: obj.unloadInactive === true,
 			clearCaches: obj.clearCaches === true,
 			clearReplays: obj.clearReplays !== false,
+			...(Array.isArray(obj.floorKeys)
+				? { floorKeys: obj.floorKeys.filter((key): key is string => typeof key === "string") }
+				: {}),
 		});
 	});
 }

@@ -146,7 +146,7 @@ export function FloorsPanel({
 		let hasError = false;
 
 		if (!cleanName) {
-			setNameError("Informe um nome para o floor.");
+			setNameError("Informe um nome para o andar.");
 			hasError = true;
 		} else {
 			setNameError("");
@@ -199,10 +199,10 @@ export function FloorsPanel({
 		<ModalDialog
 			open={open}
 			size="md"
-			title="Floors & Worktrees"
+			title="Andares & Worktrees"
 			subtitle={`${workspace.name} · ${plural(vm.floors.length, "andar", "andares")}`}
-			ariaLabel={`Floors de ${workspace.name}`}
-			closeLabel="Fechar painel de floors"
+			ariaLabel={`Andares de ${workspace.name}`}
+			closeLabel="Fechar painel de andares"
 			icon={<Layers size={17} />}
 			onRequestClose={handleRequestClose}
 			onClose={onClose}
@@ -226,7 +226,7 @@ export function FloorsPanel({
 					}}
 				>
 					{showCreate ? <X size={14} aria-hidden="true" /> : <Plus size={14} aria-hidden="true" />}
-					{showCreate ? "Fechar formulário" : "Novo floor"}
+					{showCreate ? "Fechar formulário" : "Novo andar"}
 				</button>
 			}
 		>
@@ -267,13 +267,13 @@ export function FloorsPanel({
 					onSubmit={(e) => void handleCreateSubmit(e)}
 				>
 					<div className="orq-form-header">
-						<h3 className="orq-form-title">Novo floor</h3>
+						<h3 className="orq-form-title">Novo andar</h3>
 						<span className="orq-field-hint">Isole contexto, branch ou pasta</span>
 					</div>
 
 					<div className="orq-field">
 						<label className="orq-field-label" htmlFor="floor-name-input">
-							Nome do floor
+							Nome do andar
 						</label>
 						<input
 							ref={nameInputRef}
@@ -394,7 +394,7 @@ export function FloorsPanel({
 									</span>
 								) : (
 									<span id="floor-branch-hint" className="orq-field-hint">
-										Deixe em branco para criar uma branch a partir do nome do floor.
+										Deixe em branco para criar uma branch a partir do nome do andar.
 									</span>
 								)}
 							</div>
@@ -423,7 +423,7 @@ export function FloorsPanel({
 
 					{confirmDiscard && (
 						<div className="orq-confirm-bar is-warn" role="region" aria-label="Descartar rascunho">
-							<span>Descartar os dados preenchidos neste novo floor?</span>
+							<span>Descartar os dados preenchidos neste novo andar?</span>
 							<div className="orq-confirm-actions">
 								<button
 									type="button"
@@ -459,7 +459,7 @@ export function FloorsPanel({
 							Cancelar
 						</button>
 						<button type="submit" className="btn accent" aria-disabled={vm.creating}>
-							{vm.creating ? "Criando…" : "Criar floor"}
+							{vm.creating ? "Criando…" : "Criar andar"}
 						</button>
 					</div>
 				</form>
@@ -470,7 +470,7 @@ export function FloorsPanel({
 					className="orq-form-card is-accent"
 					onSubmit={(e) => void handleConfirmLand(e)}
 				>
-					<h3 className="orq-form-title">Integrar (Land) floor “{landTarget.name}”</h3>
+					<h3 className="orq-form-title">Integrar (Land) andar “{landTarget.name}”</h3>
 					<div className="orq-field">
 						<label className="orq-field-label" htmlFor="floor-into-branch">
 							Branch de destino (opcional)
@@ -502,7 +502,7 @@ export function FloorsPanel({
 								checked={keepFloorOnLand}
 								onChange={(e) => setKeepFloorOnLand(e.target.checked)}
 							/>
-							Manter floor e worktree abertos após integrar
+							Manter andar e worktree abertos após integrar
 						</label>
 					</div>
 					<div className="orq-form-actions">
@@ -548,7 +548,7 @@ export function FloorsPanel({
 											type="button"
 											className="orq-item-title-btn"
 											aria-current={active ? "true" : undefined}
-											aria-label={`${active ? "Floor ativo" : "Ir para floor"} ${floor.name} (${statusLabel})`}
+											aria-label={`${active ? "Andar ativo" : "Ir para andar"} ${floor.name} (${statusLabel})`}
 											onClick={() => vm.switchFloor(floor.id)}
 										>
 											<span
@@ -607,7 +607,7 @@ export function FloorsPanel({
 								<div className="orq-item-actions">
 									<ChoiceField
 										className="orq-select orq-select-compact"
-										aria-label={`Status do floor ${floor.name}`}
+										aria-label={`Status do andar ${floor.name}`}
 										value={floor.statusState}
 										onChange={(e) =>
 											vm.updateFloorStatus({
@@ -627,8 +627,8 @@ export function FloorsPanel({
 										<button
 											type="button"
 											className="icon-btn"
-											title="Reativar floor"
-											aria-label={`Reativar floor ${floor.name}`}
+											title="Reativar andar"
+											aria-label={`Reativar andar ${floor.name}`}
 											disabled={busy}
 											onClick={() => vm.loadFloor(floor.id)}
 										>
@@ -638,8 +638,8 @@ export function FloorsPanel({
 										<button
 											type="button"
 											className="icon-btn"
-											title="Descarregar processos do floor (economizar RAM)"
-											aria-label={`Descarregar floor ${floor.name}`}
+											title="Descarregar processos do andar (economizar RAM)"
+											aria-label={`Descarregar andar ${floor.name}`}
 											disabled={busy}
 											onClick={() => {
 												if (nodeCount > 0) {
@@ -659,7 +659,7 @@ export function FloorsPanel({
 											type="button"
 											className="icon-btn"
 											title="Integrar (Land) worktree"
-											aria-label={`Integrar floor ${floor.name}`}
+											aria-label={`Integrar andar ${floor.name}`}
 											disabled={busy}
 											onClick={() => {
 												setShowCreate(false);
@@ -681,8 +681,8 @@ export function FloorsPanel({
 											<button
 												type="button"
 												className="icon-btn danger"
-												title="Excluir floor"
-												aria-label={`Excluir floor ${floor.name}`}
+												title="Excluir andar"
+												aria-label={`Excluir andar ${floor.name}`}
 												disabled={busy}
 												onClick={() => {
 													setConfirmUnloadId(null);
@@ -717,7 +717,7 @@ export function FloorsPanel({
 								>
 									<span>
 										Descarregar <strong>{floor.name}</strong>? Os processos dos{" "}
-										{plural(nodeCount, "card", "cards")} deste floor serão encerrados para liberar
+										{plural(nodeCount, "card", "cards")} deste andar serão encerrados para liberar
 										RAM.
 									</span>
 									<div className="orq-confirm-actions">
@@ -753,7 +753,7 @@ export function FloorsPanel({
 								>
 									<div className="orq-checkbox-list">
 										<strong>
-											Excluir floor “{floor.name}” ({plural(nodeCount, "card", "cards")})?
+											Excluir andar “{floor.name}” ({plural(nodeCount, "card", "cards")})?
 										</strong>
 										<div className="orq-checkbox-row-wrap">
 											<label className="orq-checkbox-label">

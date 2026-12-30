@@ -24,6 +24,11 @@ const Desktop = lazy(() => import("../Desktop.tsx").then((m) => ({ default: m.De
 const Shortcuts = lazy(() => import("../Shortcuts.tsx").then((m) => ({ default: m.Shortcuts })));
 const Storage = lazy(() => import("../Storage.tsx").then((m) => ({ default: m.Storage })));
 const Providers = lazy(() => import("../Providers.tsx").then((m) => ({ default: m.Providers })));
+const AgentIntegrationSettings = lazy(() =>
+	import("../../features/agents/view/AgentIntegrationSettings.tsx").then((m) => ({
+		default: m.AgentIntegrationSettings,
+	})),
+);
 const Agents = lazy(() => import("../Agents.tsx").then((m) => ({ default: m.Agents })));
 const Devices = lazy(() => import("../Devices.tsx").then((m) => ({ default: m.Devices })));
 const Backups = lazy(() => import("../Backups.tsx").then((m) => ({ default: m.Backups })));
@@ -373,6 +378,7 @@ export function CanvasSettingsDialog({
 											))}
 										</ChoiceField>
 									</label>
+									<AgentIntegrationSettings />
 									<Agents
 										workspace={workspace}
 										onOpenPresets={() => {

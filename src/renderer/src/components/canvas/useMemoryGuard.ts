@@ -6,6 +6,7 @@ const ALERT_COOLDOWN_MS = 10 * 60 * 1000;
 
 interface UseMemoryGuardParams {
 	autoSleepMinutes: number;
+	agentSleepMinutes: number;
 	lowMemoryAlert: boolean;
 	activeWorkspaceId: string;
 	activeFloorId: string;
@@ -19,6 +20,7 @@ interface UseMemoryGuardParams {
  */
 export function useMemoryGuard({
 	autoSleepMinutes,
+	agentSleepMinutes,
 	lowMemoryAlert,
 	activeWorkspaceId,
 	activeFloorId,
@@ -29,8 +31,17 @@ export function useMemoryGuard({
 	const lastAlertAtRef = useRef<number>(0);
 
 	useEffect(() => {
+		window.orquestra.agentSleepAfter(agentSleepMinutes);
+	}, [agentSleepMinutes]);
+
+	useEffect(() => {
 		const key = `${activeWorkspaceId}:${activeFloorId}`;
-		lastActiveRef.current.set(key, Date.now());
+		const seen = lastActiveRef.current;
+		seen.set(key, Date.now());
+		// A contagem começa quando se sai do andar, não quando se entra.
+		return () => {
+			seen.set(key, Date.now());
+		};
 	}, [activeWorkspaceId, activeFloorId]);
 
 	useEffect(() => {
@@ -38,33 +49,24 @@ export function useMemoryGuard({
 		const limitMs = autoSleepMinutes * 60 * 1000;
 		const timer = window.setInterval(() => {
 			const now = Date.now();
-			let shouldReclaim = false;
+			const floorKeys: string[] = [];
 			for (const ws of allWorkspaces) {
-				const isActiveWs = ws.id === activeWorkspaceId;
 				for (const floor of ws.floors) {
-					const isActiveFloor = isActiveWs && floor.id === activeFloorId;
-					if (isActiveFloor || floor.unloaded) continue;
+					if ((ws.id === activeWorkspaceId && floor.id === activeFloorId) || floor.unloaded) continue;
 					const key = `${ws.id}:${floor.id}`;
-					const last = lastActiveRef.current.get(key) ?? now;
-					if (!lastActiveRef.current.has(key)) {
-						lastActiveRef.current.set(key, now);
-						continue;
-					}
-					if (now - last >= limitMs) {
-						shouldReclaim = true;
-						break;
-					}
+					const last = lastActiveRef.current.get(key);
+					if (last === undefined) lastActiveRef.current.set(key, now);
+					else if (now - last >= limitMs) floorKeys.push(key);
 				}
-				if (shouldReclaim) break;
 			}
-			if (shouldReclaim) {
+			if (floorKeys.length > 0) {
 				void window.orquestra
-					.memoryReclaim({ unloadInactive: true, clearCaches: false, clearReplays: true })
+					.memoryReclaim({ unloadInactive: true, floorKeys, clearCaches: false, clearReplays: false })
 					.then((res) => {
 						if (res.unloadedPtys || res.stoppedLinuxApps || res.unloadedPortals) {
 							onNotify?.({
 								kind: "info",
-								message: `Hibernação automática: ${res.unloadedPtys} PTY(s), ${res.stoppedLinuxApps} app(s) Linux e ${res.unloadedPortals} portal(is) descarregados.`,
+								message: `Hibernação automática: ${res.unloadedPtys} terminal(is), ${res.stoppedLinuxApps} app(s) Linux e ${res.unloadedPortals} portal(is) descarregados.`,
 							});
 						}
 					})
@@ -91,7 +93,7 @@ export function useMemoryGuard({
 							.then((res) => {
 								onNotify?.({
 									kind: "info",
-									message: `Memória liberada (${res.stoppedLinuxApps} app(s) Linux, ${res.unloadedPortals} portal(is), ${res.clearedCaches} cache(s)).`,
+									message: `Memória liberada: ${res.unloadedPtys} terminal(is), ${res.stoppedLinuxApps} app(s) Linux e ${res.unloadedPortals} portal(is).${res.keptBusyPtys ? ` ${res.keptBusyPtys} terminal(is) ocupado(s) mantido(s).` : ""}`,
 								});
 							})
 							.catch(() => {});

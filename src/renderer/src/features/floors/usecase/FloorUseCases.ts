@@ -70,7 +70,7 @@ export class FloorUseCases implements IFloorUseCases {
 			(f) => f.name.trim().toLowerCase() === name.toLowerCase(),
 		);
 		if (duplicated) {
-			throw new ValidationError(`Já existe um floor chamado "${name}" neste workspace.`);
+			throw new ValidationError(`Já existe um andar chamado "${name}" neste workspace.`);
 		}
 
 		const branch = input.noGit || input.copyMode ? undefined : input.branch?.trim() || undefined;
@@ -78,7 +78,7 @@ export class FloorUseCases implements IFloorUseCases {
 		if (branchError) throw new ValidationError(branchError);
 
 		if (input.existingBranch && !branch) {
-			throw new ValidationError("Informe o nome da branch existente para criar o floor.");
+			throw new ValidationError("Informe o nome da branch existente para criar o andar.");
 		}
 
 		const res = await this.#dataSource.createFloor({
@@ -92,7 +92,7 @@ export class FloorUseCases implements IFloorUseCases {
 		});
 
 		if (!res.ok || !res.floor) {
-			throw new InfrastructureError(res.error ?? "Não foi possível criar o floor.");
+			throw new InfrastructureError(res.error ?? "Não foi possível criar o andar.");
 		}
 
 		const created = res.floor;
@@ -112,17 +112,17 @@ export class FloorUseCases implements IFloorUseCases {
 	): Promise<{ workspace: Workspace; message: string }> {
 		const target = workspace.floors.find((f) => f.id === input.floorId);
 		if (!target) {
-			throw new DomainError("Floor não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+			throw new DomainError("Andar não encontrado neste workspace.", "FLOOR_NOT_FOUND");
 		}
 		if (isGroundFloor(target)) {
 			throw new DomainError(
-				"O floor Ground é a base do workspace e não pode receber land.",
+				"O andar Térreo é a base do workspace e não pode receber land.",
 				"GROUND_FLOOR_PROTECTED",
 			);
 		}
 		if (!target.isWorktree) {
 			throw new DomainError(
-				"Apenas floors baseados em git worktree podem ser integrados (land).",
+				"Apenas andares baseados em git worktree podem ser integrados (land).",
 				"FLOOR_NOT_WORKTREE",
 			);
 		}
@@ -140,10 +140,10 @@ export class FloorUseCases implements IFloorUseCases {
 		});
 
 		if (!res.ok) {
-			throw new InfrastructureError(res.error ?? "Falha ao integrar o floor.");
+			throw new InfrastructureError(res.error ?? "Falha ao integrar o andar.");
 		}
 
-		const message = res.message ?? `Floor "${target.name}" integrado com sucesso.`;
+		const message = res.message ?? `Andar "${target.name}" integrado com sucesso.`;
 
 		// Bug #5: quando o worktree foi removido (e !keepFloor), encerrar PTYs dos nós do floor
 		// e remover o floor + seus nós do estado, retornando ao Ground.
@@ -185,11 +185,11 @@ export class FloorUseCases implements IFloorUseCases {
 	async deleteFloor(workspace: Workspace, input: DeleteFloorInput): Promise<Workspace> {
 		const target = workspace.floors.find((f) => f.id === input.floorId);
 		if (!target) {
-			throw new DomainError("Floor não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+			throw new DomainError("Andar não encontrado neste workspace.", "FLOOR_NOT_FOUND");
 		}
 		if (isGroundFloor(target)) {
 			throw new DomainError(
-				"Não é possível excluir o floor Ground do workspace.",
+				"Não é possível excluir o andar Térreo do workspace.",
 				"GROUND_FLOOR_PROTECTED",
 			);
 		}
@@ -210,7 +210,7 @@ export class FloorUseCases implements IFloorUseCases {
 		});
 
 		if (!res.ok) {
-			throw new InfrastructureError(res.error ?? "Não foi possível excluir o floor.");
+			throw new InfrastructureError(res.error ?? "Não foi possível excluir o andar.");
 		}
 
 		return removeFloorFromWorkspace(workspace, target.id);
@@ -222,7 +222,7 @@ export class FloorUseCases implements IFloorUseCases {
 	): Promise<{ workspace: Workspace; killedCount: number }> {
 		const target = workspace.floors.find((f) => f.id === floorId);
 		if (!target) {
-			throw new DomainError("Floor não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+			throw new DomainError("Andar não encontrado neste workspace.", "FLOOR_NOT_FOUND");
 		}
 
 		const killedCount = await this.#dataSource.floorUnload({
@@ -247,7 +247,7 @@ export class FloorUseCases implements IFloorUseCases {
 	loadFloor(workspace: Workspace, floorId: string): Workspace {
 		const target = workspace.floors.find((f) => f.id === floorId);
 		if (!target) {
-			throw new DomainError("Floor não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+			throw new DomainError("Andar não encontrado neste workspace.", "FLOOR_NOT_FOUND");
 		}
 
 		return {
@@ -266,7 +266,7 @@ export class FloorUseCases implements IFloorUseCases {
 	switchFloor(workspace: Workspace, floorId: string): Workspace {
 		const target = workspace.floors.find((f) => f.id === floorId);
 		if (!target) {
-			throw new DomainError("Floor selecionado não existe neste workspace.", "FLOOR_NOT_FOUND");
+			throw new DomainError("Andar selecionado não existe neste workspace.", "FLOOR_NOT_FOUND");
 		}
 		if (workspace.activeFloorId === floorId && !target.unloaded) return workspace;
 		return {
@@ -279,11 +279,11 @@ export class FloorUseCases implements IFloorUseCases {
 
 	updateFloorStatus(workspace: Workspace, input: UpdateFloorStatusInput): Workspace {
 		if (!isValidFloorStatus(input.statusState)) {
-			throw new ValidationError("Estado de status do floor inválido.");
+			throw new ValidationError("Estado de status do andar inválido.");
 		}
 		const exists = workspace.floors.some((f) => f.id === input.floorId);
 		if (!exists) {
-			throw new DomainError("Floor não encontrado neste workspace.", "FLOOR_NOT_FOUND");
+			throw new DomainError("Andar não encontrado neste workspace.", "FLOOR_NOT_FOUND");
 		}
 		return {
 			...workspace,

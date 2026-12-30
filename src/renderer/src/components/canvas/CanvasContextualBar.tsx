@@ -10,7 +10,6 @@ import {
 	Link2,
 	Lock as NoteLock,
 	Maximize2,
-	MessageSquare,
 	MessageSquareText,
 	Minus,
 	Plus,
@@ -53,7 +52,6 @@ export interface CanvasContextualBarProps {
 	placement: "note" | "terminal" | null;
 	marqueeBox: BoxRect | null;
 	overview: boolean;
-	showComposer: boolean;
 	colorMenuOpen: boolean;
 	stageSize: { width: number; height: number };
 	onSetColorMenuOpen: (v: boolean) => void;
@@ -68,7 +66,6 @@ export interface CanvasContextualBarProps {
 	onFitNote: (nodeId: string) => void;
 	onUpdateNode: (nodeId: string, patch: Partial<CanvasNode>) => void;
 	onCenterCard: (node: CanvasNode) => void;
-	onToggleComposer: () => void;
 	onSetConnectMode: (v: boolean) => void;
 	onSetConnectFromId: (v: string | null) => void;
 	onOpenConnections: (event: ReactMouseEvent<HTMLButtonElement>) => void;
@@ -108,7 +105,6 @@ export function CanvasContextualBar(props: CanvasContextualBarProps) {
 		placement,
 		marqueeBox,
 		overview,
-		showComposer,
 		colorMenuOpen,
 		stageSize,
 	} = props;
@@ -135,8 +131,8 @@ export function CanvasContextualBar(props: CanvasContextualBarProps) {
 						type="button"
 						className="icon-btn danger"
 						disabled={visibleDrawings.length === 0}
-						aria-label="Apagar todos os desenhos deste floor"
-						title="Apagar todos os desenhos deste floor"
+						aria-label="Apagar todos os desenhos deste andar"
+						title="Apagar todos os desenhos deste andar"
 						onClick={props.onClearDrawingsWithUndo}
 					>
 						<Trash2 size={14} aria-hidden="true" />
@@ -369,7 +365,7 @@ export function CanvasContextualBar(props: CanvasContextualBarProps) {
 						<>
 							<button
 								type="button"
-								className={`icon-btn ${selectedNode.chatMode ? "active" : ""}`}
+								className={`icon-btn labeled ${selectedNode.chatMode ? "active" : ""}`}
 								title={
 									selectedNode.chatMode
 										? "Alternar para Terminal PTY"
@@ -382,20 +378,8 @@ export function CanvasContextualBar(props: CanvasContextualBarProps) {
 									props.onUpdateNode(selectedNode.id, { chatMode: !selectedNode.chatMode })
 								}
 							>
-								<MessageSquareText size={15} />
-							</button>
-							<button
-								type="button"
-								className={`icon-btn ${showComposer ? "active" : ""}`}
-								title={
-									showComposer ? "Ocultar composer flutuante" : "Mostrar composer flutuante"
-								}
-								aria-label="Alternar composer"
-								aria-pressed={showComposer}
-								aria-keyshortcuts="Control+Shift+P"
-								onClick={props.onToggleComposer}
-							>
-								<MessageSquare size={15} />
+								<MessageSquareText size={15} aria-hidden="true" />
+								<span>Chat</span>
 							</button>
 							<span className="toolbar-divider" aria-hidden="true" />
 						</>
@@ -517,7 +501,7 @@ export function CanvasContextualBar(props: CanvasContextualBarProps) {
 							className="btn accent"
 							style={{ height: 32, fontSize: "var(--ui-label)", padding: "0 9px" }}
 							onClick={() => {
-								props.onCreateBand(`Esquadrão ${visibleBands.length + 1}`, [...selectedMultiIds]);
+								props.onCreateBand(`Grupo ${visibleBands.length + 1}`, [...selectedMultiIds]);
 								props.onClearMultiSelect();
 							}}
 						>

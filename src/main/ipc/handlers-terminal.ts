@@ -2,6 +2,7 @@
  * Handlers IPC de comunicação e inspeção de terminais: debug, list, ask, check, say, recall e notify.
  */
 
+import { AGENT_KINDS, isAgentState } from "../../shared/agent-activity.ts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -725,4 +726,46 @@ export async function handleNotify(ctx: IpcHandlerContext,
 	const title = asString(params.title) ?? "Orquestra";
 	await ctx.deps.notify?.(title, body);
 	return { id, ok: true, data: { title, body } };
+}
+
+/** Um agente informa o próprio estado; vale só para o terminal que fez a chamada. */
+export function handleStatus(
+	ctx: IpcHandlerContext,
+	id: string | undefined,
+	params: Record<string, unknown>,
+	callerNodeId: string | undefined,
+): IpcResponse {
+	if (!callerNodeId) {
+		return { id, ok: false, error: "Execute dentro de um terminal do Orquestra (ORQUESTRA_NODE_ID)." };
+	}
+	if (!isAgentState(params.state)) {
+		return { id, ok: false, error: "Estado inválido. Use working, waiting, done ou idle." };
+	}
+	if (!ctx.deps.ptyManager?.setAgentSignal?.(callerNodeId, params.state)) {
+		return { id, ok: false, error: `Terminal '${callerNodeId}' não está em execução.` };
+	}
+	ctx.deps.onAgentSignal?.(callerNodeId);
+	return { id, ok: true, data: { state: params.state } };
+}
+
+/** Aviso de um hook do agente deste terminal. */
+export async function handleHook(
+	ctx: IpcHandlerContext,
+	id: string | undefined,
+	params: Record<string, unknown>,
+	callerNodeId: string | undefined,
+	signal?: AbortSignal,
+): Promise<IpcResponse> {
+	const agent = AGENT_KINDS.find((kind) => kind === params.agent);
+	const { event } = params;
+	if (!callerNodeId || !agent || !event || typeof event !== "object" || Array.isArray(event)) {
+		return { id, ok: false, error: "Aviso de agente inválido." };
+	}
+	const output = await ctx.deps.onAgentHook?.(
+		callerNodeId,
+		agent,
+		event as Record<string, unknown>,
+		signal,
+	);
+	return { id, ok: true, data: { output: output ?? null } };
 }

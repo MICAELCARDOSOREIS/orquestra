@@ -15,6 +15,7 @@ import type {
 	PortalNode,
 	TerminalBounds,
 	TerminalNode,
+	Viewport,
 } from "../../../shared/types.ts";
 import { DEFAULT_TERMINAL_PRESETS } from "../../../shared/types.ts";
 import { CLOSE_MENUS_EVENT } from "../features/notes/view/NoteMenu.tsx";
@@ -42,7 +43,6 @@ import {
 	CanvasFloorOverview,
 	CanvasSelectionBoxes,
 } from "./canvas/CanvasWorldLayers.tsx";
-import { computeMinimapBounds } from "./canvas/canvas-helpers.tsx";
 import type {
 	BoxRect,
 	CanvasProps,
@@ -53,8 +53,11 @@ import { useCanvasKeyboard } from "./canvas/useCanvasKeyboard.ts";
 import { useCanvasLayout } from "./canvas/useCanvasLayout.ts";
 import { useCanvasPointer } from "./canvas/useCanvasPointer.ts";
 import { useCanvasPreferencesState } from "./canvas/useCanvasPreferencesState.ts";
+import { useLiveCamera } from "./canvas/useLiveCamera.ts";
 import { useMemoryGuard } from "./canvas/useMemoryGuard.ts";
 import "./FloorOverview.css";
+
+const FOCUS_VIEWPORT: Viewport = { x: 0, y: 0, zoom: 1 };
 
 export function Canvas({
 	layout: { prefs, update, reset: resetPrefs },
@@ -84,7 +87,11 @@ export function Canvas({
 	onImportNoteFile,
 	cliInfo,
 	onSelectNode,
-	onChangeViewport,
+	onChangeViewport: commitViewport,
+	resolveViewport,
+	canUndo,
+	canRedo,
+	onTravel,
 	onAddTerminal,
 	onAddNote,
 	onAddPortal,
@@ -111,6 +118,8 @@ export function Canvas({
 	onNotify,
 }: CanvasProps) {
 	const stageRef = useRef<HTMLDivElement | null>(null);
+	const worldRef = useRef<HTMLDivElement | null>(null);
+	const zoomLabelRef = useRef<HTMLButtonElement | null>(null);
 	const draftCable = useRef<SVGPathElement>(null);
 	const settings = useRef<HTMLDialogElement>(null);
 	const settingsSearchRef = useRef<HTMLInputElement | null>(null);
@@ -169,7 +178,6 @@ export function Canvas({
 	const [portalUrl, setPortalUrl] = useState("http://localhost:3000");
 	const [linuxAppOpen, setLinuxAppOpen] = useState(false);
 	const [linuxAppCmd, setLinuxAppCmd] = useState("");
-	const [viewportMoving, setViewportMoving] = useState(false);
 	const [linuxAppName, setLinuxAppName] = useState("");
 	const [linuxAppDeps, setLinuxAppDeps] =
 		useState<import("../../../shared/types.ts").LinuxAppDependencyStatus | null>(null);
@@ -183,8 +191,6 @@ export function Canvas({
 	const [drawWidth, setDrawWidth] = useState(3);
 	const [draftStroke, setDraftStroke] = useState<Array<{ x: number; y: number }> | null>(null);
 	const [erasingIds, setErasingIds] = useState<Set<string>>(() => new Set());
-	const [drawUndoStack, setDrawUndoStack] = useState<DrawingStroke[][]>([]);
-	const [drawRedoStack, setDrawRedoStack] = useState<DrawingStroke[][]>([]);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [activeStackTab, setActiveStackTab] = useState<Record<string, string>>({});
 	const [selectedMultiIds, setSelectedMultiIds] = useState<string[]>([]);
@@ -237,20 +243,24 @@ export function Canvas({
 		[workspace.drawings, workspace.activeFloorId],
 	);
 
-	const noteStacks = new Map<string, NoteNode[]>();
-	const portalStacks = new Map<string, PortalNode[]>();
-	for (const n of visibleNodes) {
-		if (!n.stackName) continue;
-		if (n.kind === "note") {
-			const arr = noteStacks.get(n.stackName) ?? [];
-			arr.push(n);
-			noteStacks.set(n.stackName, arr);
-		} else if (n.kind === "portal") {
-			const arr = portalStacks.get(n.stackName) ?? [];
-			arr.push(n);
-			portalStacks.set(n.stackName, arr);
+	const { noteStacks, portalStacks, notes, terminalNodes } = useMemo(() => {
+		const noteStacks = new Map<string, NoteNode[]>();
+		const portalStacks = new Map<string, PortalNode[]>();
+		for (const n of visibleNodes) {
+			if (!n.stackName) continue;
+			if (n.kind === "note") {
+				noteStacks.set(n.stackName, [...(noteStacks.get(n.stackName) ?? []), n]);
+			} else if (n.kind === "portal") {
+				portalStacks.set(n.stackName, [...(portalStacks.get(n.stackName) ?? []), n]);
+			}
 		}
-	}
+		return {
+			noteStacks,
+			portalStacks,
+			notes: visibleNodes.filter((n): n is NoteNode => n.kind === "note"),
+			terminalNodes: visibleNodes.filter((n): n is TerminalNode => n.kind === "terminal"),
+		};
+	}, [visibleNodes]);
 
 	const isHiddenInStack = (node: CanvasNode): boolean => {
 		if (!node.stackName) return false;
@@ -274,12 +284,21 @@ export function Canvas({
 	const focused = visibleNodes.some((n) => n.id === focusId) ? focusId : null;
 	const assisted = prefs.mode === "assist";
 	const limits: [number, number] = workspace.viewport.limits ?? [MIN_ZOOM, MAX_ZOOM];
-	const viewport = focused ? { x: 0, y: 0, zoom: 1 } : workspace.viewport;
-	useEffect(() => {
-		setViewportMoving(true);
-		const timer = window.setTimeout(() => setViewportMoving(false), 180);
-		return () => window.clearTimeout(timer);
-	}, [viewport.x, viewport.y, viewport.zoom]);
+	const viewport = focused ? FOCUS_VIEWPORT : workspace.viewport;
+	const camera = useLiveCamera({
+		stageRef,
+		worldRef,
+		zoomLabelRef,
+		viewport,
+		scope: `${workspace.id}:${workspace.activeFloorId}:${focused ?? ""}`,
+		grid,
+		resolve: resolveViewport,
+		onCommit: commitViewport,
+	});
+	const onChangeViewport = (next: Viewport) => {
+		camera.cancel();
+		commitViewport(next);
+	};
 	const navigationCards = visibleNodes.filter((node) => !isHiddenInStack(node));
 	const selectedNode = visibleNodes.find((n) => n.id === selectedNodeId) ?? null;
 
@@ -299,6 +318,7 @@ export function Canvas({
 		onLayout,
 		onUpdateNode,
 		onChangeViewport,
+		onTravel,
 		onSelectNode,
 		onSetFocusId: setFocusId,
 		onSetControls: setControls,
@@ -310,6 +330,7 @@ export function Canvas({
 	const { stageSize, guide, edge } = layoutCtrl;
 	const memoryGuard = useMemoryGuard({
 		autoSleepMinutes: prefs.autoSleepMinutes ?? 0,
+		agentSleepMinutes: prefs.agentSleepMinutes,
 		lowMemoryAlert: prefs.lowMemoryAlert !== false,
 		activeWorkspaceId: workspace.id,
 		activeFloorId: workspace.activeFloorId ?? workspace.floors[0]?.id ?? "",
@@ -380,13 +401,10 @@ export function Canvas({
 	}, [canvasMenuOpen, createMenu, portalMenuOpen, editorMenuOpen, colorMenuOpen]);
 
 	useEffect(() => {
-		layoutCtrl.history.current = { past: [], future: [] };
 		setFocusId(null);
 		setControls(false);
 		setSelectedMultiIds([]);
 		setOverview(false);
-		setDrawUndoStack([]);
-		setDrawRedoStack([]);
 		groupDragRef.current = null;
 	}, [workspace.id, workspace.activeFloorId]);
 
@@ -438,25 +456,6 @@ export function Canvas({
 		},
 		[onClearDrawings, onRestoreDrawings],
 	);
-	const pushDrawUndoSnapshot = useCallback((snap: readonly DrawingStroke[]) => {
-		setDrawUndoStack((prev) => [...prev.slice(-39), [...snap]]);
-		setDrawRedoStack([]);
-	}, []);
-	const handleDrawUndo = useCallback(() => {
-		if (drawUndoStack.length === 0) return;
-		const target = drawUndoStack[drawUndoStack.length - 1]!;
-		setDrawUndoStack((prev) => prev.slice(0, -1));
-		setDrawRedoStack((r) => [...r.slice(-39), [...visibleDrawings]]);
-		replaceFloorDrawings(target);
-	}, [drawUndoStack, replaceFloorDrawings, visibleDrawings]);
-	const handleDrawRedo = useCallback(() => {
-		if (drawRedoStack.length === 0) return;
-		const target = drawRedoStack[drawRedoStack.length - 1]!;
-		setDrawRedoStack((prev) => prev.slice(0, -1));
-		setDrawUndoStack((u) => [...u.slice(-39), [...visibleDrawings]]);
-		replaceFloorDrawings(target);
-	}, [drawRedoStack, replaceFloorDrawings, visibleDrawings]);
-
 	const openConnections = (event: React.MouseEvent<HTMLButtonElement>) => {
 		if (document.activeElement instanceof HTMLElement) {
 			connectionsReturnFocusRef.current = document.activeElement;
@@ -554,15 +553,13 @@ export function Canvas({
 		onRenameNode: triggerRenameNode,
 		onRequestCloseNode: requestCloseNode,
 		onTravel: layoutCtrl.travel,
-		onDrawUndo: handleDrawUndo,
-		onDrawRedo: handleDrawRedo,
 		onChangeViewport,
 		onFrameCards: layoutCtrl.frameCards,
 		prefs,
 		visibleNodes,
 	});
 
-	const { handleStagePointerDown, handleWheel } = useCanvasPointer({
+	const { handleStagePointerDown } = useCanvasPointer({
 		stageRef,
 		contextReturnFocusRef,
 		focused,
@@ -592,12 +589,11 @@ export function Canvas({
 		onAddNote,
 		onSetErasingIds: setErasingIds,
 		onSetDraftStroke: setDraftStroke,
-		onPushDrawUndoSnapshot: pushDrawUndoSnapshot,
 		onReplaceFloorDrawings: replaceFloorDrawings,
 		onAddDrawing,
 		onRestoreDrawings,
 		onSetPanning: setPanning,
-		onChangeViewport,
+		camera,
 		onSetConnectMode: setConnectMode,
 		onSetConnectFromId: setConnectFromId,
 		onSelectNode,
@@ -643,22 +639,9 @@ export function Canvas({
 		onSelectNode(nodeId);
 	};
 
-	const minimapBounds = computeMinimapBounds(viewport, stageSize, visibleNodes);
-	const handleMinimapClick = (e: React.MouseEvent<HTMLDivElement>) => {
-		const rect = e.currentTarget.getBoundingClientRect();
-		const worldX = minimapBounds.minX + ((e.clientX - rect.left) / rect.width) * minimapBounds.width;
-		const worldY = minimapBounds.minY + ((e.clientY - rect.top) / rect.height) * minimapBounds.height;
-		onChangeViewport({
-			...viewport,
-			x: Math.round(stageSize.width / 2 - worldX * viewport.zoom),
-			y: Math.round(stageSize.height / 2 - worldY * viewport.zoom),
-		});
-	};
-
 	const handleClearDrawingsWithUndo = () => {
 		const snap = [...visibleDrawings];
 		if (snap.length === 0) return;
-		pushDrawUndoSnapshot(snap);
 		onClearDrawings();
 		onNotify?.({
 			kind: "info",
@@ -683,7 +666,6 @@ export function Canvas({
 		setRestartCounter((prev) => ({ ...prev, [nodeId]: (prev[nodeId] ?? 0) + 1 }));
 	};
 
-	const notes = visibleNodes.filter((n): n is NoteNode => n.kind === "note");
 	const confirmCloseNode = confirmCloseId
 		? visibleNodes.find((n) => n.id === confirmCloseId) ?? null
 		: null;
@@ -696,7 +678,6 @@ export function Canvas({
 	const linked = visibleEdges.filter(
 		(e) => e.fromId === selectedNodeId || e.toId === selectedNodeId,
 	);
-	const terminalNodes = visibleNodes.filter((n) => n.kind === "terminal");
 
 	return (
 		<main
@@ -716,18 +697,7 @@ export function Canvas({
 					? "far"
 					: "normal"
 			}
-			style={
-				{
-					"--canvas-inv-zoom": String(Math.min(2.4, Math.max(1, 1 / Math.max(0.25, viewport.zoom)))),
-					...(grid
-						? {
-								backgroundPosition: `${viewport.x}px ${viewport.y}px`,
-								backgroundSize: `${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px ${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px`,
-							}
-						: {}),
-				} as React.CSSProperties
-			}
-			className={`canvas-stage ${panning ? "panning" : ""} ${viewportMoving ? "interacting" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""} ${placement ? "place-card-mode" : ""}`}
+			className={`canvas-stage ${panning ? "panning" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""} ${placement ? "place-card-mode" : ""}`}
 			onPointerDown={handleStagePointerDown}
 			onPointerMove={
 				connectMode && connectFromId
@@ -762,7 +732,6 @@ export function Canvas({
 				const id = (e.target as Element).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
 				if (id && id !== selectedNodeId) onSelectNode(id);
 			}}
-			onWheel={handleWheel}
 			onKeyDown={(e) => {
 				const anchor = (e.target as Element).closest(".hud-menu-anchor");
 				const menu = anchor?.querySelector(".hud-submenu");
@@ -847,17 +816,15 @@ export function Canvas({
 					selectedNode={selectedNode} selectedMultiIds={selectedMultiIds} linked={linked}
 					noteStacks={noteStacks} connectMode={connectMode} connectFromId={connectFromId}
 					drawMode={drawMode} drawTool={drawTool} drawColor={drawColor} drawWidth={drawWidth}
-					canUndoDraw={drawUndoStack.length > 0} canRedoDraw={drawRedoStack.length > 0}
-					placement={placement} marqueeBox={marqueeBox} overview={overview}
-					showComposer={showComposer} colorMenuOpen={colorMenuOpen} stageSize={stageSize}
+					canUndoDraw={canUndo} canRedoDraw={canRedo}
+					placement={placement} marqueeBox={marqueeBox} overview={overview} colorMenuOpen={colorMenuOpen} stageSize={stageSize}
 					onSetColorMenuOpen={setColorMenuOpen} onSetDrawTool={setDrawTool}
 					onSetDrawColor={setDrawColor} onSetDrawWidth={setDrawWidth}
-					onDrawUndo={handleDrawUndo} onDrawRedo={handleDrawRedo}
+					onDrawUndo={() => layoutCtrl.travel(false)} onDrawRedo={() => layoutCtrl.travel(true)}
 					onClearDrawingsWithUndo={handleClearDrawingsWithUndo} onSetNoteHost={setNoteHost}
 					onRenameNode={triggerRenameNode}
 					onFitNote={(nodeId) => setFitNoteCounter((prev) => ({ ...prev, [nodeId]: (prev[nodeId] ?? 0) + 1 }))}
 					onUpdateNode={onUpdateNode} onCenterCard={layoutCtrl.centerCard}
-					onToggleComposer={() => setShowComposer((v) => !v)}
 					onSetConnectMode={setConnectMode} onSetConnectFromId={setConnectFromId}
 					onOpenConnections={openConnections} onStackNode={onStackNode} onUnstackNode={onUnstackNode}
 					onAddNote={onAddNote} onSetActiveStackTab={setActiveStackTab}
@@ -912,17 +879,7 @@ export function Canvas({
 				inert={overview}
 				style={overview ? planeStyle(activeIndex) : undefined}
 			>
-				<div
-					className="canvas-world"
-					style={{
-						// Durante pan/zoom usa translate3d na GPU; em repouso usa translate inteiro
-						// para o Chromium re-rasterizar texto, ícones e bordas nítidos na escala real.
-						transform:
-							panning || viewportMoving
-								? `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`
-								: `translate(${Math.round(viewport.x)}px, ${Math.round(viewport.y)}px) scale(${viewport.zoom})`,
-					}}
-				>
+				<div ref={worldRef} className="canvas-world">
 					<CanvasBandsLayer
 						visibleBands={visibleBands} visibleNodes={visibleNodes} onDissolveBand={onDissolveBand}
 					/>
@@ -947,7 +904,7 @@ export function Canvas({
 						workspace={workspace} activeDir={activeDir} roles={roles} allWorkspaces={allWorkspaces}
 						showComposer={showComposer} fontSize={fontSize} cursorBlink={cursorBlink}
 						renameCounter={renameCounter} fitNoteCounter={fitNoteCounter} restartCounter={restartCounter}
-						onRememberMove={layoutCtrl.rememberMove} onSetGuide={layoutCtrl.setGuide}
+						onSetGuide={layoutCtrl.setGuide}
 						onFinishSplit={layoutCtrl.finishSplit} onUpdateNode={onUpdateNode}
 						onChangeViewport={onChangeViewport} onCardSelect={handleCardSelect}
 						onSelectNode={onSelectNode} onSetActiveStackTab={setActiveStackTab}
@@ -983,13 +940,13 @@ export function Canvas({
 
 			<CanvasHudBottom
 				bottomX={prefs.bottomX} bottomY={prefs.bottomY} showMinimap={showMinimap}
-				minimapBounds={minimapBounds} navigationCards={navigationCards}
+				camera={camera} zoomLabelRef={zoomLabelRef} visibleNodes={visibleNodes} navigationCards={navigationCards}
 				selectedNodeId={selectedNodeId} overview={overview} floorsOpen={floorsOpen}
 				floorStack={floorStack} activeFloor={activeFloor} workspace={workspace}
 				quickStartPresets={quickStartPresets} cardIndex={layoutCtrl.cardIndex}
 				viewport={viewport} limits={limits} zoomDelta={zoomDelta} stageSize={stageSize}
 				floorOptionsRef={floorOptionsRef} floorTriggerRef={floorTriggerRef}
-				onMoveBar={layoutCtrl.moveBar} onMinimapClick={handleMinimapClick}
+				onMoveBar={layoutCtrl.moveBar}
 				onCloseMinimap={() => setShowMinimap(false)} onToggleMinimap={() => setShowMinimap((v) => !v)}
 				onSelectNode={onSelectNode} onCenterCard={layoutCtrl.centerCard}
 				onToggleOverview={() => setOverview((v) => !v)} onCloseOverview={() => setOverview(false)}
@@ -1035,8 +992,8 @@ export function Canvas({
 							limits: range,
 						})
 					}
-					undo={layoutCtrl.history.current.past.length ? () => layoutCtrl.travel(false) : undefined}
-					redo={layoutCtrl.history.current.future.length ? () => layoutCtrl.travel(true) : undefined}
+					undo={canUndo ? () => layoutCtrl.travel(false) : undefined}
+					redo={canRedo ? () => layoutCtrl.travel(true) : undefined}
 					lock={() => selectedNode && onUpdateNode(selectedNode.id, { positionLocked: !selectedNode.positionLocked })}
 					duplicate={() => {
 						if (selectedNode?.kind === "terminal") {

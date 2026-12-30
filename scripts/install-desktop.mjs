@@ -47,7 +47,7 @@ try {
 const launcherScript = `#!/usr/bin/env bash
 set -euo pipefail
 cd "${repoRoot}"
-exec "${electronBin}" . --ozone-platform-hint=auto "$@"
+exec "${electronBin}" . "$@"
 `;
 await fs.writeFile(launcherPath, launcherScript, { encoding: "utf8", mode: 0o755 });
 await fs.chmod(launcherPath, 0o755);

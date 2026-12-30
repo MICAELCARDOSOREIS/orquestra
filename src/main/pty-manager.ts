@@ -21,6 +21,14 @@ import type {
 	PtyStatusEvent,
 	RemoteSpaceConfig,
 } from "../shared/types.ts";
+import {
+	type AgentActivity,
+	type AgentSignal,
+	type AgentState,
+	findLastMatchingLine,
+	resolveAgentState,
+	type TerminalMatch,
+} from "../shared/agent-activity.ts";
 import { buildRemoteSpawnSpec, killTmuxSession, type RemoteExecutor } from "./remote-spaces.ts";
 
 export interface PtyProcess {
@@ -52,6 +60,11 @@ interface ManagedSession {
 	replayLength: number;
 	totalChars: number;
 	lastOutputAt: number;
+	/** Última saída que não é eco de digitação nem redesenho por redimensionamento. */
+	lastActivityAt: number;
+	lastUserEventAt: number;
+	signal?: AgentSignal;
+	reported?: Pick<AgentActivity, "state" | "since">;
 	detectedSessionId?: string;
 	sessionScanTail: string;
 	dataDisposable?: { dispose(): void } | void;
@@ -66,6 +79,7 @@ interface ExitedReplaySnapshot {
 
 const MAX_REPLAY_CHARS = 120_000;
 const MAX_EXITED_REPLAYS = 32;
+const ECHO_WINDOW_MS = 300;
 const MAX_PROCESS_TREE_SIZE = 128;
 const MAX_PROCESS_CMD_CHARS = 200;
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
@@ -445,6 +459,8 @@ export class PtyManager {
 				replayLength: 0,
 				totalChars: 0,
 				lastOutputAt: Date.now(),
+				lastActivityAt: 0,
+				lastUserEventAt: Date.now(),
 				sessionScanTail: "",
 			};
 			this.#sessions.set(req.nodeId, session);
@@ -454,7 +470,9 @@ export class PtyManager {
 				if (this.#sessions.get(req.nodeId) !== session) {
 					return;
 				}
-				session.lastOutputAt = Date.now();
+				const now = Date.now();
+				session.lastOutputAt = now;
+				if (now - session.lastUserEventAt > ECHO_WINDOW_MS) session.lastActivityAt = now;
 				session.totalChars += data.length;
 				appendReplayChunk(session, data);
 
@@ -520,13 +538,57 @@ export class PtyManager {
 	write(nodeId: string, data: string): void {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return;
+		session.lastUserEventAt = Date.now();
+		// Responder ao agente encerra o "terminou" ou "precisa de você" sem esperar o próximo aviso.
+		if (session.signal && session.signal.state !== "working" && /[\r\n]/.test(data)) {
+			session.signal = { state: "working", at: Date.now() };
+		}
 		session.pty.write(data);
+	}
+
+	/** Registra o estado informado pelo próprio agente. */
+	setAgentSignal(nodeId: string, state: AgentState): boolean {
+		const session = this.#sessions.get(nodeId);
+		if (!session) return false;
+		session.signal = { state, at: Date.now() };
+		return true;
+	}
+
+	/** O usuário viu o resultado: "terminou" deixa de pedir atenção. */
+	markAgentSeen(nodeId: string): void {
+		const session = this.#sessions.get(nodeId);
+		if (session?.signal?.state === "done") session.signal = { state: "idle", at: Date.now() };
+	}
+
+	listActivity(now = Date.now()): AgentActivity[] {
+		return [...this.#sessions.values()].map((session) => {
+			const { state, source } = resolveAgentState(session.signal, session.lastActivityAt, now);
+			if (session.reported?.state !== state) session.reported = { state, since: now };
+			return {
+				nodeId: session.nodeId,
+				workspaceId: session.workspaceId,
+				state,
+				source,
+				since: session.reported.since,
+			};
+		});
+	}
+
+	/** Procura no histórico em memória dos terminais abertos. */
+	searchOutput(query: string): TerminalMatch[] {
+		const matches: TerminalMatch[] = [];
+		for (const session of this.#sessions.values()) {
+			const line = findLastMatchingLine(stripAnsi(getReplayText(session)), query);
+			if (line) matches.push({ nodeId: session.nodeId, workspaceId: session.workspaceId, line });
+		}
+		return matches;
 	}
 
 	resize(nodeId: string, cols: number, rows: number): void {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return;
 		const size = clampGrid(cols, rows);
+		session.lastUserEventAt = Date.now();
 		try {
 			session.pty.resize(size.cols, size.rows);
 		} catch {
@@ -540,6 +602,14 @@ export class PtyManager {
 		this.#recordExitedReplay(session);
 		this.#sessions.delete(nodeId);
 		this.#disposeAndKill(session);
+		return true;
+	}
+
+	/** Encerra a pedido do usuário e avisa o card, que passa a oferecer o reinício. */
+	stop(nodeId: string, status: "exited" | "sleeping" = "exited"): boolean {
+		const workspaceId = this.#sessions.get(nodeId)?.workspaceId;
+		if (!workspaceId || !this.kill(nodeId)) return false;
+		this.#callbacks.onStatus({ nodeId, workspaceId, status, exitCode: 0 });
 		return true;
 	}
 
@@ -680,6 +750,23 @@ export class PtyManager {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return false;
 		return Date.now() - session.lastOutputAt < quietWindowMs;
+	}
+
+	/**
+	 * Indica trabalho em andamento que não pode ser encerrado sem pedido explícito:
+	 * agente trabalhando ou à espera de resposta, saída recente, processo filho vivo
+	 * (build, servidor) ou sessão remota, cujos
+	 * processos não são visíveis daqui.
+	 */
+	hasOngoingWork(nodeId: string, quietWindowMs = 15_000): boolean {
+		const session = this.#sessions.get(nodeId);
+		if (!session) return false;
+		if (session.remote) return true;
+		if (session.signal) {
+			const { state } = resolveAgentState(session.signal, session.lastActivityAt, Date.now());
+			if (state === "working" || state === "waiting") return true;
+		}
+		return this.isBusy(nodeId, quietWindowMs) || this.listProcesses(nodeId).length > 1;
 	}
 
 	getExitedReplayStats(): { count: number; bytes: number } {

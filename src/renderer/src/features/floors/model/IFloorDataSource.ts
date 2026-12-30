@@ -77,9 +77,9 @@ export function isValidFloorStatus(value: string): value is FloorStatusState {
 
 export function validateFloorName(raw: string): string | null {
 	const trimmed = raw.trim();
-	if (!trimmed) return "Informe um nome para o floor.";
-	if (trimmed.length > 60) return "O nome do floor deve ter no máximo 60 caracteres.";
-	if (UNSAFE_NAME_RE.test(trimmed)) return "O nome do floor contém caracteres inválidos.";
+	if (!trimmed) return "Informe um nome para o andar.";
+	if (trimmed.length > 60) return "O nome do andar deve ter no máximo 60 caracteres.";
+	if (UNSAFE_NAME_RE.test(trimmed)) return "O nome do andar contém caracteres inválidos.";
 	return null;
 }
 

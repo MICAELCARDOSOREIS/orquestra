@@ -358,8 +358,8 @@ export function TerminalComposer({
 									onAttachMenuOpenChange(false);
 									onPromptChange((prev) =>
 										prev
-											? `${prev} crie um novo floor isolado com orquestra floor create`
-											: "crie um novo floor isolado com orquestra floor create ",
+											? `${prev} crie um novo andar isolado com orquestra andar create`
+											: "crie um novo andar isolado com orquestra andar create ",
 									);
 									focusComposerEnd();
 								}}

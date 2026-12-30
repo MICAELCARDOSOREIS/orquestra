@@ -3,6 +3,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { Folder, Rows2 } from "lucide-react";
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
+import { useAgentState } from "../features/agents/viewmodel/useAgentActivity.ts";
 import type {
 	AgentRole,
 	ChatMessage,
@@ -107,21 +108,7 @@ export function TerminalCard({
 		});
 	}, []);
 
-	const [busy, setBusy] = useState(false);
-	const idleTimer = useRef<number | undefined>(undefined);
-	useEffect(() => () => window.clearTimeout(idleTimer.current), []);
-	const handleIncomingPtyData = useCallback(
-		(data: string) => {
-			writeToTerminal(data);
-			if (idleTimer.current === undefined) setBusy(true);
-			window.clearTimeout(idleTimer.current);
-			idleTimer.current = window.setTimeout(() => {
-				idleTimer.current = undefined;
-				setBusy(false);
-			}, 2500);
-		},
-		[writeToTerminal],
-	);
+	const agentState = useAgentState(node.id);
 
 	const toggleAutoScrollLock = useCallback(() => {
 		setAutoScrollLocked((prev) => {
@@ -136,10 +123,11 @@ export function TerminalCard({
 
 	const session = useTerminalSessionViewModel({
 		nodeId: node.id,
-		onData: handleIncomingPtyData,
+		onData: writeToTerminal,
 	});
 	const onReleaseFocusRef = useRef(onReleaseFocus);
 	const previousStatus = useRef(session.status.kind);
+	const wakeRef = useRef(false);
 	useEffect(() => {
 		if (
 			node.monitorActivity &&
@@ -228,6 +216,8 @@ export function TerminalCard({
 		});
 
 		let cancelled = false;
+		const wake = wakeRef.current;
+		wakeRef.current = false;
 		const roleChanged = prevRoleIdRef.current !== node.roleId;
 		prevRoleIdRef.current = node.roleId;
 		const boot = roleChanged ? sessionRef.current.restart : sessionRef.current.startSession;
@@ -239,6 +229,7 @@ export function TerminalCard({
 			roleId: node.roleId,
 			cols: term.cols,
 			rows: term.rows,
+			wake,
 		}).then((res) => {
 			if (cancelled || !res) return;
 			if (res.replay) {
@@ -348,6 +339,22 @@ export function TerminalCard({
 		window.addEventListener("pointerup", onUp);
 	};
 
+	const handleWake = useCallback(() => {
+		wakeRef.current = true;
+		setLocalRestart((n) => n + 1);
+	}, []);
+	// Abrir o card retoma a conversa; com a janela fora de foco, espera o usuário voltar.
+	const sleeping = session.status.kind === "sleeping";
+	useEffect(() => {
+		if (!sleeping || !selected) return;
+		if (document.hasFocus()) {
+			handleWake();
+			return;
+		}
+		window.addEventListener("focus", handleWake, { once: true });
+		return () => window.removeEventListener("focus", handleWake);
+	}, [sleeping, selected, handleWake]);
+
 	const handleRestart = async () => {
 		await session.kill();
 		setLocalRestart((n) => n + 1);
@@ -423,7 +430,7 @@ export function TerminalCard({
 				node={node}
 				availableRoles={availableRoles}
 				sessionStatus={session.status}
-				busy={busy}
+				agentState={agentState}
 				autoScrollLocked={autoScrollLocked}
 				effectiveCwd={effectiveCwd}
 				renameSignal={renameSignal}
@@ -490,6 +497,15 @@ export function TerminalCard({
 						attachMenuOpen={attachMenuOpen}
 						onAttachMenuOpenChange={setAttachMenuOpen}
 					/>
+				)}
+
+				{sleeping && (
+					<div className="terminal-banner" role="status">
+						<span>Em repouso para poupar RAM. A conversa foi mantida.</span>
+						<button type="button" className="btn accent" onClick={handleWake}>
+							Retomar
+						</button>
+					</div>
 				)}
 
 				{session.status.kind === "exited" && (

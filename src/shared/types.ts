@@ -9,6 +9,15 @@ export interface Viewport {
  * Aberto para presets customizados ilimitados (ex.: "claude-opus", "codex-fast"),
  * mantendo os IDs padrão conhecidos.
  */
+import type {
+	AgentActivity,
+	AgentDecision,
+	AgentIntegration,
+	AgentIntegrationId,
+	AgentTurn,
+	TerminalMatch,
+} from "./agent-activity.ts";
+
 export type TerminalPresetId = string;
 
 export interface TerminalPreset {
@@ -393,12 +402,16 @@ export interface PtyStartRequest {
 	rows: number;
 	extraEnv?: Record<string, string>;
 	remote?: RemoteSpaceConfig;
+	/** Retoma um agente em repouso; sem isto ele continua em repouso. */
+	wake?: boolean;
 }
 
 export interface PtyStartResponse {
 	ok: boolean;
 	pid?: number;
 	reused?: boolean;
+	/** Nada foi aberto: o agente segue em repouso e `replay` traz a última tela. */
+	sleeping?: boolean;
 	replay?: string;
 	error?: string;
 }
@@ -411,7 +424,7 @@ export interface PtyDataEvent {
 export interface PtyStatusEvent {
 	nodeId: string;
 	workspaceId: string;
-	status: "running" | "exited" | "error";
+	status: "running" | "exited" | "error" | "sleeping";
 	pid?: number;
 	exitCode?: number;
 	error?: string;
@@ -541,7 +554,7 @@ export interface OrquestraApi {
 	desktopInfo(action:string): Promise<string>;
 	openEditor(workspaceId: string, floorId: string, editor: "code" | "antigravity"): Promise<boolean>;
 	loadState(): Promise<AppState>;
-	saveState(state: AppState): Promise<{ ok: true; revision?: number }>;
+	saveState(state: AppState): Promise<{ ok: boolean; revision?: number }>;
 	onStateChanged(cb: (state: AppState) => void): () => void;
 	pickDirectory(defaultPath?: string): Promise<string | null>;
 	pickFiles(defaultPath?: string): Promise<string[]>;
@@ -642,10 +655,30 @@ export interface OrquestraApi {
 	ptyWrite(nodeId: string, data: string): void;
 	ptyResize(nodeId: string, cols: number, rows: number): void;
 	ptyKill(nodeId: string): Promise<void>;
+	/** Encerra e deixa o card no estado "sessão encerrada". */
+	ptyStop(nodeId: string): Promise<boolean>;
 	ptyKillMany(nodeIds: string[]): Promise<number>;
 	ptyUnloadWorkspace(workspaceId: string): Promise<number>;
 	ptyListActive(): Promise<Record<string, ActivePtyInfo>>;
 	ptyListProcesses(nodeId: string): Promise<PtyProcessInfo[]>;
+	agentActivity(): Promise<AgentActivity[]>;
+	agentSeen(nodeId: string): void;
+	/** Informa o card em uso com a janela em foco. */
+	agentFocus(nodeId: string | null): void;
+	/** Responde ao pedido exibido; `false` se ele já não estiver pendente. */
+	agentDecide(requestId: string, decision: AgentDecision): Promise<boolean>;
+	/** Envia texto a um agente parado; `false` se ele não puder receber agora. */
+	agentReply(nodeId: string, text: string): Promise<boolean>;
+	agentHistory(): Promise<AgentTurn[]>;
+	agentHistoryClear(): Promise<void>;
+	/** O que o agente mudou no arquivo naquele pedido; `null` se não houver registro. */
+	agentHistoryDiff(turnId: string, file: string): Promise<string | null>;
+	/** Minutos parado até um agente entrar em repouso; 0 desliga. */
+	agentSleepAfter(minutes: number): void;
+	agentIntegrations(): Promise<AgentIntegration[]>;
+	agentIntegrationSet(id: AgentIntegrationId, enabled: boolean): Promise<AgentIntegration>;
+	onAgentActivity(cb: (items: AgentActivity[]) => void): () => void;
+	searchTerminals(query: string): Promise<TerminalMatch[]>;
 	onPtyData(cb: (ev: PtyDataEvent) => void): () => void;
 	onPtyStatus(cb: (ev: PtyStatusEvent) => void): () => void;
 }
@@ -658,6 +691,15 @@ export interface MemoryLinuxAppItem {
 	pids: number;
 }
 
+export interface MemoryTerminalItem {
+	nodeId: string;
+	name: string;
+	memoryMb: number;
+	pids: number;
+	/** Trabalhando, à espera de resposta ou com um processo que não se sabe se terminou. */
+	busy: boolean;
+}
+
 export interface MemorySnapshot {
 	systemTotalMb: number;
 	systemAvailableMb: number;
@@ -666,6 +708,9 @@ export interface MemorySnapshot {
 	electronProcesses: number;
 	linuxAppsMb: number;
 	linuxApps: MemoryLinuxAppItem[];
+	/** Terminais com tudo o que roda neles, do maior para o menor. */
+	terminals: MemoryTerminalItem[];
+	terminalsMb: number;
 	activePtys: number;
 	exitedReplays: number;
 	exitedReplayMb: number;
@@ -675,13 +720,18 @@ export interface MemorySnapshot {
 }
 
 export interface MemoryReclaimOptions {
+	/** Descarrega andares fora de uso. Andares com terminal ocupado são sempre preservados. */
 	unloadInactive?: boolean;
+	/** Restringe `unloadInactive` a estes andares, no formato `workspaceId:floorId`. */
+	floorKeys?: string[];
 	clearCaches?: boolean;
 	clearReplays?: boolean;
 }
 
 export interface MemoryReclaimResult {
 	ok: boolean;
+	/** Terminais mantidos porque há trabalho em andamento no andar. */
+	keptBusyPtys: number;
 	unloadedPtys: number;
 	stoppedLinuxApps: number;
 	unloadedPortals: number;

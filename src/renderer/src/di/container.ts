@@ -5,6 +5,9 @@
  * implementações concretas de DataSources e conectá-las aos UseCases.
  */
 
+import { ElectronAgentActivitySource } from "../features/agents/infra/ElectronAgentActivitySource.ts";
+import { AgentActivityStore } from "../features/agents/model/AgentActivityStore.ts";
+import { registerAgentActivityStore } from "../features/agents/viewmodel/useAgentActivity.ts";
 import { ElectronFileExplorerDataSource } from "../features/files/infra/ElectronFileExplorerDataSource.ts";
 import { FileExplorerUseCases } from "../features/files/usecase/FileExplorerUseCases.ts";
 import type { IFileExplorerUseCases } from "../features/files/usecase/IFileExplorerUseCases.ts";
@@ -47,6 +50,7 @@ const presetUseCases = new PresetUseCases();
 const fileExplorerUseCases = new FileExplorerUseCases(new ElectronFileExplorerDataSource());
 const terminalUseCases = new TerminalUseCases(new ElectronTerminalDataSource());
 
+registerAgentActivityStore(new AgentActivityStore(new ElectronAgentActivitySource()));
 registerDefaultFloorUseCases(floorUseCases);
 registerDefaultRoutineUseCases(routineUseCases);
 registerDefaultFileExplorerUseCases(fileExplorerUseCases);

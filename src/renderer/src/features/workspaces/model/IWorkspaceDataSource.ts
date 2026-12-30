@@ -1,7 +1,7 @@
 import type { ActivePtyInfo, AppState, PtyStatusEvent, RemoteSpaceConfig } from "../../../../../shared/types.ts";
 
 export interface SaveStateResult {
-	readonly ok: true;
+	readonly ok: boolean;
 	readonly revision?: number;
 }
 

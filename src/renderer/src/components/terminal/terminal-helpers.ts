@@ -48,7 +48,7 @@ export function buildMentionCandidates(
 		})),
 		{
 			label: "@NovoFloor",
-			insert: "crie um novo floor isolado com `orquestra floor create` ",
+			insert: "crie um novo andar isolado com `orquestra andar create` ",
 			kind: "ação",
 		},
 	];

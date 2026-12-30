@@ -129,7 +129,7 @@ export function usePartiturasViewModel(
 				onStateChange(res.state);
 				const bandsSuffix =
 					res.addedBands.length > 0
-						? ` e ${plural(res.addedBands.length, "banda", "bandas")}`
+						? ` e ${plural(res.addedBands.length, "grupo", "grupos")}`
 						: "";
 				setNotice(
 					`Partitura aplicada: ${plural(res.addedNodes.length, "card", "cards")}, ${plural(res.addedEdges.length, "conexão", "conexões")}${bandsSuffix}.`,

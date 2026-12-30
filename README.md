@@ -27,7 +27,6 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 | Foco | Amplia um cartão temporariamente. Clique duas vezes no cabeçalho do terminal ou pressione Esc para voltar. |
 
 - No modo Assistido, arraste o cabeçalho do terminal até a borda esquerda, direita, superior ou inferior. A divisão usa o outro terminal desbloqueado mais à frente quando há espaço.
-- No canvas, use **Ctrl+Z** e **Ctrl+Shift+Z** para desfazer e refazer movimentos. O histórico guarda até 40 ajustes e é reiniciado ao trocar de andar ou espaço de trabalho.
 - Selecione um cartão e abra **Organizar canvas** para bloquear sua posição. Para terminais, ajuste também a fonte ou revise uma cópia das configurações antes de criar uma nova sessão.
 - Selecione vários cartões por arraste para agrupá-los por projeto. Use **Salvar ou aplicar layout** para abrir Partituras.
 - Arraste as alças pontilhadas para mover as barras. Use **Repor posição das barras** se precisar recuperá-las. O minimapa permite ir diretamente a um cartão pelo nome.
@@ -37,6 +36,18 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 
 - Linux (Wayland/Niri ou X11), Node.js 24+, `npm`, toolchain C++ (`make`, `g++`, `python3`) para o módulo nativo `node-pty`.
 - **Opcional — Portal de Apps Linux embutidos:** `labwc` e `wayvnc` (no Arch/CachyOS: `sudo pacman -S labwc wayvnc`), além de `grim` (screenshots) e `wtype` (digitação/teclas via CLI). O controle de mouse (`click`, `move`, `scroll`) usa RFB 3.8 nativo em Node sem exigir `ydotool` ou root.
+
+## Central de agentes, busca e desfazer
+
+- **Central de agentes:** o botão no rodapé da barra lateral mostra quem precisa de você, quem terminou e quem trabalha. `Ctrl+Shift+A` leva ao próximo que pede atenção.
+- **Responder pela Central:** permita ou negue um pedido, responda a uma pergunta ou envie a próxima instrução sem ir até o card. O pedido aparece inteiro, e só a interface aprova: nenhum agente aprova outro.
+- **Planos do Claude Code:** leia o plano na Central e aprove, ou escreva o que mudar. Aprovado por ali, ele ainda pede permissão para cada edição.
+- **Histórico:** o que cada agente recebeu, quanto tempo levou, quantos comandos rodou e quais arquivos alterou com ferramentas de edição. Fica só neste computador, com os 200 pedidos mais recentes. Clique em um arquivo para ver o que o agente mudou nele naquele pedido; alterações feitas por comandos, como `sed`, podem não aparecer.
+- **Repouso:** um agente parado há 60 minutos é encerrado para liberar RAM e retoma a conversa quando você abre o card. Ajuste ou desligue em "Organizar canvas" → Memória. Não entram em repouso agentes trabalhando, à espera de você, com texto não enviado, com processos próprios abertos ou sem estado confirmado pelos hooks.
+- **Estado real:** o Claude Code avisa sozinho. Codex e OpenCode são ativados em Configurações, Agentes; no Codex, também é preciso confiar nos hooks com `/hooks`. Nos demais, o estado é estimado pela saída do terminal ou informado com `orquestra status <working|waiting|done|idle>`.
+- **Memória:** o monitor mostra o uso real, inclui os agentes e permite encerrar os que estão parados.
+- **Busca no conteúdo:** em `Ctrl+K`, a partir de três letras, a busca inclui o texto de notas e terminais de todos os workspaces.
+- **Desfazer:** `Ctrl+Z` e `Ctrl+Shift+Z` valem para mover, editar, conectar, desenhar e fechar cards. O histórico é separado por andar e nunca encerra terminais.
 
 ## CLI para agentes de IA (`orquestra app`)
 

@@ -106,6 +106,8 @@ export function useTerminalSessionViewModel(
 				setStatus({ kind: "running", pid: ev.pid });
 			} else if (ev.status === "exited") {
 				setStatus({ kind: "exited", exitCode: ev.exitCode });
+			} else if (ev.status === "sleeping") {
+				setStatus({ kind: "sleeping" });
 			} else if (ev.status === "error") {
 				setStatus({ kind: "error", message: ev.error ?? "Erro ao iniciar o terminal." });
 			}
@@ -122,7 +124,7 @@ export function useTerminalSessionViewModel(
 			setStatus({ kind: "starting" });
 			try {
 				const res = await useCases.start(req);
-				setStatus({ kind: "running", pid: res.pid });
+				setStatus(res.sleeping ? { kind: "sleeping" } : { kind: "running", pid: res.pid });
 				return res;
 			} catch (err) {
 				setStatus({

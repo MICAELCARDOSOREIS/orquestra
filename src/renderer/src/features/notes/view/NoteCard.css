@@ -1,9 +1,9 @@
 .canvas-card.note-card.paper-note {
 	overflow: visible;
 	border: 0;
-	border-radius: 7px;
-	color: #5c4035;
-	box-shadow: 0 7px 22px #0003;
+	border-radius: var(--r-md);
+	color: var(--orange-38);
+	box-shadow: 0 7px 22px var(--black-a20);
 }
 
 .canvas-card.note-card.paper-note.selected:not(.portal-card) {
@@ -14,8 +14,8 @@
 	content: "";
 	position: absolute;
 	inset: -4px;
-	border: 2px dashed #008fff;
-	border-radius: 10px;
+	border: 2px dashed var(--blue-66);
+	border-radius: var(--r-lg);
 	pointer-events: none;
 }
 
@@ -72,27 +72,25 @@
 }
 
 .high-contrast .paper-note .note-tabs .fichario-tab {
-	background: #181818 !important;
+	background: var(--gray-20) !important;
 	color: white;
 }
 
 .high-contrast .paper-note .note-tabs .fichario-tab.active {
-	box-shadow: inset 0 0 0 2px #ffda35;
+	box-shadow: inset 0 0 0 2px var(--yellow-91);
 }
 
 .paper-note.note-card :is(.note-markdown-preview,.note-textarea) {
 	min-height: 0;
 	padding: 0 10px 10px;
-	border-radius: 0 0 7px 7px;
+	border-radius: 0 0 var(--r-md) var(--r-md);
 	line-height: 1.4;
-	scrollbar-width: thin;
-	scrollbar-color: #553b2c60 transparent;
 	user-select: text;
 }
 
 .paper-note.note-card .card-header {
 	flex: 0 0 26px;
-	border-radius: 7px 7px 0 0;
+	border-radius: var(--r-md) var(--r-md) 0 0;
 }
 
 .paper-note .card-header:not(:hover,:focus-within) :is(.card-mini-btn,.card-title) {
@@ -106,8 +104,8 @@
 .paper-note :is(.md-code-block, .md-inline-code) { font-size: .95em; }
 .paper-note .md-quote { border-color: currentColor; }
 .paper-note .md-empty { color: inherit; }
-.paper-note .note-markdown-preview img { display: block; border-radius: 4px; }
-.paper-note .md-checkbox-row input { accent-color: #6c493d; }
+.paper-note .note-markdown-preview img { display: block; border-radius: var(--r-xs); }
+.paper-note .md-checkbox-row input { accent-color: var(--orange-46); }
 
 .hud-top-center .hud-pill .note-menu.hud-submenu {
 	min-width: 0;
@@ -125,14 +123,14 @@
 .note-tools .note-menu .color-dot-btn.active { outline: 1px solid white; outline-offset: 1px; }
 
 .hud-top-center .hud-pill .note-menu .hud-submenu-item {
-	font-size: 15px;
+	font-size: var(--fs-xl);
 	padding: 5px 8px;
 	min-height: 34px;
 }
 
 .note-stack-name { display: flex; align-items: center; gap: 5px; }
 .note-stack-name .text-input { width: 145px; }
-.note-tools .note-size-row .note-font-size-badge { min-width: 26px; font-size: 15px; }
+.note-tools .note-size-row .note-font-size-badge { min-width: 26px; font-size: var(--fs-xl); }
 
 .paper-note.note-card .card-header.note-grip {
 	background: transparent;
@@ -165,7 +163,7 @@
 	outline: none;
 	box-shadow: none;
 	padding: 2px 4px;
-	border-radius: 3px;
+	border-radius: var(--r-xs);
 	line-height: 1.35;
 }
 .note-link-status { display:inline-flex; align-items:center; gap:4px; font:11px system-ui; }
@@ -190,7 +188,7 @@
 .paper-note .md-p { overflow-wrap:anywhere; }
 .paper-note .md-li { margin:0; }
 .paper-note .note-markdown-preview { cursor:text; }
-.paper-note .note-tabs .fichario-tab { font-size:14px; height:110px; }
+.paper-note .note-tabs .fichario-tab { font-size:var(--fs-lg); height:110px; }
 .note-swatches { display:grid; grid-template-columns:repeat(5,24px); gap:5px; padding:3px; }
 .note-swatches button.color-dot-btn, .note-swatches input[type=color] {
 	width:24px; height:24px; padding:0; border-radius:50%; border:1px solid #0001; cursor:pointer; position:relative;
@@ -212,22 +210,22 @@
 .note-font-more {
 	justify-content:center;
 	color:var(--text-secondary);
-	font-size:11.5px;
+	font-size:var(--fs-sm);
 	margin-top:4px;
 }
 .note-font-list { width:210px; padding:1px; }
 .note-font-list input {
-	width:100%; height:29px; padding:4px 8px; border-radius:6px; background:#ffffff08;
-	border:1px solid #ffffff2b; color:#eee; font:15px system-ui;
+	width:100%; height:29px; padding:4px 8px; border-radius:var(--r-sm); background:var(--white-a3);
+	border:1px solid var(--white-a17); color:var(--gray-97); font:15px system-ui;
 }
-.note-font-options { overflow:auto; max-height:min(38vh,306px); margin-top:4px; scrollbar-width:thin; }
+.note-font-options { overflow:auto; max-height:min(38vh,306px); margin-top:4px; }
 .note-font-options button { width:100%; justify-content:space-between; }
-.note-font-options [aria-checked=true] { background:#ffffff12; }
+.note-font-options [aria-checked=true] { background:var(--white-a6); }
 .note-font-options span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .hud-top-center .hud-pill.contextual:has(.note-tools) .icon-btn { width:27px; height:27px; }
 .hud-top-center .hud-pill.contextual:has(.note-tools) { gap:1px; padding:4px 9px; }
 .hud-top-center .hud-pill.contextual .note-tools .note-menu {
 	left:50%; transform:translateX(-50%); top:calc(100% + 10px);
-	border-radius:8px; background:#2a2a2d; animation:none;
+	border-radius:var(--r-md); background:var(--gray-28); animation:none;
 }
 .hud-top-center .hud-pill.contextual .note-tools .note-menu:has(.note-font-list) { left:0; transform:none; }

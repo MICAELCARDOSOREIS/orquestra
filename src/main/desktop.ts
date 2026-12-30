@@ -190,19 +190,26 @@ export function desktop() {
 		},
 		notify(before: AppState, after: AppState) {
 			if (!(prefs.turns || prefs.questions || prefs.floors || prefs.pullRequests)) return;
-			for (const { key, body } of changes(before, after)) {
-				if (!prefs[key]) continue;
-				if (Notification.isSupported()) {
-					const n = new Notification({ title: "Orquestra", body });
-					n.on("click", reveal);
-					n.show();
-				}
-				if (win && !win.isDestroyed() && !win.isFocused()) {
-					unread++;
-					if (prefs.badge) app.setBadgeCount(unread);
-					if (prefs.flash) win.flashFrame(true);
-				}
-			}
+			for (const { key, body } of changes(before, after)) announce(key, body);
+		},
+		/** Aviso de um agente; com a janela em foco, a Central de agentes já basta. */
+		notifyAgent(key: "turns" | "questions", body: string) {
+			if (!win || win.isDestroyed() || win.isFocused()) return;
+			announce(key, body);
 		},
 	};
+
+	function announce(key: ReturnType<typeof changes>[number]["key"], body: string) {
+		if (!prefs[key]) return;
+		if (Notification.isSupported()) {
+			const n = new Notification({ title: "Orquestra", body });
+			n.on("click", reveal);
+			n.show();
+		}
+		if (win && !win.isDestroyed() && !win.isFocused()) {
+			unread++;
+			if (prefs.badge) app.setBadgeCount(unread);
+			if (prefs.flash) win.flashFrame(true);
+		}
+	}
 }

@@ -29,7 +29,7 @@ const existingSockets = new Set(
 
 const child = spawn(
 	electronBin,
-	[".", "--ozone-platform-hint=auto", `--user-data-dir=${tmpUserData}`],
+	[".", `--user-data-dir=${tmpUserData}`],
 	{
 		cwd: repoRoot,
 		stdio: ["ignore", "pipe", "pipe"],

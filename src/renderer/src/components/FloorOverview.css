@@ -1,5 +1,5 @@
 .canvas-stage .floor-shade {
-	background: radial-gradient(ellipse at 50% 75%, #1b1e21, #141516 64%, #191a1b);
+	background: radial-gradient(ellipse at 50% 75%, var(--gray-23), var(--gray-20) 64%, var(--gray-22));
 }
 .canvas-stage .floor-scene[inert],
 .canvas-stage .floor-preview {
@@ -7,12 +7,12 @@
 	inset: 0;
 	width: 100%;
 	height: 100%;
-	border-radius: 14px;
-	border: 1px solid #ffffff14;
-	box-shadow: 0 28px 75px #0005;
+	border-radius: var(--r-xl);
+	border: 1px solid var(--white-a6);
+	box-shadow: 0 28px 75px var(--black-a33);
 	overflow: hidden;
-	background-color: #202224;
-	background-image: linear-gradient(#ffffff06 1px, transparent 1px), linear-gradient(90deg, #ffffff06 1px, transparent 1px);
+	background-color: var(--gray-26);
+	background-image: linear-gradient(var(--white-a3) 1px, transparent 1px), linear-gradient(90deg, var(--white-a3) 1px, transparent 1px);
 	background-size: 32px 32px;
 	transform: translateY(calc(11% + var(--floor-offset))) perspective(128vh) rotateX(56deg) scale(.55);
 	animation: floor-enter 170ms ease-out;
@@ -22,10 +22,10 @@
 }
 .canvas-stage .floor-preview {
 	background-color: #20222469;
-	background-image: linear-gradient(#ffffff08 1px, transparent 1px),
-		linear-gradient(90deg, #ffffff08 1px, transparent 1px);
+	background-image: linear-gradient(var(--white-a3) 1px, transparent 1px),
+		linear-gradient(90deg, var(--white-a3) 1px, transparent 1px);
 	background-size: 32px 32px;
-	color: #b8bdc3;
+	color: var(--gray-81);
 	cursor: pointer;
 	transition: background-color 130ms, border-color 130ms;
 }
@@ -38,14 +38,14 @@
 	position: relative;
 	text-transform: uppercase;
 	letter-spacing: .05em;
-	font-size: 21px;
-	text-shadow: 0 1px 4px #000;
+	font-size: var(--fs-4xl);
+	text-shadow: 0 1px 4px var(--black);
 }
 .floor-preview-card {
 	position: absolute;
 	border: 1px solid #ffffff40;
 	border-top-width: 8px;
-	border-radius: 9px;
+	border-radius: var(--r-md);
 	background: #1516189c;
 	overflow: hidden;
 	padding: 8px;
@@ -57,17 +57,16 @@
 	overflow: hidden;
 	white-space: nowrap;
 	gap: 5px;
-	border-radius: 18px;
+	border-radius: var(--r-2xl);
 	padding: 0 10px;
 	height: 34px;
 	font-size:var(--ui-label);
 }
-.floor-picker > .round-hud-btn[aria-expanded=true] svg { color: #158bff; }
+.floor-picker > .round-hud-btn[aria-expanded=true] svg { color: var(--blue-66); }
 .floor-picker .floor-options {
 	bottom: calc(100% + 8px);
 	gap: 4px;
 	padding: 4px 6px;
-	scrollbar-width: thin;
 }
 .floor-options-top {
 	display: flex;
@@ -79,27 +78,27 @@
 	min-height: 30px;
 	font-size:var(--ui-label);
 	padding: 6px 11px;
-	background-color: #303032;
+	background-color: var(--gray-30);
 	flex-shrink: 0;
 }
-.floor-picker .floor-options button[aria-pressed=true] { background: #0879e4; }
+.floor-picker .floor-options button[aria-pressed=true] { background: var(--blue-57); }
 .floor-picker .floor-options button.floor-add-btn {
-	border: 1px dashed #138afa;
-	color: #62b5ff;
-	background: #14181d;
+	border: 1px dashed var(--blue-62);
+	color: var(--blue-75);
+	background: var(--gray-20);
 }
 .floor-picker .floor-options button.floor-settings {
 	position: static;
 	padding: 7px;
-	border: 1px solid #464647;
-	color: #d4d4d8;
-	background: #252526;
+	border: 1px solid var(--gray-38);
+	color: var(--gray-87);
+	background: var(--gray-26b);
 }
 .floor-options-meta {
 	display: inline-flex;
 	align-items: center;
 	gap: 5px;
-	font-size:13px;
+	font-size:var(--fs-md);
 	opacity: 0.85;
 	max-width: 96px;
 	overflow: hidden;
@@ -121,13 +120,13 @@
 	padding: 0 5px;
 	border-radius: 999px;
 	background: rgba(255, 255, 255, 0.14);
-	font-size:13px;
+	font-size:var(--fs-md);
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
 }
 .floor-picker .floor-options button[aria-pressed=true] .floor-options-count {
 	background: rgba(255, 255, 255, 0.24);
-	color: #ffffff;
+	color: var(--white);
 }
 @keyframes floor-enter {
 	from { opacity: 0; translate: 0 18px; }

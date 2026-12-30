@@ -67,6 +67,24 @@ Referências do Obsidian Mind em `work/active/Orquestra.md` e na verificação a
 
 As partituras são transferidas em JSON do Orquestra sem comandos, sessões, URLs de portais ou conteúdo das notas. Importar não equivale a aplicar. Rotinas registram os últimos 100 disparos por rotina, com limpeza separada dos dados de agendamento. Registros antigos podem conter apenas a última execução.
 
+### Auditoria da v0.4.2: confiabilidade, fluidez e central de agentes — 30/12/2026
+
+- **Gravação sem perda:** edições locais e mudanças do processo principal são mescladas em três vias (`src/shared/state-merge.ts`), e o encerramento espera a fila de gravação.
+- **Hibernação segura:** liberar RAM não encerra terminais trabalhando ou à espera de resposta.
+- **Câmera fora do React:** durante o gesto, pan e zoom escrevem direto no DOM (`useLiveCamera.ts`); o estado é gravado no fim.
+- **Central de agentes:** estado por hooks do Claude Code, por `orquestra status` ou estimado pela saída, nessa ordem de confiança (`src/shared/agent-activity.ts`).
+- **Resposta pela Central:** o hook `PermissionRequest` espera a decisão no socket (`src/main/agent-requests.ts`). A decisão entra só por IPC da interface e vale para o pedido exato exibido. Sem resposta, o hook sai em silêncio e a pergunta do agente continua no terminal. Pedidos com mais de 8.000 caracteres só podem ser negados pela Central.
+- **Codex:** esconde a pergunta dele enquanto o hook roda; por isso a espera é de 10 minutos e termina assim que o card é selecionado.
+- **Integrações opcionais:** `hooks.json` do Codex e plugin de terminal do OpenCode, gravados só quando o usuário ativa, sem alterar o que já existe (`src/main/agent-integrations.ts`).
+- **Histórico por agente:** `agent-history.json` (0600) nos dados do app, com até 200 pedidos. Arquivos alterados por comandos não são detectados. O conteúdo alterado vem do aviso da própria ferramenta (`agent-changes.ts`), não do Git: mostra o que mudou naquele pedido, mesmo fora de repositório. Limites: 20 mil caracteres por arquivo e 2 milhões no total, descartando primeiro os pedidos antigos.
+- **Repouso de agentes:** `AgentHub.sleepIdle` encerra quem está parado além do limite (padrão 60 min) e `resumeCommand` (`agent-resume.ts`) reabre com `claude --resume`, `codex resume` ou `opencode --session`. O id da sessão vem dos hooks. Na dúvida, o agente fica acordado; comandos com pedido embutido ou sessão própria nunca são retomados.
+- **Retomada que falha:** se o agente sai com erro em até 20 s, o card esquece a sessão e o próximo início é do zero.
+- **Planos:** `ExitPlanMode` aparece na Central com aprovar ou pedir mudanças; o texto do usuário volta ao agente como motivo da recusa.
+- **Memória por PSS:** cada página compartilhada é contada uma vez; os processos dos terminais entram no total.
+- **Desfazer geral:** histórico por andar que reverte só edições locais e nunca encerra terminais (`workspace-history.ts`).
+- **Escala visual única:** cores, fontes e raios em `src/renderer/src/tokens.css`; vocabulário da interface: card, andar, campo de mensagem e grupo.
+- **Electron 45**, em `dependencies`, porque o pacote portável instala com `--omit=dev`.
+
 ### Portal de Apps Linux embutidos, CLI e higiene modular — 29/12/2026
 
 - **Sessão isolada:** apps gráficos Linux rodam dentro de `labwc` headless + `wayvnc` em socket Unix privado (`0700`, sem porta TCP de VNC) + ponte WebSocket RFC 6455 efêmera em `127.0.0.1` + `@novnc/novnc`. Preserva áudio do host, clipboard bidirecional, auto-maximização para apps lentos (CEF/Wayland), layout de teclado `br` quando em `pt_BR`, coleta limitada de `stderr` e encerramento automático em *unload*, *land*/*delete* de floor e `before-quit`.
