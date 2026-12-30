@@ -1,3 +1,4 @@
+import type { MobileAccessStatus, MobilePairing } from "../../../../../shared/mobile-access.ts";
 import {
 	AGENT_STATE_ORDER,
 	type AgentActivity,
@@ -23,6 +24,10 @@ export interface IAgentActivitySource {
 	history(): Promise<AgentTurn[]>;
 	historyDiff(turnId: string, file: string): Promise<string | null>;
 	clearHistory(): Promise<void>;
+	mobileStatus(): Promise<MobileAccessStatus>;
+	setMobileEnabled(enabled: boolean): Promise<MobileAccessStatus>;
+	pairMobile(): Promise<MobilePairing | null>;
+	revokeMobile(id: string): Promise<MobileAccessStatus>;
 	integrations(): Promise<AgentIntegration[]>;
 	setIntegration(id: AgentIntegrationId, enabled: boolean): Promise<AgentIntegration>;
 }

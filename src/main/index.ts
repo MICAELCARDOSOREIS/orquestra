@@ -31,6 +31,7 @@ import { AgentHub } from "./agent-hub.ts";
 import { AgentIntegrations } from "./agent-integrations.ts";
 import { registerMemoryHandlers } from "./memory-monitor.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
+import { createMobileAccess } from "./mobile-access.ts";
 import { registerGitActions, toPastedPrompt } from "./git-actions.ts";
 import { registerFloorHandlers } from "./floor-ipc.ts";
 import { FloorScriptRunner } from "./floor-scripts.ts";
@@ -459,6 +460,9 @@ void app.whenReady().then(async () => {
 		notify: (kind, text) => system.notifyAgent(kind, text),
 	});
 	agentHub.registerIpc(ipcMain, isAuthorizedSender);
+	const mobileAccess = createMobileAccess(app.getPath("userData"), agentHub, () => cachedState);
+	mobileAccess.registerIpc(ipcMain, assertAuthorizedSender);
+	void mobileAccess.start();
 	setInterval(() => agentHub?.publish(), 1_000).unref();
 	setInterval(() => agentHub?.sleepIdle(), 30_000).unref();
 

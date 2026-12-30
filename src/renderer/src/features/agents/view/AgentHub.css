@@ -117,3 +117,11 @@
 .agent-usage-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--blue-71); }
 .agent-usage-bar[data-tone="warn"] > span { background: var(--yellow-84); }
 .agent-usage-bar[data-tone="full"] > span { background: var(--red-71); }
+
+.mobile-pairing { display: flex; align-items: center; gap: 14px; margin-top: 8px; }
+.mobile-pairing strong { font-family: var(--font-mono); letter-spacing: 0.12em; color: var(--text-primary); }
+/* Fundo claro fixo: leitores de QR precisam do contraste, em qualquer tema. */
+.mobile-qr { flex: none; width: 148px; height: 148px; border-radius: var(--r-md); background: var(--white); fill: var(--gray-7, black); }
+.mobile-devices { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.mobile-devices li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.mobile-devices small { display: block; }

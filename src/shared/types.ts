@@ -10,6 +10,7 @@ export interface Viewport {
  * mantendo os IDs padrão conhecidos.
  */
 import type { GitReply, GitRequest } from "./git.ts";
+import type { MobileAccessStatus, MobilePairing } from "./mobile-access.ts";
 import type {
 	AgentActivity,
 	AgentDecision,
@@ -694,6 +695,10 @@ export interface OrquestraApi {
 	agentDecide(requestId: string, decision: AgentDecision): Promise<boolean>;
 	/** Envia texto a um agente parado; `false` se ele não puder receber agora. */
 	agentReply(nodeId: string, text: string): Promise<boolean>;
+	mobileStatus(): Promise<MobileAccessStatus>;
+	mobileSetEnabled(enabled: boolean): Promise<MobileAccessStatus>;
+	mobilePair(): Promise<MobilePairing | null>;
+	mobileRevoke(id: string): Promise<MobileAccessStatus>;
 	agentUsage(): Promise<AgentUsage[]>;
 	agentHistory(): Promise<AgentTurn[]>;
 	agentHistoryClear(): Promise<void>;

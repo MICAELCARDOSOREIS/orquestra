@@ -29,6 +29,11 @@ const AgentIntegrationSettings = lazy(() =>
 		default: m.AgentIntegrationSettings,
 	})),
 );
+const MobileAccessSettings = lazy(() =>
+	import("../../features/agents/view/MobileAccessSettings.tsx").then((m) => ({
+		default: m.MobileAccessSettings,
+	})),
+);
 const Agents = lazy(() => import("../Agents.tsx").then((m) => ({ default: m.Agents })));
 const Devices = lazy(() => import("../Devices.tsx").then((m) => ({ default: m.Devices })));
 const Backups = lazy(() => import("../Backups.tsx").then((m) => ({ default: m.Backups })));
@@ -379,6 +384,7 @@ export function CanvasSettingsDialog({
 										</ChoiceField>
 									</label>
 									<AgentIntegrationSettings />
+									<MobileAccessSettings />
 									<Agents
 										workspace={workspace}
 										onOpenPresets={() => {

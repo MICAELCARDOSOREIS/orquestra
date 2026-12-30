@@ -33,7 +33,7 @@ Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP 
 
 - `orquestra status <working|waiting|done|idle>` — informa à Central de agentes o estado do próprio terminal.
 - O Claude Code informa sozinho, por hooks. Codex e OpenCode também, se o usuário ativar a integração em Configurações → Agentes. Os demais usam estimativa pela saída, ou este comando.
-- `orquestra hook <agente>` é de uso interno dos hooks. A aprovação de pedidos existe só na interface (`agents:decide`); nunca a exponha no socket ou na CLI.
+- `orquestra hook <agente>` é de uso interno dos hooks. A aprovação de pedidos existe só na interface (`agents:decide`) e em aparelhos pareados (`src/main/mobile-access.ts`, ADR 0004); nunca a exponha no socket ou na CLI.
 
 ## Vocabulário e Estilo
 

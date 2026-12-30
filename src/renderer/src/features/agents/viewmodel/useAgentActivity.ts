@@ -22,6 +22,8 @@ function getStore(): AgentActivityStore {
 	return registered;
 }
 
+export const agentSource = () => getStore().source;
+
 export function useAgentActivityList(): readonly AgentActivity[] {
 	const store = getStore();
 	return useSyncExternalStore(store.subscribe, store.list);

@@ -321,6 +321,12 @@ export class AgentHub {
 		if (resumable) this.#deps.saveSession(workspaceId, nodeId, id);
 	}
 
+	/** Decisão vinda de fora do processo: valida a forma antes. */
+	decideUntrusted(id: string, decision: unknown): boolean {
+		const parsed = parseDecision(decision);
+		return parsed ? this.decide(id, parsed) : false;
+	}
+
 	decide(id: string, decision: AgentDecision): boolean {
 		const nodeId = this.#requests.decide(id, decision);
 		if (!nodeId) return false;
@@ -357,10 +363,7 @@ export class AgentHub {
 			typeof turnId === "string" && typeof file === "string" ? this.history.diff(turnId, file) : null,
 		);
 		handle("agents:history-clear", () => this.history.clear());
-		handle("agents:decide", (id, decision) => {
-			const parsed = parseDecision(decision);
-			return typeof id === "string" && parsed ? this.decide(id, parsed) : false;
-		});
+		handle("agents:decide", (id, decision) => typeof id === "string" && this.decideUntrusted(id, decision));
 		handle("agents:reply", (nodeId, text) =>
 			typeof nodeId === "string" && typeof text === "string" ? this.reply(nodeId, text) : false,
 		);

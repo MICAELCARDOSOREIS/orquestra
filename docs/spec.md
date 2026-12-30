@@ -129,3 +129,9 @@ Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: 
 - Codex: última cota válida nos registros de sessão mais recentes. É um formato interno dele, sem garantia de estabilidade; se mudar, o medidor some.
 - Janelas vencidas são descartadas, para não mostrar um número velho como atual.
 - Verificação: `test/agent-usage.test.ts` e `scripts/ui-uso.cjs`. O `statusLine` por `--settings` foi confirmado no Claude Code 2.1.358; a leitura de uma cota real do Claude não foi, por exigir uma resposta paga.
+
+### Central no celular — 30/12/2026
+
+- Decisão e limites no ADR 0004; servidor em `src/main/mobile-access.ts` e página em `src/main/mobile-page.ts`.
+- `ORQUESTRA_MOBILE_LOOPBACK=1` troca o endereço por `127.0.0.1` para os testes; nenhuma variável abre para outra rede.
+- Verificação: `test/mobile-access.test.ts` e `scripts/ui-celular.cjs`. Um celular físico pelo Tailscale não foi testado.

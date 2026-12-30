@@ -1,3 +1,4 @@
+import type { MobileAccessStatus, MobilePairing } from "../../../../../shared/mobile-access.ts";
 import type {
 	AgentActivity,
 	AgentDecision,
@@ -39,6 +40,18 @@ export class ElectronAgentActivitySource implements IAgentActivitySource {
 	}
 	clearHistory(): Promise<void> {
 		return window.orquestra.agentHistoryClear();
+	}
+	mobileStatus(): Promise<MobileAccessStatus> {
+		return window.orquestra.mobileStatus();
+	}
+	setMobileEnabled(enabled: boolean): Promise<MobileAccessStatus> {
+		return window.orquestra.mobileSetEnabled(enabled);
+	}
+	pairMobile(): Promise<MobilePairing | null> {
+		return window.orquestra.mobilePair();
+	}
+	revokeMobile(id: string): Promise<MobileAccessStatus> {
+		return window.orquestra.mobileRevoke(id);
 	}
 	integrations(): Promise<AgentIntegration[]> {
 		return window.orquestra.agentIntegrations();
