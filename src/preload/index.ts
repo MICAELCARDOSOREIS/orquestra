@@ -59,6 +59,7 @@ const api: OrquestraApi = {
 	androidKey: (deviceId: string, key: string) =>
 		ipcRenderer.invoke("android:key", { deviceId, key }),
 	linuxAppCheck: () => ipcRenderer.invoke("linux-app:check"),
+	linuxAppListInstalled: () => ipcRenderer.invoke("linux-app:list-installed"),
 	linuxAppStart: (nodeId, config) => ipcRenderer.invoke("linux-app:start", { nodeId, config }),
 	linuxAppStop: (nodeId) => ipcRenderer.invoke("linux-app:stop", nodeId),
 	linuxAppMaximize: (nodeId) => ipcRenderer.invoke("linux-app:maximize", nodeId),
@@ -82,6 +83,8 @@ const api: OrquestraApi = {
 			ipcRenderer.removeListener("linux-app:status-changed", listener);
 		};
 	},
+	memorySnapshot: () => ipcRenderer.invoke("memory:snapshot"),
+	memoryReclaim: (options) => ipcRenderer.invoke("memory:reclaim", options),
 	testRemoteSpace: (remote) => ipcRenderer.invoke("space:test-remote", remote),
 	ptyStart: (req: PtyStartRequest) => ipcRenderer.invoke("pty:start", req),
 	ptyWrite: (nodeId: string, data: string) => ipcRenderer.send("pty:write", { nodeId, data }),

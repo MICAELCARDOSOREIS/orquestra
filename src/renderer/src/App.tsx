@@ -525,6 +525,7 @@ export function App() {
 		simulatorId?: string,
 		linuxApp?: LinuxAppConfig,
 		portalName?: string,
+		customPartition?: string,
 	) => {
 		const isLinux = mode === "linux" && Boolean(linuxApp);
 		const width = mode === "mobile" || mode === "android" ? 390 : DEFAULT_PORTAL_WIDTH;
@@ -560,7 +561,7 @@ export function App() {
 			linuxApp: isLinux ? linuxApp : undefined,
 			userAgent: mode === "mobile" ? "android" : undefined,
 			url,
-			partition: `persist:orquestra-portal-${id}`,
+			partition: customPartition?.trim() || `persist:orquestra-portal-${id}`,
 			x: pos.x,
 			y: pos.y,
 			width,

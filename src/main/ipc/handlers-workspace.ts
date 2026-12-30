@@ -340,7 +340,41 @@ export async function handleWorkspace(ctx: IpcHandlerContext,
 
 	if (subaction === "unload") {
 		const unloadedCount = ctx.deps.ptyManager?.unloadWorkspace(targetWs.id) ?? 0;
-		return { id, ok: true, data: { workspaceId: targetWs.id, name: targetWs.name, unloadedCount } };
+		const linuxAppIds = targetWs.nodes
+			.filter((n) => n.kind === "portal" && Boolean(n.linuxApp))
+			.map((n) => n.id);
+		let stoppedLinuxApps = 0;
+		if (linuxAppIds.length > 0 && ctx.deps.linuxAppManager) {
+			if (ctx.deps.linuxAppManager.stopMany) {
+				stoppedLinuxApps = await ctx.deps.linuxAppManager.stopMany(linuxAppIds);
+			} else {
+				for (const appId of linuxAppIds) {
+					const stopped = await ctx.deps.linuxAppManager.stop(appId);
+					if (stopped) stoppedLinuxApps++;
+				}
+			}
+		}
+		let unloadedPortals = 0;
+		for (const node of targetWs.nodes) {
+			if (node.kind === "portal" && !node.unloaded) {
+				node.unloaded = true;
+				unloadedPortals++;
+			}
+		}
+		if (unloadedPortals > 0) {
+			await ctx.deps.saveState(state);
+		}
+		return {
+			id,
+			ok: true,
+			data: {
+				workspaceId: targetWs.id,
+				name: targetWs.name,
+				unloadedCount,
+				stoppedLinuxApps,
+				unloadedPortals,
+			},
+		};
 	}
 
 	return { id, ok: false, error: `Subação de workspace inválida: '${subaction ?? ""}'.` };

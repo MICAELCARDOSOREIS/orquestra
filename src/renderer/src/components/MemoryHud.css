@@ -1,0 +1,227 @@
+.memory-hud-anchor {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+}
+
+.memory-hud-trigger {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 28px;
+	padding: 0 9px;
+	border-radius: 999px;
+	border: 1px solid rgba(255, 255, 255, 0.1);
+	background: rgba(255, 255, 255, 0.04);
+	color: #cbd5e1;
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+	white-space: nowrap;
+	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.memory-hud-trigger:hover {
+	background: rgba(255, 255, 255, 0.1);
+	color: #f8fafc;
+}
+
+.memory-hud-trigger.is-low {
+	border-color: rgba(245, 158, 11, 0.55);
+	background: rgba(245, 158, 11, 0.14);
+	color: #fcd34d;
+}
+
+.memory-popover {
+	position: fixed;
+	top: 52px;
+	right: 14px;
+	width: 320px;
+	padding: 12px;
+	border-radius: 12px;
+	background: #1b1b1f;
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+	color: #eceff6;
+	display: grid;
+	gap: 10px;
+	z-index: 80;
+	font-variant-numeric: tabular-nums;
+}
+
+.memory-popover-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.memory-popover-head strong {
+	display: block;
+	font-size: 13.5px;
+	color: #f4f4f5;
+}
+
+.memory-popover-head small {
+	display: block;
+	margin-top: 2px;
+	font-size: 11.5px;
+	color: #9ea6b7;
+}
+
+.memory-meter {
+	width: 100%;
+	height: 5px;
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.08);
+	overflow: hidden;
+}
+
+.memory-meter-fill {
+	height: 100%;
+	background: var(--layout-accent, #80baff);
+	border-radius: 999px;
+	transition: width 180ms ease;
+}
+
+.memory-meter-fill.is-low {
+	background: #f59e0b;
+}
+
+.memory-stats {
+	margin: 0;
+	display: grid;
+	gap: 5px;
+	padding-top: 8px;
+	border-top: 1px solid rgba(255, 255, 255, 0.08);
+	font-size: 12.5px;
+}
+
+.memory-stats > div {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.memory-stats dt {
+	color: #a9b1c2;
+}
+
+.memory-stats dd {
+	margin: 0;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	color: #e6ebf5;
+}
+
+.memory-apps-list {
+	display: grid;
+	gap: 6px;
+	padding-top: 8px;
+	border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.memory-subhead {
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	color: #9ea6b7;
+}
+
+.memory-app-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 6px 8px;
+	border-radius: 8px;
+	background: rgba(255, 255, 255, 0.04);
+}
+
+.memory-app-info {
+	min-width: 0;
+	display: grid;
+	gap: 1px;
+}
+
+.memory-app-info strong {
+	font-size: 12.5px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.memory-app-info small {
+	font-size: 11px;
+	color: #9ea6b7;
+	font-family: var(--font-mono);
+}
+
+.memory-stop-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 26px;
+	padding: 0 8px;
+	border-radius: 7px;
+	border: 1px solid rgba(248, 113, 113, 0.35);
+	background: rgba(248, 113, 113, 0.12);
+	color: #fca5a5;
+	font-size: 11.5px;
+	cursor: pointer;
+}
+
+.memory-stop-btn:hover:not(:disabled) {
+	background: rgba(248, 113, 113, 0.22);
+}
+
+.memory-stop-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.memory-actions {
+	display: grid;
+	gap: 6px;
+	padding-top: 8px;
+	border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.memory-primary-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	width: 100%;
+	min-height: 34px;
+}
+
+.memory-actions-row {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 6px;
+}
+
+.memory-actions-row button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	font-size: 11.5px;
+	min-height: 30px;
+	padding: 4px 8px;
+	white-space: nowrap;
+}
+
+#canvas-main[data-focused="true"] .memory-hud-anchor {
+	display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.memory-hud-trigger,
+	.memory-meter-fill {
+		transition-duration: 0.01ms !important;
+	}
+}

@@ -12,7 +12,15 @@ import {
 	MIN_NODE_WIDTH,
 	zoomAtPoint,
 } from "../../../../shared/canvas-math.ts";
-import { snapshot, splitBox, tile, type Edge, type Layout } from "../../../../shared/layout.ts";
+import {
+	arrangeColumns,
+	arrangeTwoByTwo,
+	snapshot,
+	splitBox,
+	tile,
+	type Edge,
+	type Layout,
+} from "../../../../shared/layout.ts";
 import type {
 	CanvasNode,
 	TerminalBounds,
@@ -146,11 +154,41 @@ export function useCanvasLayout({
 	};
 
 	const applyGrid = () => {
-		const boxes = tile(navigationCards, stageSize, workspace.viewport);
+		const boxes = tile(navigationCards, stageSize, workspace.viewport, prefs.gridGap ?? 28);
 		if (!boxes.size) return;
 		rememberMove();
 		onLayout(boxes);
 	};
+
+	const applyArrangement = (mode: "columns" | "twoByTwo") => {
+		const gap = prefs.gridGap ?? 28;
+		const boxes =
+			mode === "columns"
+				? arrangeColumns(navigationCards, stageSize, viewport, gap)
+				: arrangeTwoByTwo(navigationCards, stageSize, viewport, gap);
+		if (!boxes.size) return;
+		rememberMove();
+		onSetFocusId(null);
+		onLayout(boxes);
+		const arrangedCards = navigationCards.map((card) => {
+			const next = boxes.get(card.id);
+			return next ? { ...card, ...next } : card;
+		});
+		if (arrangedCards.length > 0 && stageSize.width > 0 && stageSize.height > 0) {
+			onChangeViewport(fitNodesInViewport(arrangedCards, stageSize.width, stageSize.height));
+		}
+		onNotify?.({
+			kind: "info",
+			message:
+				mode === "columns"
+					? "Cartões alinhados em colunas."
+					: "Cartões organizados em grade 2×2.",
+			action: { label: "Desfazer", onAction: () => travel(false) },
+		});
+	};
+
+	const arrangeInColumns = () => applyArrangement("columns");
+	const arrangeInTwoByTwo = () => applyArrangement("twoByTwo");
 
 	const changeMode = (mode: Mode) => {
 		updatePrefs({ mode });
@@ -429,5 +467,7 @@ export function useCanvasLayout({
 		visitCard,
 		frameCards,
 		separateCards,
+		arrangeInColumns,
+		arrangeInTwoByTwo,
 	};
 }

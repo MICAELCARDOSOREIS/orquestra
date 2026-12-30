@@ -23,6 +23,10 @@ import {
 	matchSinkInputsForPids,
 	parsePactlSinkInputs,
 } from "../src/main/linux-app-audio.ts";
+import {
+	cleanDesktopExec,
+	parseDesktopEntry,
+} from "../src/main/linux-app-desktop.ts";
 import { parseStatmRssBytes } from "../src/main/linux-app-metrics.ts";
 import { matchNiriWindow, parseNiriWindowsJson } from "../src/main/niri-ipc.ts";
 import {
@@ -651,4 +655,28 @@ test("linux-app-macro agrupa digitação, normaliza teclas e gera script shell s
 	assert.match(script, /orquestra app click 'Meu App' 100 51/);
 	assert.match(script, /orquestra app type 'Meu App' -- 'oi'/);
 	assert.match(script, /orquestra app key 'Meu App' 'enter'/);
+});
+
+test("linux-app-desktop limpa códigos %u/%F e filtra apps ocultos ou de terminal", () => {
+	assert.equal(cleanDesktopExec("/usr/lib/firefox/firefox %u"), "/usr/lib/firefox/firefox");
+	assert.equal(cleanDesktopExec("spotify --uri=%u"), "spotify");
+	assert.equal(cleanDesktopExec("flatpak run --file-forwarding com.spotify.Client @@u %U @@"), "flatpak run --file-forwarding com.spotify.Client");
+	const visible = parseDesktopEntry(
+		"[Desktop Entry]\nType=Application\nName=Firefox\nName[pt_BR]=Navegador Firefox\nExec=/usr/lib/firefox/firefox %u\nCategories=Network;WebBrowser;\nTerminal=false\n",
+		"firefox",
+	);
+	assert.deepEqual(visible, {
+		id: "firefox",
+		name: "Navegador Firefox",
+		command: "/usr/lib/firefox/firefox",
+		category: "Network",
+	});
+	assert.equal(
+		parseDesktopEntry("[Desktop Entry]\nType=Application\nName=Hidden\nExec=foo\nNoDisplay=true\n", "h"),
+		null,
+	);
+	assert.equal(
+		parseDesktopEntry("[Desktop Entry]\nType=Application\nName=CLI\nExec=htop\nTerminal=true\n", "t"),
+		null,
+	);
 });

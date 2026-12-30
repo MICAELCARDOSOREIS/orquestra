@@ -53,10 +53,11 @@ import { useCanvasKeyboard } from "./canvas/useCanvasKeyboard.ts";
 import { useCanvasLayout } from "./canvas/useCanvasLayout.ts";
 import { useCanvasPointer } from "./canvas/useCanvasPointer.ts";
 import { useCanvasPreferencesState } from "./canvas/useCanvasPreferencesState.ts";
+import { useMemoryGuard } from "./canvas/useMemoryGuard.ts";
 import "./FloorOverview.css";
 
 export function Canvas({
-	layout: { prefs, update },
+	layout: { prefs, update, reset: resetPrefs },
 	onLayout,
 	primaryCli,
 	onPrimaryCliChange,
@@ -167,7 +168,8 @@ export function Canvas({
 	const [portalOpen, setPortalOpen] = useState(false);
 	const [portalUrl, setPortalUrl] = useState("http://localhost:3000");
 	const [linuxAppOpen, setLinuxAppOpen] = useState(false);
-	const [linuxAppCmd, setLinuxAppCmd] = useState("spotify");
+	const [linuxAppCmd, setLinuxAppCmd] = useState("");
+	const [viewportMoving, setViewportMoving] = useState(false);
 	const [linuxAppName, setLinuxAppName] = useState("");
 	const [linuxAppDeps, setLinuxAppDeps] =
 		useState<import("../../../shared/types.ts").LinuxAppDependencyStatus | null>(null);
@@ -273,6 +275,11 @@ export function Canvas({
 	const assisted = prefs.mode === "assist";
 	const limits: [number, number] = workspace.viewport.limits ?? [MIN_ZOOM, MAX_ZOOM];
 	const viewport = focused ? { x: 0, y: 0, zoom: 1 } : workspace.viewport;
+	useEffect(() => {
+		setViewportMoving(true);
+		const timer = window.setTimeout(() => setViewportMoving(false), 180);
+		return () => window.clearTimeout(timer);
+	}, [viewport.x, viewport.y, viewport.zoom]);
 	const navigationCards = visibleNodes.filter((node) => !isHiddenInStack(node));
 	const selectedNode = visibleNodes.find((n) => n.id === selectedNodeId) ?? null;
 
@@ -301,6 +308,14 @@ export function Canvas({
 		onNotify,
 	});
 	const { stageSize, guide, edge } = layoutCtrl;
+	const memoryGuard = useMemoryGuard({
+		autoSleepMinutes: prefs.autoSleepMinutes ?? 0,
+		lowMemoryAlert: prefs.lowMemoryAlert !== false,
+		activeWorkspaceId: workspace.id,
+		activeFloorId: workspace.activeFloorId ?? workspace.floors[0]?.id ?? "",
+		allWorkspaces,
+		onNotify,
+	});
 
 	const openSettings = useCallback(() => {
 		if (document.activeElement instanceof HTMLElement) {
@@ -694,15 +709,25 @@ export function Canvas({
 			data-tone={prefs.tone}
 			data-hide={prefs.hide}
 			data-focused={!!focused}
-			style={
-				grid
-					? {
-							backgroundPosition: `${viewport.x}px ${viewport.y}px`,
-							backgroundSize: `${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px ${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px`,
-						}
-					: undefined
+			data-lod={prefs.lodEnabled !== false ? "on" : "off"}
+			data-lite={prefs.liteMode ? "on" : "off"}
+			data-zoom-tier={
+				!focused && prefs.lodEnabled !== false && viewport.zoom < (prefs.lodThreshold ?? 72) / 100
+					? "far"
+					: "normal"
 			}
-			className={`canvas-stage ${panning ? "panning" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""} ${placement ? "place-card-mode" : ""}`}
+			style={
+				{
+					"--canvas-inv-zoom": String(Math.min(2.4, Math.max(1, 1 / Math.max(0.25, viewport.zoom)))),
+					...(grid
+						? {
+								backgroundPosition: `${viewport.x}px ${viewport.y}px`,
+								backgroundSize: `${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px ${(viewport.zoom < 0.45 ? 64 : 32) * viewport.zoom}px`,
+							}
+						: {}),
+				} as React.CSSProperties
+			}
+			className={`canvas-stage ${panning ? "panning" : ""} ${viewportMoving ? "interacting" : ""} ${spaceHeld ? "space-ready" : ""} ${connectMode ? "connect-mode" : ""} ${drawMode ? "draw-mode" : ""} ${drawMode && drawTool === "Borracha" ? "eraser-mode" : ""} ${placement ? "place-card-mode" : ""}`}
 			onPointerDown={handleStagePointerDown}
 			onPointerMove={
 				connectMode && connectFromId
@@ -814,6 +839,8 @@ export function Canvas({
 				onOpenMobilePortal={() => { setMobilePortal(true); setPortalOpen(true); }}
 				onOpenWebPortal={() => { setMobilePortal(false); setPortalOpen(true); }}
 				onOpenLinuxApp={(deps) => { setLinuxAppOpen(true); setLinuxAppDeps(deps); }}
+				onNotify={onNotify}
+				onMemorySnapshot={memoryGuard.handleSnapshot}
 			>
 				<CanvasContextualBar
 					visibleNodes={visibleNodes} visibleBands={visibleBands} visibleDrawings={visibleDrawings}
@@ -888,7 +915,12 @@ export function Canvas({
 				<div
 					className="canvas-world"
 					style={{
-						transform: `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`,
+						// Durante pan/zoom usa translate3d na GPU; em repouso usa translate inteiro
+						// para o Chromium re-rasterizar texto, ícones e bordas nítidos na escala real.
+						transform:
+							panning || viewportMoving
+								? `translate3d(${viewport.x}px, ${viewport.y}px, 0) scale(${viewport.zoom})`
+								: `translate(${Math.round(viewport.x)}px, ${Math.round(viewport.y)}px) scale(${viewport.zoom})`,
 					}}
 				>
 					<CanvasBandsLayer
@@ -990,7 +1022,7 @@ export function Canvas({
 
 			{controls && (
 				<CanvasControls
-					prefs={prefs} update={update} node={selectedNode} close={() => setControls(false)}
+					prefs={prefs} update={update} onResetPrefs={resetPrefs} node={selectedNode} close={() => setControls(false)}
 					mode={layoutCtrl.changeMode}
 					focus={selectedNode ? () => layoutCtrl.focus(selectedNode.id) : undefined}
 					limits={limits}
@@ -1028,6 +1060,24 @@ export function Canvas({
 					changeFont={(value) =>
 						selectedNode?.kind === "terminal" && onUpdateNode(selectedNode.id, { terminalFont: value })
 					}
+					globalFont={fontSize}
+					changeGlobalFont={(value) => setFontSize(Math.min(22, Math.max(10, value)))}
+					showMinimap={showMinimap}
+					toggleMinimap={() => setShowMinimap((v) => !v)}
+					showComposer={showComposer}
+					toggleComposer={() => setShowComposer((v) => !v)}
+					onFitAll={() => layoutCtrl.frameCards()}
+					onResetZoom={() =>
+						onChangeViewport(
+							zoomAtPoint(viewport, 1, {
+								x: stageSize.width / 2,
+								y: stageSize.height / 2,
+							}),
+						)
+					}
+					onArrangeColumns={layoutCtrl.arrangeInColumns}
+					onArrangeTwoByTwo={layoutCtrl.arrangeInTwoByTwo}
+					canArrange={navigationCards.length > 0}
 				/>
 			)}
 
@@ -1052,7 +1102,8 @@ export function Canvas({
 			/>
 
 			<PortalWebModal
-				open={portalOpen} mobilePortal={mobilePortal} portalUrl={portalUrl} stageSize={stageSize}
+				open={portalOpen} mobilePortal={mobilePortal} portalUrl={portalUrl}
+				defaultSharedSession={Boolean(prefs.sharedPortalSession)} stageSize={stageSize}
 				onChangeUrl={setPortalUrl} onClose={() => setPortalOpen(false)} onAddPortal={onAddPortal}
 			/>
 

@@ -21,7 +21,9 @@ import type {
 	TerminalNode,
 } from "../shared/types.ts";
 import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
+import { listInstalledLinuxApps } from "./linux-app-desktop.ts";
 import { LinuxAppPortalManager } from "./linux-app-portal.ts";
+import { registerMemoryHandlers } from "./memory-monitor.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
@@ -222,6 +224,10 @@ function createWindow(): BrowserWindow {
 
 	return win;
 }
+
+// Contenção leve de memória para máquinas com ~11 GiB RAM (sem afetar aceleração gráfica).
+app.commandLine.appendSwitch("renderer-process-limit", "6");
+app.commandLine.appendSwitch("disk-cache-size", "67108864");
 
 void app.whenReady().then(async () => {
 	const isAuthorizedSender = (
@@ -1065,6 +1071,11 @@ void app.whenReady().then(async () => {
 				linuxAppIds = floorNodes
 					.filter((n) => n.kind === "portal" && Boolean(n.linuxApp))
 					.map((n) => n.id);
+				for (const node of floorNodes) {
+					if (node.kind === "portal" && !node.unloaded) {
+						node.unloaded = true;
+					}
+				}
 				killed = ptyManager.killMany(floorNodeIds);
 				floor.unloaded = true;
 			}, true);
@@ -1106,6 +1117,10 @@ void app.whenReady().then(async () => {
 	ipcMain.handle("linux-app:check", (ev) => {
 		assertAuthorizedSender(ev);
 		return linuxAppManager.check();
+	});
+	ipcMain.handle("linux-app:list-installed", (ev) => {
+		assertAuthorizedSender(ev);
+		return listInstalledLinuxApps();
 	});
 	ipcMain.handle(
 		"linux-app:start",
@@ -1316,6 +1331,13 @@ void app.whenReady().then(async () => {
 		return typeof nodeId === "string" ? ptyManager.listProcesses(nodeId) : [];
 	});
 
+	registerMemoryHandlers({
+		assertAuthorizedSender,
+		getState,
+		mutateState,
+		ptyManager,
+		linuxAppManager,
+	});
 	registerProviders(getState, isAuthorizedSender);
 	await registerBackups(
 		getState,

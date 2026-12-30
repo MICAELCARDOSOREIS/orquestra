@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
 	AppWindow,
 	Check,
+	ChevronDown,
+	ChevronRight,
 	Globe,
+	Search,
 	Smartphone,
 	Sparkles,
 	Star,
@@ -18,6 +21,7 @@ import {
 } from "./linux-app-history.ts";
 import type {
 	CanvasNode,
+	InstalledLinuxApp,
 	LinuxAppConfig,
 	LinuxAppDependencyStatus,
 	TerminalNode,
@@ -73,7 +77,86 @@ export function LinuxAppModal({
 		height: 720,
 	});
 	const [isolatedProfile, setIsolatedProfile] = useState(false);
+	const [showAdvanced, setShowAdvanced] = useState(false);
+	const [installedApps, setInstalledApps] = useState<InstalledLinuxApp[]>([]);
 	const [history, setHistory] = useState<LinuxAppHistoryEntry[]>(() => loadLinuxAppHistory());
+
+	useEffect(() => {
+		if (!open) return;
+		setShowAdvanced(false);
+		let cancelled = false;
+		void window.orquestra
+			.linuxAppListInstalled?.()
+			.then((list) => {
+				if (!cancelled && Array.isArray(list)) setInstalledApps(list);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [open]);
+
+	const installedPresets = useMemo(
+		() => (linuxAppDeps?.presets ?? []).filter((p) => p.installed),
+		[linuxAppDeps],
+	);
+
+	const searchMatches = useMemo(() => {
+		const q = linuxAppCmd.trim().toLowerCase();
+		if (!q || installedApps.length === 0) return [];
+		return installedApps
+			.filter(
+				(app) =>
+					app.name.toLowerCase().includes(q) ||
+					app.command.toLowerCase().includes(q) ||
+					(app.category?.toLowerCase().includes(q) ?? false),
+			)
+			.slice(0, 8);
+	}, [linuxAppCmd, installedApps]);
+
+	const launchApp = (
+		cmdRaw: string,
+		overrideName?: string,
+		overrideRes?: { width: number; height: number },
+		overrideIsolated?: boolean,
+	) => {
+		const cmd = cmdRaw.trim();
+		if (!cmd) return;
+		const res = overrideRes ?? resolution;
+		const iso = overrideIsolated ?? isolatedProfile;
+		const presetMatch = linuxAppDeps?.presets.find((p) => p.command === cmd);
+		const resolvedName =
+			overrideName?.trim() ||
+			linuxAppName.trim() ||
+			presetMatch?.label ||
+			cmd.split(/\s+/)[0];
+		setHistory(
+			recordLinuxAppHistory({
+				command: cmd,
+				name: resolvedName,
+				width: res.width,
+				height: res.height,
+				...(iso ? { isolatedProfile: true } : {}),
+			}),
+		);
+		onAddPortal(
+			"about:blank",
+			stageSize,
+			"linux",
+			undefined,
+			{
+				command: cmd,
+				preset: presetMatch?.label,
+				width: res.width,
+				height: res.height,
+				...(iso ? { isolatedProfile: true } : {}),
+			},
+			resolvedName,
+		);
+		onChangeName("");
+		setIsolatedProfile(false);
+		onClose();
+	};
 
 	return (
 		<ModalDialog
@@ -91,120 +174,146 @@ export function LinuxAppModal({
 				className="orq-form-card"
 				onSubmit={(e) => {
 					e.preventDefault();
-					const cmd = linuxAppCmd.trim();
-					if (!cmd) return;
-					const presetMatch = linuxAppDeps?.presets.find((p) => p.command === cmd);
-					const resolvedName =
-						linuxAppName.trim() || presetMatch?.label || cmd.split(/\s+/)[0];
-					setHistory(
-						recordLinuxAppHistory({
-							command: cmd,
-							name: resolvedName,
-							width: resolution.width,
-							height: resolution.height,
-							...(isolatedProfile ? { isolatedProfile: true } : {}),
-						}),
-					);
-					onAddPortal(
-						"about:blank",
-						stageSize,
-						"linux",
-						undefined,
-						{
-							command: cmd,
-							preset: presetMatch?.label,
-							width: resolution.width,
-							height: resolution.height,
-							...(isolatedProfile ? { isolatedProfile: true } : {}),
-						},
-						resolvedName,
-					);
-					onChangeName("");
-					setIsolatedProfile(false);
-					onClose();
+					launchApp(linuxAppCmd);
 				}}
 			>
 				{linuxAppDeps && !linuxAppDeps.ok && (
 					<div className="orq-alert orq-alert-warning" role="status">
 						<span className="orq-alert-text">
-							Para abrir apps sem janela externa no Niri, instale:{" "}
-							<code>{linuxAppDeps.installCommand ?? "sudo pacman -S labwc wayvnc"}</code>
+							Instale{" "}
+							<code>{linuxAppDeps.installCommand ?? "sudo pacman -S labwc wayvnc"}</code>{" "}
+							para isolar a janela sem abrir fora no Niri.
 						</span>
 					</div>
 				)}
-				{linuxAppDeps && linuxAppDeps.presets.length > 0 && (
+
+				<div className="orq-field">
+					<label className="orq-field-label" htmlFor="linux-app-cmd-modal">
+						Buscar app instalado ou digitar comando
+					</label>
+					<div style={{ position: "relative" }}>
+						<Search
+							size={14}
+							aria-hidden="true"
+							style={{
+								position: "absolute",
+								left: 11,
+								top: "50%",
+								transform: "translateY(-50%)",
+								color: "var(--text-tertiary, #71717a)",
+								pointerEvents: "none",
+							}}
+						/>
+						<input
+							id="linux-app-cmd-modal"
+							type="text"
+							className="orq-input orq-input-mono"
+							style={{ paddingLeft: 32 }}
+							spellCheck={false}
+							placeholder="Ex.: spotify, discord, godot, steam ou qualquer comando…"
+							value={linuxAppCmd}
+							data-autofocus
+							onChange={(e) => onChangeCmd(e.target.value)}
+						/>
+					</div>
+
+					{searchMatches.length > 0 && (
+						<div
+							role="listbox"
+							aria-label="Apps Linux encontrados"
+							style={{
+								display: "flex",
+								flexDirection: "column",
+								gap: 2,
+								marginTop: 6,
+								maxHeight: 210,
+								overflowY: "auto",
+								padding: 4,
+								borderRadius: 8,
+								background: "rgba(255,255,255,0.03)",
+								border: "1px solid rgba(255,255,255,0.09)",
+							}}
+						>
+							{searchMatches.map((app) => (
+								<button
+									key={`${app.id}-${app.command}`}
+									type="button"
+									role="option"
+									aria-selected={linuxAppCmd === app.command}
+									className="btn"
+									style={{
+										display: "flex",
+										justifyContent: "space-between",
+										alignItems: "center",
+										gap: 10,
+										width: "100%",
+										textAlign: "left",
+										padding: "6px 10px",
+									}}
+									onClick={() => {
+										const autoIso = SINGLETON_APP_RE.test(app.command);
+										onChangeCmd(app.command);
+										onChangeName(app.name);
+										setIsolatedProfile(autoIso);
+									}}
+									onDoubleClick={() => {
+										const autoIso = SINGLETON_APP_RE.test(app.command);
+										launchApp(app.command, app.name, resolution, autoIso);
+									}}
+								>
+									<span style={{ fontWeight: 500, whiteSpace: "nowrap" }}>{app.name}</span>
+									<code
+										style={{
+											fontSize: 11,
+											opacity: 0.6,
+											overflow: "hidden",
+											textOverflow: "ellipsis",
+											whiteSpace: "nowrap",
+										}}
+									>
+										{app.command}
+									</code>
+								</button>
+							))}
+						</div>
+					)}
+				</div>
+
+				{!linuxAppCmd.trim() && installedPresets.length > 0 && (
 					<div className="orq-field">
-						<span className="orq-field-label">Atalhos rápidos</span>
+						<span className="orq-field-label">Atalhos instalados</span>
 						<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-							{linuxAppDeps.presets.map((preset) => (
+							{installedPresets.map((preset) => (
 								<button
 									key={preset.id}
 									type="button"
-									className={`btn ${linuxAppCmd === preset.command ? "accent" : ""}`}
+									className="btn btn-sm"
 									onClick={() => {
 										onChangeCmd(preset.command);
 										onChangeName(preset.label);
-										if (SINGLETON_APP_RE.test(preset.command)) {
-											setIsolatedProfile(true);
-										}
+										setIsolatedProfile(SINGLETON_APP_RE.test(preset.command));
 									}}
-									title={
-										preset.installed
-											? `Detectado: ${preset.command}`
-											: `Não encontrado no PATH (${preset.command})`
-									}
+									title={preset.command}
 								>
 									{preset.label}
-									{!preset.installed ? " · não instalado" : ""}
 								</button>
 							))}
 						</div>
 					</div>
 				)}
-				<div className="orq-field">
-					<label className="orq-field-label" htmlFor="linux-app-cmd-modal">
-						Comando ou aplicativo
-					</label>
-					<input
-						id="linux-app-cmd-modal"
-						type="text"
-						className="orq-input orq-input-mono"
-						spellCheck={false}
-						placeholder="spotify, blender, godot, firefox…"
-						value={linuxAppCmd}
-						data-autofocus
-						onChange={(e) => onChangeCmd(e.target.value)}
-					/>
-					<span className="orq-field-hint">
-						Abre em sessão Wayland/Xwayland isolada (sem janela externa no Niri), mantendo o áudio
-						no sistema.
-					</span>
-				</div>
-				<div className="orq-field">
-					<label className="orq-field-label" htmlFor="linux-app-name-modal">
-						Nome do card (opcional)
-					</label>
-					<input
-						id="linux-app-name-modal"
-						type="text"
-						className="orq-input"
-						placeholder="Ex.: Spotify, Blender cena 1…"
-						value={linuxAppName}
-						onChange={(e) => onChangeName(e.target.value)}
-					/>
-				</div>
-				{history.length > 0 && (
+
+				{!linuxAppCmd.trim() && history.length > 0 && (
 					<div className="orq-field">
 						<span className="orq-field-label">Favoritos e recentes</span>
 						<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-							{history.map((entry) => (
+							{history.slice(0, 6).map((entry) => (
 								<div
 									key={entry.command}
 									style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
 								>
 									<button
 										type="button"
-										className={`btn btn-sm ${linuxAppCmd === entry.command ? "accent" : ""}`}
+										className="btn btn-sm"
 										onClick={() => {
 											onChangeCmd(entry.command);
 											if (entry.name) onChangeName(entry.name);
@@ -247,47 +356,93 @@ export function LinuxAppModal({
 						</div>
 					</div>
 				)}
+
 				<div className="orq-field">
-					<span className="orq-field-label">Resolução inicial</span>
-					<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-						{RESOLUTION_PRESETS.map((preset) => {
-							const active =
-								resolution.width === preset.width && resolution.height === preset.height;
-							return (
-								<button
-									key={preset.label}
-									type="button"
-									className={`btn ${active ? "accent" : ""}`}
-									aria-pressed={active}
-									onClick={() =>
-										setResolution({ width: preset.width, height: preset.height })
-									}
-								>
-									{preset.label}
-								</button>
-							);
-						})}
-					</div>
-				</div>
-				<div className="orq-field">
-					<label
-						htmlFor="linux-app-isolated-modal"
-						style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}
+					<button
+						type="button"
+						className="btn btn-sm"
+						aria-expanded={showAdvanced}
+						onClick={() => setShowAdvanced((v) => !v)}
+						style={{
+							display: "inline-flex",
+							alignItems: "center",
+							justifyContent: "space-between",
+							width: "100%",
+							padding: "6px 10px",
+							opacity: 0.9,
+						}}
 					>
-						<input
-							id="linux-app-isolated-modal"
-							type="checkbox"
-							checked={isolatedProfile}
-							onChange={(e) => setIsolatedProfile(e.target.checked)}
-						/>
-						<span className="orq-field-label" style={{ margin: 0 }}>
-							Perfil isolado (evita conflito com outra instância aberta fora do Orquestra)
+						<span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+							{showAdvanced ? (
+								<ChevronDown size={13} aria-hidden="true" />
+							) : (
+								<ChevronRight size={13} aria-hidden="true" />
+							)}
+							Opções avançadas
 						</span>
-					</label>
-					<span className="orq-field-hint">
-						Útil para Spotify, Chrome, Chromium, Brave, Firefox e VS Code.
-					</span>
+						<span style={{ fontSize: 11, opacity: 0.65, fontFamily: "var(--font-mono)" }}>
+							{resolution.width}×{resolution.height}
+							{isolatedProfile ? " · isolado" : " · padrão"}
+						</span>
+					</button>
 				</div>
+
+				{showAdvanced && (
+					<>
+						<div className="orq-field">
+							<label className="orq-field-label" htmlFor="linux-app-name-modal">
+								Nome do card (opcional)
+							</label>
+							<input
+								id="linux-app-name-modal"
+								type="text"
+								className="orq-input"
+								placeholder="Ex.: Spotify, Blender cena 1…"
+								value={linuxAppName}
+								onChange={(e) => onChangeName(e.target.value)}
+							/>
+						</div>
+						<div className="orq-field">
+							<span className="orq-field-label">Resolução inicial</span>
+							<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+								{RESOLUTION_PRESETS.map((preset) => {
+									const active =
+										resolution.width === preset.width && resolution.height === preset.height;
+									return (
+										<button
+											key={preset.label}
+											type="button"
+											className={`btn btn-sm ${active ? "accent" : ""}`}
+											aria-pressed={active}
+											onClick={() =>
+												setResolution({ width: preset.width, height: preset.height })
+											}
+										>
+											{preset.label}
+										</button>
+									);
+								})}
+							</div>
+						</div>
+						<div className="orq-field">
+							<label
+								htmlFor="linux-app-isolated-modal"
+								style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}
+							>
+								<input
+									id="linux-app-isolated-modal"
+									type="checkbox"
+									checked={isolatedProfile}
+									onChange={(e) => setIsolatedProfile(e.target.checked)}
+								/>
+								<span className="orq-field-label" style={{ margin: 0 }}>
+									Perfil isolado (permite abrir junto com outra janela fora do Orquestra)
+								</span>
+							</label>
+						</div>
+					</>
+				)}
+
 				<div className="orq-form-actions">
 					<button type="button" className="btn" onClick={onClose}>
 						Cancelar
@@ -305,6 +460,7 @@ interface PortalWebModalProps {
 	open: boolean;
 	mobilePortal: boolean;
 	portalUrl: string;
+	defaultSharedSession?: boolean;
 	stageSize: { width: number; height: number };
 	onChangeUrl: (url: string) => void;
 	onClose: () => void;
@@ -312,6 +468,10 @@ interface PortalWebModalProps {
 		url: string,
 		container: { width: number; height: number },
 		mode?: "mobile" | "android" | "linux",
+		simulatorId?: string,
+		linuxApp?: LinuxAppConfig,
+		portalName?: string,
+		partition?: string,
 	) => void;
 }
 
@@ -319,11 +479,16 @@ export function PortalWebModal({
 	open,
 	mobilePortal,
 	portalUrl,
+	defaultSharedSession = false,
 	stageSize,
 	onChangeUrl,
 	onClose,
 	onAddPortal,
 }: PortalWebModalProps) {
+	const [sharedSession, setSharedSession] = useState(defaultSharedSession);
+	useEffect(() => {
+		if (open) setSharedSession(defaultSharedSession);
+	}, [open, defaultSharedSession]);
 	return (
 		<ModalDialog
 			open={open}
@@ -344,6 +509,10 @@ export function PortalWebModal({
 						portalUrl.trim() || "https://example.com",
 						stageSize,
 						mobilePortal ? "mobile" : undefined,
+						undefined,
+						undefined,
+						undefined,
+						sharedSession ? "persist:orquestra-shared" : undefined,
 					);
 					onClose();
 				}}
@@ -365,6 +534,14 @@ export function PortalWebModal({
 						onChange={(e) => onChangeUrl(e.target.value)}
 					/>
 				</div>
+				<label className="orq-checkbox-row" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#cbd5e1" }}>
+					<input
+						type="checkbox"
+						checked={sharedSession}
+						onChange={(e) => setSharedSession(e.target.checked)}
+					/>
+					<span>Usar sessão compartilhada (economiza RAM e mantém logins)</span>
+				</label>
 				<div className="orq-form-actions">
 					<button type="button" className="btn" onClick={onClose}>
 						Cancelar

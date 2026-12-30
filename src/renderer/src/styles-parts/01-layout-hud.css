@@ -298,6 +298,10 @@ textarea:focus-visible {
 	top: 0;
 	left: 0;
 	transform-origin: 0 0;
+}
+
+.canvas-stage.panning .canvas-world,
+.canvas-stage.interacting .canvas-world {
 	will-change: transform;
 }
 
@@ -316,9 +320,48 @@ textarea:focus-visible {
 	fill: none;
 	stroke: rgba(148, 163, 184, 0.42);
 	stroke-width: 2;
+	vector-effect: non-scaling-stroke;
 	pointer-events: stroke;
 	cursor: pointer;
 	transition: stroke 120ms ease;
+}
+
+/* Zoom longe (overview / LOD): mantém cabos nítidos e rótulos legíveis acima dos cards */
+#canvas-main[data-zoom-tier="far"] .edge-path {
+	stroke: rgba(148, 163, 184, 0.72);
+	stroke-width: 2.2;
+}
+
+#canvas-main[data-zoom-tier="far"][data-lod="on"] [data-node-id][data-lod-label]:not([hidden])::after {
+	content: attr(data-lod-label);
+	position: absolute;
+	left: var(--lod-x, 0px);
+	top: var(--lod-y, 0px);
+	transform: translateY(calc(-100% - 8px)) scale(var(--canvas-inv-zoom, 1));
+	transform-origin: bottom left;
+	padding: 3px 9px;
+	border-radius: 7px;
+	background: rgba(24, 24, 28, 0.92);
+	border: 1px solid rgba(255, 255, 255, 0.14);
+	color: #f4f4f5;
+	font-family: var(--font-sans);
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1.3;
+	white-space: nowrap;
+	pointer-events: none;
+	z-index: 950;
+}
+
+#canvas-main[data-zoom-tier="far"] .canvas-card,
+#canvas-main[data-lite="on"] .canvas-card,
+#canvas-main[data-lite="on"] .hud-pill,
+#canvas-main[data-lite="on"] .round-hud-btn,
+#canvas-main[data-lite="on"] .agent-dock,
+#canvas-main[data-lite="on"] .minimap,
+#canvas-main[data-lite="on"] .connect-banner {
+	box-shadow: none;
+	backdrop-filter: none;
 }
 
 .edge-path:hover {

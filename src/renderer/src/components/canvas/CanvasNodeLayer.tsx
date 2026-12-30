@@ -215,7 +215,7 @@ export function CanvasNodeLayer({
 
 				if (node.kind === "text") {
 					return (
-						<div key={node.id} data-node-id={node.id} hidden={!!focused && focused !== node.id}>
+						<div key={node.id} data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={!!focused && focused !== node.id}>
 							<TextCard
 								node={node}
 								zoom={viewport.zoom}
@@ -231,7 +231,7 @@ export function CanvasNodeLayer({
 				if (node.kind === "note") {
 					const stackPeers = node.stackName ? noteStacks.get(node.stackName) : undefined;
 					return (
-						<div key={node.id} data-node-id={node.id} hidden={!!focused && focused !== node.id}>
+						<div key={node.id} data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={!!focused && focused !== node.id}>
 							<NoteCard
 								fitSignal={fitNoteCounter[node.id] ?? 0}
 								toolbar={selectedNodeId === node.id ? noteHost : null}
@@ -267,7 +267,7 @@ export function CanvasNodeLayer({
 				if (node.kind === "portal") {
 					const stackPeers = node.stackName ? portalStacks.get(node.stackName) : undefined;
 					return (
-						<div key={node.id} data-node-id={node.id} hidden={!!focused && focused !== node.id}>
+						<div key={node.id} data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={!!focused && focused !== node.id}>
 							<PortalCard
 								node={node}
 								zoom={viewport.zoom}
@@ -303,7 +303,7 @@ export function CanvasNodeLayer({
 				}
 				if (node.kind === "files") {
 					return (
-						<div key={node.id} data-node-id={node.id} hidden={!!focused && focused !== node.id}>
+						<div key={node.id} data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={!!focused && focused !== node.id}>
 							<FileTreeCard
 								node={node}
 								workspaceRootDir={activeDir}
@@ -318,7 +318,7 @@ export function CanvasNodeLayer({
 					);
 				}
 				return (
-					<div key={node.id} data-node-id={node.id} hidden={!!focused && focused !== node.id}>
+					<div key={node.id} data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={!!focused && focused !== node.id}>
 						<TerminalCard
 							node={node}
 							workspaceId={workspace.id}
@@ -335,6 +335,7 @@ export function CanvasNodeLayer({
 							onToggleComposer={onToggleComposer}
 							fontSize={node.terminalFont ?? fontSize}
 							cursorBlink={cursorBlink}
+							liteMode={Boolean(prefs.liteMode)}
 							restartSignal={restartCounter[node.id] ?? 0}
 							renameSignal={renameCounter[node.id] ?? 0}
 							onSelect={() => onCardSelect(node.id)}

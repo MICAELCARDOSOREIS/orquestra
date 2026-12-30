@@ -40,10 +40,13 @@ import type {
 	DrawingStroke,
 	Floor,
 	LinuxAppDependencyStatus,
+	MemorySnapshot,
 	TerminalNode,
 	Viewport,
 	Workspace,
 } from "../../../../shared/types.ts";
+import { MemoryHud } from "../MemoryHud.tsx";
+import type { ToastItem } from "../ToastHost.tsx";
 
 interface CanvasHudTopProps {
 	workspace: Workspace;
@@ -121,6 +124,8 @@ interface CanvasHudTopProps {
 	onOpenMobilePortal: () => void;
 	onOpenWebPortal: () => void;
 	onOpenLinuxApp: (deps: LinuxAppDependencyStatus | null) => void;
+	onNotify?: (toast: Omit<ToastItem, "id">) => void;
+	onMemorySnapshot?: (snapshot: MemorySnapshot) => void;
 	children?: ReactNode;
 }
 
@@ -300,6 +305,9 @@ export function CanvasHudTop(props: CanvasHudTopProps) {
 			</div>
 
 			<div className="hud-top-right">
+				{!focused && (
+					<MemoryHud onNotify={props.onNotify} onSnapshot={props.onMemorySnapshot} />
+				)}
 				{focused && navigationCards.length > 1 && (
 					<div className="focus-switcher" role="group" aria-label="Trocar cartão focado">
 						<button

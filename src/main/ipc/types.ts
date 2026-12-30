@@ -82,7 +82,9 @@ export interface IpcSocketServerDeps {
 		| "scroll"
 		| "resize"
 		| "waitForState"
-	>;
+	> & {
+		stopMany?: (nodeIds: string[]) => Promise<number>;
+	};
 	notify?: (title: string, body: string) => void | Promise<void>;
 	floorNotifyHandledByPreferences?: () => boolean;
 	androidOptions?: AndroidPortalOptions;
