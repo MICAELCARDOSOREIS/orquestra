@@ -19,6 +19,10 @@ import {
 	parseLinuxAppCommand,
 	startWsTcpBridge,
 } from "../src/main/linux-app-portal.ts";
+import {
+	matchSinkInputsForPids,
+	parsePactlSinkInputs,
+} from "../src/main/linux-app-audio.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "../src/main/linux-app-profiles.ts";
 import {
 	applyHeadlessResolution,
@@ -582,4 +586,26 @@ test("linux-app-resize valida dimensões pares, parse do output e ausência de w
 	assert.equal(missing.ok, false);
 	assert.equal(missing.missingWlrRandr, true);
 	assert.equal(missing.installCommand, "sudo pacman -S wlr-randr");
+});
+
+test("linux-app-audio parseia pactl list sink-inputs e filtra pela árvore de PIDs", () => {
+	const sample = `Sink Input #42
+	Mute: no
+	Volume: front-left: 49152 /  75% / -7.50 dB,   front-right: 49152 /  75% / -7.50 dB
+	Properties:
+		application.name = "Spotify"
+		application.process.id = "9001"
+Sink Input #77
+	Mute: yes
+	Volume: front-left: 65536 / 100% / 0.00 dB
+	Properties:
+		application.name = "Firefox"
+		application.process.id = "4242"
+`;
+	const parsed = parsePactlSinkInputs(sample);
+	assert.equal(parsed.length, 2);
+	assert.deepEqual(parsed[0], { id: 42, pid: 9001, muted: false, volumePercent: 75 });
+	assert.deepEqual(parsed[1], { id: 77, pid: 4242, muted: true, volumePercent: 100 });
+	const matched = matchSinkInputsForPids(parsed, new Set([9000, 9001]));
+	assert.deepEqual(matched.map((m) => m.id), [42]);
 });

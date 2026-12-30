@@ -1,6 +1,6 @@
 {
   "name": "orquestra",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Workspace espacial em canvas infinito para agentes de IA, terminais PTY reais, notas e portais.",
@@ -17,6 +17,7 @@
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test \"test/*.test.ts\" \"src/renderer/src/features/**/tests/*.test.ts\"",
     "smoke:e2e": "node scripts/smoke-e2e.mjs",
     "test:ui": "node scripts/test-ui.cjs",
+    "package:portable": "node scripts/package-portable.mjs",
     "check": "npm run check:architecture && npm run typecheck && npm run test && npm run build"
   },
   "dependencies": {

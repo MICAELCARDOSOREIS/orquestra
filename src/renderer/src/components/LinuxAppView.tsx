@@ -1,13 +1,18 @@
 import {
 	Copy,
+	ExternalLink,
 	Maximize2,
 	Pause,
+	PictureInPicture2,
 	Play,
 	RotateCw,
 	Square,
 	Terminal as TerminalIcon,
+	Volume2,
+	VolumeX,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type RFB from "@novnc/novnc";
 import type {
 	LinuxAppConfig,
@@ -68,6 +73,7 @@ function fitAspect(
 export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }: LinuxAppViewProps) {
 	const stageRef = useRef<HTMLDivElement | null>(null);
 	const screenRef = useRef<HTMLDivElement | null>(null);
+	const pipScreenRef = useRef<HTMLDivElement | null>(null);
 	const rfbRef = useRef<RFB | null>(null);
 	const sessionRef = useRef<LinuxAppSessionInfo | null>(null);
 	const startingRef = useRef(false);
@@ -77,6 +83,11 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	const fbSizeRef = useRef({ w: config.width ?? 1280, h: config.height ?? 720 });
 	const [fitSize, setFitSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
 	const [wlrRandrMissing, setWlrRandrMissing] = useState(false);
+	const [pipMode, setPipMode] = useState(false);
+	const [pipOffset, setPipOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+	const [audioMuted, setAudioMuted] = useState(false);
+	const [audioVol, setAudioVol] = useState(100);
+	const [audioOpen, setAudioOpen] = useState(false);
 	const [viewState, setViewState] = useState<ViewState>("idle");
 	const [sessionInfo, setSessionInfo] = useState<LinuxAppSessionInfo | null>(null);
 	const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -134,14 +145,39 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	// renderizado na tela (corrige zoom do canvas infinito e modo foco).
 	const syncPointerScale = useCallback(() => {
 		const rfb = rfbRef.current as (RFB & RfbInternal) | null;
-		const canvas = screenRef.current?.querySelector("canvas");
+		const activeContainer = pipMode ? pipScreenRef.current : screenRef.current;
+		const canvas = activeContainer?.querySelector("canvas");
 		if (!rfb?._display || !canvas) return;
 		const fbW = rfb._display.width || fbSizeRef.current.w;
 		const rect = canvas.getBoundingClientRect();
 		if (fbW > 0 && rect.width > 0) {
 			rfb._display._scale = rect.width / fbW;
 		}
-	}, []);
+	}, [pipMode]);
+
+	// Move apenas o nó imperativo criado pelo noVNC entre o card e o mini-player flutuante
+	// (0 reconexão, 0 perda de frame e seguro para o reconciliador do React).
+	useEffect(() => {
+		const cardContainer = screenRef.current;
+		const pipContainer = pipScreenRef.current;
+		if (pipMode && pipContainer && cardContainer) {
+			const rfbEl = cardContainer.firstElementChild;
+			if (rfbEl) pipContainer.appendChild(rfbEl);
+			window.requestAnimationFrame(syncPointerScale);
+		} else if (!pipMode && cardContainer && pipContainer) {
+			const rfbEl = pipContainer.firstElementChild;
+			if (rfbEl) cardContainer.appendChild(rfbEl);
+			window.requestAnimationFrame(() => {
+				updateFitSize();
+				syncPointerScale();
+			});
+		}
+		return () => {
+			if (cardContainer && pipContainer?.firstElementChild) {
+				cardContainer.appendChild(pipContainer.firstElementChild);
+			}
+		};
+	}, [pipMode, syncPointerScale, updateFitSize]);
 
 	useEffect(() => {
 		const stage = stageRef.current;
@@ -313,6 +349,7 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 	}, [nodeId, config, connectRfb]);
 
 	const stopApp = useCallback(async () => {
+		setPipMode(false);
 		disconnectRfb();
 		sessionRef.current = null;
 		setSessionInfo(null);
@@ -323,6 +360,56 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 			// ignora erro de parada
 		}
 	}, [nodeId, disconnectRfb]);
+
+	const toggleAudioMute = useCallback(async () => {
+		try {
+			const current = await window.orquestra.linuxAppAudioGet(nodeId);
+			if (!current.available || !current.found) {
+				setAudioOpen((v) => !v);
+				return;
+			}
+			const next = await window.orquestra.linuxAppAudioMute(nodeId, !current.muted);
+			setAudioMuted(next.muted);
+			setAudioVol(next.volume);
+		} catch {
+			// ignora se PipeWire não tiver stream ativo ainda
+		}
+	}, [nodeId]);
+
+	const handleAudioVolumeChange = useCallback(
+		(nextVol: number) => {
+			setAudioVol(nextVol);
+			if (nextVol > 0 && audioMuted) setAudioMuted(false);
+			void window.orquestra
+				.linuxAppAudioVolume(nodeId, nextVol)
+				.then((st) => {
+					if (st.found) {
+						setAudioMuted(st.muted);
+						setAudioVol(st.volume);
+					}
+				})
+				.catch(() => {});
+		},
+		[nodeId, audioMuted],
+	);
+
+	const detachApp = useCallback(async () => {
+		setPipMode(false);
+		disconnectRfb();
+		sessionRef.current = null;
+		setSessionInfo(null);
+		setViewState("stopped");
+		try {
+			const res = await window.orquestra.linuxAppDetach(nodeId, config);
+			if (!res.ok) {
+				setViewState("error");
+				setErrorMsg(res.error ?? "Não foi possível destacar o aplicativo.");
+			}
+		} catch (err) {
+			setViewState("error");
+			setErrorMsg(err instanceof Error ? err.message : "Erro ao destacar o aplicativo.");
+		}
+	}, [nodeId, config, disconnectRfb]);
 
 	const togglePause = useCallback(() => {
 		if (viewState === "running" || viewState === "connecting") {
@@ -444,16 +531,84 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 					)}
 
 					{viewState === "running" && (
-						<button
-							type="button"
-							className="linux-app-btn icon"
-							onClick={() => void window.orquestra.linuxAppMaximize(nodeId)}
-							title="Maximizar janela do app dentro da tela"
-							aria-label="Maximizar janela do app"
-						>
-							<Maximize2 size={12} aria-hidden="true" />
-						</button>
+						<>
+							<span className="linux-app-audio-wrap">
+								<button
+									type="button"
+									className={`linux-app-btn icon ${audioMuted ? "danger" : ""}`}
+									onClick={() => void toggleAudioMute()}
+									onContextMenu={(e) => {
+										e.preventDefault();
+										setAudioOpen((v) => !v);
+										void window.orquestra
+											.linuxAppAudioGet(nodeId)
+											.then((st) => {
+												if (st.found) {
+													setAudioMuted(st.muted);
+													setAudioVol(st.volume);
+												}
+											})
+											.catch(() => {});
+									}}
+									title={
+										audioMuted
+											? "Ativar áudio (botão direito: volume)"
+											: "Silenciar áudio do app (botão direito: volume)"
+									}
+									aria-label={audioMuted ? "Ativar áudio do app" : "Silenciar áudio do app"}
+									aria-pressed={audioMuted}
+								>
+									{audioMuted ? (
+										<VolumeX size={12} aria-hidden="true" />
+									) : (
+										<Volume2 size={12} aria-hidden="true" />
+									)}
+								</button>
+								{audioOpen && (
+									<div className="linux-app-audio-popover" role="group" aria-label="Volume do app">
+										<input
+											type="range"
+											min={0}
+											max={100}
+											value={audioMuted ? 0 : Math.min(100, audioVol)}
+											aria-label="Volume do aplicativo"
+											onChange={(e) => handleAudioVolumeChange(Number(e.target.value))}
+										/>
+										<span>{audioMuted ? "0%" : `${Math.min(100, audioVol)}%`}</span>
+									</div>
+								)}
+							</span>
+							<button
+								type="button"
+								className={`linux-app-btn icon ${pipMode ? "primary" : ""}`}
+								onClick={() => setPipMode((v) => !v)}
+								title={pipMode ? "Trazer de volta para o card" : "Mini-player flutuante (PiP)"}
+								aria-label={pipMode ? "Sair do modo PiP" : "Ativar modo PiP"}
+								aria-pressed={pipMode}
+							>
+								<PictureInPicture2 size={12} aria-hidden="true" />
+							</button>
+							<button
+								type="button"
+								className="linux-app-btn icon"
+								onClick={() => void window.orquestra.linuxAppMaximize(nodeId)}
+								title="Maximizar janela do app dentro da tela"
+								aria-label="Maximizar janela do app"
+							>
+								<Maximize2 size={12} aria-hidden="true" />
+							</button>
+						</>
 					)}
+
+					<button
+						type="button"
+						className="linux-app-btn icon"
+						onClick={() => void detachApp()}
+						title="Destacar e abrir em janela nativa no Niri"
+						aria-label="Destacar no Niri"
+					>
+						<ExternalLink size={12} aria-hidden="true" />
+					</button>
 
 					<button
 						type="button"
@@ -493,11 +648,25 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 					ref={screenRef}
 					className="linux-app-screen"
 					style={{
-						display: viewState === "running" || viewState === "connecting" ? "flex" : "none",
+						display:
+							!pipMode && (viewState === "running" || viewState === "connecting")
+								? "flex"
+								: "none",
 						width: fitSize.width > 0 ? `${fitSize.width}px` : "100%",
 						height: fitSize.height > 0 ? `${fitSize.height}px` : "100%",
 					}}
 				/>
+
+				{pipMode && viewState === "running" && (
+					<div className="linux-app-overlay" role="status">
+						<PictureInPicture2 size={22} aria-hidden="true" />
+						<strong>Em mini-player flutuante</strong>
+						<span>O app continua ativo no canto da janela.</span>
+						<button type="button" className="btn accent" onClick={() => setPipMode(false)}>
+							Trazer de volta ao card
+						</button>
+					</div>
+				)}
 
 				{viewState === "missing-deps" && (
 					<div className="linux-app-overlay" role="alert">
@@ -643,6 +812,65 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 					{sessionInfo?.pid ? ` · PID ${sessionInfo.pid}` : ""}
 				</span>
 			</div>
+
+			{pipMode &&
+				createPortal(
+					<div
+						className="linux-app-pip"
+						role="region"
+						aria-label={`Mini-player de ${name}`}
+						style={{ transform: `translate(${pipOffset.x}px, ${pipOffset.y}px)` }}
+						onPointerDownCapture={() => {
+							syncPointerScale();
+							void syncHostClipboardToApp();
+						}}
+					>
+						<div
+							className="linux-app-pip-header"
+							onPointerDown={(e) => {
+								if ((e.target as HTMLElement).closest("button")) return;
+								const startX = e.clientX;
+								const startY = e.clientY;
+								const origin = pipOffset;
+								const onMove = (ev: PointerEvent) => {
+									setPipOffset({
+										x: origin.x + (ev.clientX - startX),
+										y: origin.y + (ev.clientY - startY),
+									});
+								};
+								const onUp = () => {
+									window.removeEventListener("pointermove", onMove);
+									window.removeEventListener("pointerup", onUp);
+								};
+								window.addEventListener("pointermove", onMove);
+								window.addEventListener("pointerup", onUp);
+							}}
+						>
+							<span className="linux-app-dot running" aria-hidden="true" />
+							<span className="linux-app-pip-title">{name}</span>
+							<button
+								type="button"
+								className="linux-app-btn icon"
+								onClick={() => setPipMode(false)}
+								title="Trazer de volta para o card"
+								aria-label="Restaurar mini-player"
+							>
+								<Maximize2 size={11} aria-hidden="true" />
+							</button>
+							<button
+								type="button"
+								className="linux-app-btn icon danger"
+								onClick={() => void stopApp()}
+								title="Encerrar aplicativo"
+								aria-label="Encerrar mini-player"
+							>
+								<Square size={10} aria-hidden="true" />
+							</button>
+						</div>
+						<div ref={pipScreenRef} className="linux-app-pip-body" />
+					</div>,
+					document.body,
+				)}
 		</div>
 	);
 }

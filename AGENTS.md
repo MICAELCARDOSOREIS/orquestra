@@ -26,3 +26,17 @@ Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP 
 - `npm run typecheck` — checagem estrita de tipos TypeScript
 - `npm run build` — build completo (renderer Vite + main/preload esbuild)
 - `npm run dev` — inicia Electron em modo desenvolvimento
+- `npm run test:ui` — suíte Playwright E2E (Modo Foco, navegação, composer, Portal Linux e CLI `app`)
+- `npm run package:portable` — gera pacote `.tar.gz` portável em `release/`
+
+## CLI para Agentes (`orquestra app`)
+
+Apps gráficos Linux embutidos podem ser operados diretamente pelo terminal usando `ORQUESTRA_SOCKET`:
+
+- `orquestra app check | list | status <alvo>`
+- `orquestra app start [--name <nome>] [--width <n>] [--height <n>] [--isolated] [--] <comando...>`
+- `orquestra app wait <alvo> [--state <running|stopped>] [--timeout <ms>]`
+- `orquestra app screenshot <alvo> [--out <arquivo.png>]`
+- `orquestra app type <alvo> [--] <texto>` | `orquestra app key <alvo> <tecla>`
+- `orquestra app click <alvo> <x> <y> [--right|--middle|--double]` | `move` | `drag` | `scroll`
+- `orquestra app maximize <alvo>` | `resize <alvo> <largura> <altura>` | `stop <alvo>`

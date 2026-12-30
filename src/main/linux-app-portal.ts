@@ -21,6 +21,12 @@ import type {
 	LinuxAppSessionInfo,
 	LinuxAppStartResult,
 } from "../shared/types.ts";
+import {
+	getProcessAudioState,
+	type LinuxAppAudioState,
+	setProcessAudioMute,
+	setProcessAudioVolume,
+} from "./linux-app-audio.ts";
 import { buildWtypeKeyArgs, formatCliToolError } from "./linux-app-controls.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "./linux-app-profiles.ts";
 import { applyHeadlessResolution, type HeadlessResizeResult } from "./linux-app-resize.ts";
@@ -1123,6 +1129,69 @@ export class LinuxAppPortalManager {
 			return { ok: true, session: { ...session.info } };
 		} catch (err) {
 			await this.stop(nodeId);
+			return {
+				ok: false,
+				error: err instanceof Error ? err.message : String(err),
+			};
+		}
+	}
+
+	/**
+	 * Consulta e controla volume/mute do app Linux via `pactl` (PipeWire/PulseAudio).
+	 */
+	async getAudio(nodeId: string): Promise<LinuxAppAudioState> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.info.pid) {
+			return { available: true, found: false, muted: false, volume: 100, sinkInputIds: [] };
+		}
+		return getProcessAudioState(session.info.pid);
+	}
+
+	async setAudioMute(nodeId: string, muted: boolean): Promise<LinuxAppAudioState> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.info.pid) {
+			return { available: true, found: false, muted: false, volume: 100, sinkInputIds: [] };
+		}
+		return setProcessAudioMute(session.info.pid, muted);
+	}
+
+	async setAudioVolume(nodeId: string, volume: number): Promise<LinuxAppAudioState> {
+		const session = this.#getActiveSession(nodeId);
+		if (!session?.info.pid) {
+			return { available: true, found: false, muted: false, volume: 100, sinkInputIds: [] };
+		}
+		return setProcessAudioVolume(session.info.pid, volume);
+	}
+
+	/**
+	 * Encerra a sessão headless e reabre o app diretamente no compositor do host (Niri),
+	 * preservando `WAYLAND_DISPLAY`, `DISPLAY` e `NIRI_SOCKET` — sem `shell: true`.
+	 */
+	async detach(
+		nodeId: string,
+		config: LinuxAppConfig,
+	): Promise<{ ok: boolean; pid?: number; error?: string }> {
+		let parsed: ParsedCommand;
+		try {
+			parsed = parseLinuxAppCommand(config.command, config.args);
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+		let appArgs = parsed.args;
+		if (config.isolatedProfile) {
+			const profileDir = resolveSafeProfileDir(nodeId, this.#profilesDir);
+			appArgs = applyIsolatedProfileArgs(parsed.command, parsed.args, profileDir);
+		}
+		await this.stop(nodeId);
+		try {
+			const child = spawn(parsed.command, appArgs, {
+				detached: true,
+				stdio: "ignore",
+				env: { ...process.env },
+			});
+			child.unref();
+			return { ok: true, pid: child.pid };
+		} catch (err) {
 			return {
 				ok: false,
 				error: err instanceof Error ? err.message : String(err),
