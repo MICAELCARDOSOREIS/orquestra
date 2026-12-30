@@ -127,6 +127,7 @@
 	justify-content: center;
 	overflow: hidden;
 	background: #0b0b0e;
+	contain: strict;
 }
 
 .linux-app-screen {
@@ -152,6 +153,7 @@
 	height: 100% !important;
 	display: block !important;
 	outline: none;
+	will-change: contents;
 }
 
 .linux-app-overlay {

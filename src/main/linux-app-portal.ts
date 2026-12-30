@@ -546,8 +546,7 @@ async function waitForUnixSocket(
 	throw new Error("Tempo esgotado aguardando o servidor VNC (wayvnc) responder.");
 }
 
-function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
-	const len = payload.length;
+function encodeWsHeader(opcode: number, len: number): Buffer {
 	let header: Buffer;
 	if (len < 126) {
 		header = Buffer.allocUnsafe(2);
@@ -564,7 +563,11 @@ function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
 		header[1] = 127;
 		header.writeBigUInt64BE(BigInt(len), 2);
 	}
-	return Buffer.concat([header, payload]);
+	return header;
+}
+
+function encodeWsFrame(opcode: number, payload: Buffer): Buffer {
+	return Buffer.concat([encodeWsHeader(opcode, payload.length), payload]);
 }
 
 function tokensEqual(a: string, b: string): boolean {
@@ -623,6 +626,8 @@ export async function startWsTcpBridge(
 			typeof target === "string"
 				? net.connect({ path: target })
 				: net.connect({ host: "127.0.0.1", port: target });
+		client.setNoDelay(true);
+		upstream.setNoDelay(true);
 		sockets.add(client);
 		sockets.add(upstream);
 
@@ -695,7 +700,16 @@ export async function startWsTcpBridge(
 			parseFrames();
 		});
 		upstream.on("data", (chunk: Buffer) => {
-			if (!client.destroyed) client.write(encodeWsFrame(0x02, chunk));
+			if (client.destroyed) return;
+			const header = encodeWsHeader(0x02, chunk.length);
+			client.cork();
+			client.write(header);
+			const ok = client.write(chunk);
+			client.uncork();
+			if (!ok && !upstream.destroyed) upstream.pause();
+		});
+		client.on("drain", () => {
+			if (!upstream.destroyed) upstream.resume();
 		});
 		client.on("error", teardown);
 		client.on("close", teardown);
@@ -1252,6 +1266,9 @@ export class LinuxAppPortalManager {
 				"-C",
 				vncConfigPath,
 				"-r",
+				...(deps.gpu ? ["-g"] : []),
+				"-f",
+				"60",
 				...(keyboardLayout ? ["-k", keyboardLayout] : []),
 				"-u",
 				vncSocketPath,

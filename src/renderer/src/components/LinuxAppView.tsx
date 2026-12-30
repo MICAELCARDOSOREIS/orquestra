@@ -225,9 +225,9 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 				});
 				rfb.scaleViewport = false;
 				rfb.resizeSession = false;
-				// Socket Unix local: nitidez máxima e sem compressão pesada que borra fontes/capas.
-				rfb.qualityLevel = 9;
-				rfb.compressionLevel = 0;
+				// Equilíbrio ideal para socket Unix local: visual nítido sem engasgar o decode JS durante scroll/vídeo.
+				rfb.qualityLevel = 8;
+				rfb.compressionLevel = 2;
 				rfb.focusOnClick = true;
 				rfb.background = "#0b0b0e";
 
@@ -487,8 +487,6 @@ export function LinuxAppView({ nodeId, name, config, unloaded, onUpdateConfig }:
 					syncPointerScale();
 					void syncHostClipboardToApp();
 				}}
-				onPointerMoveCapture={syncPointerScale}
-				onWheelCapture={syncPointerScale}
 				onFocusCapture={() => void syncHostClipboardToApp()}
 			>
 				<div
