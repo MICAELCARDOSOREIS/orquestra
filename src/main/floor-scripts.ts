@@ -101,17 +101,17 @@ export class FloorScriptRunner {
 	}
 
 	async #prepare(workspaceId: string, floorId: string): Promise<void> {
-		if (!this.#find(workspaceId, floorId, false)?.workspace.scripts?.setup) return;
-		// A interface grava o andar logo depois de recebê-lo.
-		let found = this.#find(workspaceId, floorId, true);
+		// A interface grava com atraso: o andar e até os scripts recém-salvos podem não ter chegado.
+		let found = this.#find(workspaceId, floorId);
 		for (let i = 0; !found && i < 100; i++) {
 			await new Promise((r) => setTimeout(r, 100));
-			found = this.#find(workspaceId, floorId, true);
+			found = this.#find(workspaceId, floorId);
 		}
-		if (!found?.floor || !ownsFolder(found.workspace, found.floor)) return;
+		const setup = found?.workspace.scripts?.setup;
+		if (!found || !setup || !ownsFolder(found.workspace, found.floor)) return;
 		const { workspace, floor } = found;
 		await this.#status(workspaceId, floorId, "working", "Preparando o andar…");
-		const res = await runFloorScript(workspace.scripts!.setup!, workspace, floor, SETUP_TIMEOUT_MS);
+		const res = await runFloorScript(setup, workspace, floor, SETUP_TIMEOUT_MS);
 		await this.#status(
 			workspaceId,
 			floorId,
@@ -120,10 +120,10 @@ export class FloorScriptRunner {
 		);
 	}
 
-	#find(workspaceId: string, floorId: string, requireFloor: boolean) {
+	#find(workspaceId: string, floorId: string) {
 		const workspace = this.#getState().workspaces.find((w) => w.id === workspaceId);
 		const floor = workspace?.floors.find((f) => f.id === floorId);
-		return workspace && (floor || !requireFloor) ? { workspace, floor } : null;
+		return workspace && floor ? { workspace, floor } : null;
 	}
 
 	async #status(workspaceId: string, floorId: string, state: FloorStatusState, text: string): Promise<void> {

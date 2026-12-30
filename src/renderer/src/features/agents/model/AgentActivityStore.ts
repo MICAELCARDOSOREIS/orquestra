@@ -6,6 +6,7 @@ import {
 	type AgentIntegrationId,
 	type AgentState,
 	type AgentTurn,
+	type AgentUsage,
 	type AgentTurnOutcome,
 	type TerminalMatch,
 } from "../../../../../shared/agent-activity.ts";
@@ -18,6 +19,7 @@ export interface IAgentActivitySource {
 	searchTerminals(query: string): Promise<TerminalMatch[]>;
 	decide(requestId: string, decision: AgentDecision): Promise<boolean>;
 	reply(nodeId: string, text: string): Promise<boolean>;
+	usage(): Promise<AgentUsage[]>;
 	history(): Promise<AgentTurn[]>;
 	historyDiff(turnId: string, file: string): Promise<string | null>;
 	clearHistory(): Promise<void>;

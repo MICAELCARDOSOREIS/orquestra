@@ -16,6 +16,7 @@ import type {
 	AgentIntegration,
 	AgentIntegrationId,
 	AgentTurn,
+	AgentUsage,
 	TerminalMatch,
 } from "./agent-activity.ts";
 
@@ -693,6 +694,7 @@ export interface OrquestraApi {
 	agentDecide(requestId: string, decision: AgentDecision): Promise<boolean>;
 	/** Envia texto a um agente parado; `false` se ele não puder receber agora. */
 	agentReply(nodeId: string, text: string): Promise<boolean>;
+	agentUsage(): Promise<AgentUsage[]>;
 	agentHistory(): Promise<AgentTurn[]>;
 	agentHistoryClear(): Promise<void>;
 	/** O que o agente mudou no arquivo naquele pedido; `null` se não houver registro. */

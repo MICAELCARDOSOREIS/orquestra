@@ -4,6 +4,7 @@ import type {
 	AgentIntegration,
 	AgentIntegrationId,
 	AgentTurn,
+	AgentUsage,
 	TerminalMatch,
 } from "../../../../../shared/agent-activity.ts";
 import type { IAgentActivitySource } from "../model/AgentActivityStore.ts";
@@ -26,6 +27,9 @@ export class ElectronAgentActivitySource implements IAgentActivitySource {
 	}
 	reply(nodeId: string, text: string): Promise<boolean> {
 		return window.orquestra.agentReply(nodeId, text);
+	}
+	usage(): Promise<AgentUsage[]> {
+		return window.orquestra.agentUsage();
 	}
 	history(): Promise<AgentTurn[]> {
 		return window.orquestra.agentHistory();

@@ -38,8 +38,13 @@ function setup(scripts: { setup?: string; teardown?: string; run?: string }) {
 test("a preparação espera o andar ser gravado e informa o resultado", async () => {
 	const t = setup({ setup: 'printf "%s|%s" "$ORQUESTRA_FLOOR_NAME" "$ORQUESTRA_FLOOR_BRANCH" > feito' });
 	try {
+		const { scripts } = t.workspace;
+		delete t.workspace.scripts;
 		const task = t.runner.afterCreate(t.workspace.id, "f1");
-		setTimeout(() => t.workspace.floors.push(t.floor), 150);
+		setTimeout(() => {
+			t.workspace.scripts = scripts;
+			t.workspace.floors.push(t.floor);
+		}, 150);
 		await task;
 		assert.equal(fs.readFileSync(path.join(t.dir, "feito"), "utf8"), "Meu andar|floor/x");
 		assert.deepEqual(t.history, ["working:Preparando o andar…", "idle:Andar preparado."]);

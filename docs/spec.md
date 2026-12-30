@@ -121,3 +121,11 @@ Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: 
 - Valem para andares criados pela interface e pela CLI. `run` abre ou reaproveita um card de terminal.
 - `$` só abre a lista no começo de uma palavra e insere o texto literalmente.
 - Verificação: `test/floor-scripts.test.ts` e `scripts/ui-andares.cjs`.
+
+### Uso das contas — 30/12/2026
+
+- Só dados que os agentes já produzem na máquina; nenhuma credencial é lida e nada é consultado na rede.
+- Claude Code: `rate_limits` chega apenas ao comando de `statusLine`. O arquivo somado por `--settings` define um que grava o JSON por conta em `agent-usage/` (permissão 600) e repassa a entrada ao `statusLine` do usuário. Um `statusLine` definido só no projeto deixa de aparecer nos cards.
+- Codex: última cota válida nos registros de sessão mais recentes. É um formato interno dele, sem garantia de estabilidade; se mudar, o medidor some.
+- Janelas vencidas são descartadas, para não mostrar um número velho como atual.
+- Verificação: `test/agent-usage.test.ts` e `scripts/ui-uso.cjs`. O `statusLine` por `--settings` foi confirmado no Claude Code 2.1.358; a leitura de uma cota real do Claude não foi, por exigir uma resposta paga.

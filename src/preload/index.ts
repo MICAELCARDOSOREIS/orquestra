@@ -104,6 +104,7 @@ const api: OrquestraApi = {
 	agentFocus: (nodeId) => ipcRenderer.send("agents:focus", nodeId),
 	agentDecide: (requestId, decision) => ipcRenderer.invoke("agents:decide", requestId, decision),
 	agentReply: (nodeId, text) => ipcRenderer.invoke("agents:reply", nodeId, text),
+	agentUsage: () => ipcRenderer.invoke("agents:usage"),
 	agentHistory: () => ipcRenderer.invoke("agents:history"),
 	agentHistoryClear: () => ipcRenderer.invoke("agents:history-clear"),
 	agentHistoryDiff: (turnId, file) => ipcRenderer.invoke("agents:history-diff", turnId, file),

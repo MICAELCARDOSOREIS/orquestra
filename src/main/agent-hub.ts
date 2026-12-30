@@ -9,6 +9,7 @@ import {
 	type AgentDecision,
 	type AgentKind,
 	type AgentState,
+	type AgentUsage,
 	AGENT_STATE_LABELS,
 } from "../shared/agent-activity.ts";
 import path from "node:path";
@@ -57,6 +58,7 @@ export interface AgentHubDeps {
 	>;
 	historyFile: string | null;
 	integrations: AgentIntegrations;
+	readUsage?: () => Promise<AgentUsage[]>;
 	describeNode: (workspaceId: string, nodeId: string) => {
 		name: string;
 		cwd: string;
@@ -349,6 +351,7 @@ export class AgentHub {
 				return fn(...args);
 			});
 		handle("agents:activity", () => this.activity());
+		handle("agents:usage", () => this.#deps.readUsage?.() ?? []);
 		handle("agents:history", () => this.history.list());
 		handle("agents:history-diff", (turnId, file) =>
 			typeof turnId === "string" && typeof file === "string" ? this.history.diff(turnId, file) : null,

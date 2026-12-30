@@ -24,8 +24,9 @@ import type {
 import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
 import { listInstalledLinuxApps } from "./linux-app-desktop.ts";
 import { LinuxAppPortalManager } from "./linux-app-portal.ts";
-import { withClaudeHooks, writeClaudeHookSettings } from "./agent-hooks.ts";
+import { usageDirOf, withClaudeHooks, writeClaudeHookSettings } from "./agent-hooks.ts";
 import { isSafeSessionId, resumeCommand } from "./agent-resume.ts";
+import { readAgentUsage } from "./agent-usage.ts";
 import { AgentHub } from "./agent-hub.ts";
 import { AgentIntegrations } from "./agent-integrations.ts";
 import { registerMemoryHandlers } from "./memory-monitor.ts";
@@ -424,6 +425,12 @@ void app.whenReady().then(async () => {
 	agentHub = new AgentHub({
 		pty: ptyManager,
 		historyFile: path.join(app.getPath("userData"), "agent-history.json"),
+		readUsage: () =>
+			readAgentUsage({
+				usageDir: usageDirOf(app.getPath("userData")),
+				codexDir: process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+				accountsDir,
+			}),
 		integrations: new AgentIntegrations(
 			() => [
 				process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),

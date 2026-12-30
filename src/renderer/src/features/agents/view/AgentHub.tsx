@@ -9,6 +9,7 @@ import {
 	summarizeActivity,
 } from "../model/AgentActivityStore.ts";
 import { AgentHistoryList } from "./AgentHistoryList.tsx";
+import { AgentUsageMeters } from "./AgentUsageMeters.tsx";
 import { AgentReplyForm, AgentRequestForm } from "./AgentRequestForm.tsx";
 import { useAgentActivityList } from "../viewmodel/useAgentActivity.ts";
 import "./AgentHub.css";
@@ -147,6 +148,7 @@ export function AgentHub({
 							})}
 						</ul>
 					)}
+					<AgentUsageMeters now={now} />
 					<div className="hud-submenu-divider" role="separator" />
 					<button
 						type="button"

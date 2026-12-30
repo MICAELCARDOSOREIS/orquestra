@@ -106,3 +106,14 @@
 .agent-diff [data-kind="add"] { background: rgba(52, 211, 153, 0.13); }
 .agent-diff [data-kind="del"] { background: rgba(248, 113, 113, 0.15); }
 .agent-diff [data-kind="hunk"] { color: var(--text-secondary); }
+
+.agent-usage { display: grid; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border-subtle); font-size: var(--fs-sm); color: var(--text-secondary); }
+.agent-usage-row { display: grid; gap: 4px; }
+.agent-usage-row strong { font-weight: 500; color: var(--text-primary); }
+.agent-usage-window { display: grid; grid-template-columns: 32px 1fr 38px 112px; align-items: center; gap: 8px; }
+.agent-usage-window small { font-size: var(--fs-sm); text-align: end; white-space: nowrap; }
+.agent-usage-value { text-align: end; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.agent-usage-bar { height: 6px; overflow: hidden; border-radius: var(--r-sm); background: var(--white-a9); }
+.agent-usage-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--blue-71); }
+.agent-usage-bar[data-tone="warn"] > span { background: var(--yellow-84); }
+.agent-usage-bar[data-tone="full"] > span { background: var(--red-71); }

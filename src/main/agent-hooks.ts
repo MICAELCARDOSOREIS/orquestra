@@ -4,7 +4,9 @@
  */
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { writeUsageStatusLine } from "./agent-usage.ts";
 import type { AgentKind } from "../shared/agent-activity.ts";
 
 /** Tempo que um pedido espera a resposta pela Central antes de ficar só no terminal. */
@@ -56,10 +58,16 @@ export const CODEX_HOOKS = {
 	Interrupt: [{ hooks: [{ type: "command", command: hookCommand("codex"), timeout: 3 }] }],
 };
 
-export function writeClaudeHookSettings(userDataDir: string): string {
+export const usageDirOf = (userDataDir: string): string => path.join(userDataDir, "agent-usage");
+
+export function writeClaudeHookSettings(
+	userDataDir: string,
+	claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"),
+): string {
 	const file = path.join(userDataDir, "agent-hooks", "claude-settings.json");
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-	fs.writeFileSync(file, JSON.stringify(CLAUDE_HOOK_SETTINGS, null, "\t"), { mode: 0o600 });
+	const statusLine = writeUsageStatusLine(path.dirname(file), usageDirOf(userDataDir), claudeDir);
+	fs.writeFileSync(file, JSON.stringify({ ...CLAUDE_HOOK_SETTINGS, statusLine }, null, "\t"), { mode: 0o600 });
 	return file;
 }
 

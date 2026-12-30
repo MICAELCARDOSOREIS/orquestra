@@ -6,6 +6,7 @@ import type {
 	AgentIntegrationId,
 	AgentState,
 	AgentTurn,
+	AgentUsage,
 	TerminalMatch,
 } from "../../../../../shared/agent-activity.ts";
 import type { AgentActivityStore } from "../model/AgentActivityStore.ts";
@@ -89,6 +90,26 @@ export function useTurnDiff(turnId: string, file: string): string | null | undef
 		};
 	}, [turnId, file]);
 	return diff;
+}
+
+/** Relê a cada minuto enquanto estiver na tela. */
+export function useAgentUsage(): readonly AgentUsage[] {
+	const [usage, setUsage] = useState<readonly AgentUsage[]>([]);
+	useEffect(() => {
+		let active = true;
+		const load = () =>
+			getStore()
+				.source.usage()
+				.then((next) => active && setUsage(next))
+				.catch(() => {});
+		void load();
+		const timer = window.setInterval(load, 60_000);
+		return () => {
+			active = false;
+			window.clearInterval(timer);
+		};
+	}, []);
+	return usage;
 }
 
 export interface AgentHistoryState {

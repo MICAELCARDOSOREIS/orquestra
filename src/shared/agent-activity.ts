@@ -147,3 +147,18 @@ export function findLastMatchingLine(text: string, query: string, maxChars = 140
 export function foldText(text: string): string {
 	return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
+
+export interface UsageWindow {
+	/** Duração da janela da cota. */
+	minutes: number;
+	usedPercent: number;
+	resetsAt: number;
+}
+
+/** Quanto da assinatura de uma conta já foi usado. */
+export interface AgentUsage {
+	agent: "claude" | "codex";
+	account: string;
+	windows: UsageWindow[];
+	updatedAt: number;
+}
