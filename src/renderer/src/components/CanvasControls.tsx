@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import {
+	Activity,
 	Columns3,
 	Copy,
 	Grid2X2,
@@ -26,7 +27,7 @@ import { ModalDialog } from "./ModalDialog.tsx";
 import "./CanvasControls.css";
 
 export type Mode = "assist" | "free" | "grid";
-export type ControlsTab = "layout" | "zoom" | "appearance";
+export type ControlsTab = "layout" | "zoom" | "memory" | "appearance";
 
 export const ACCENT_SWATCHES = [
 	{ label: "Azul", value: "#80baff" },
@@ -37,6 +38,7 @@ export const ACCENT_SWATCHES = [
 ] as const;
 
 export const GRID_GAP_OPTIONS = [16, 28, 48] as const;
+export const AUTO_SLEEP_OPTIONS = [0, 15, 30, 60] as const;
 
 export const defaults = {
 	mode: "assist" as Mode,
@@ -55,6 +57,9 @@ export const defaults = {
 	lodThreshold: 72,
 	liteMode: false,
 	gridGap: 28,
+	autoSleepMinutes: 0,
+	lowMemoryAlert: true,
+	sharedPortalSession: false,
 };
 export type Preferences = typeof defaults;
 
@@ -92,6 +97,7 @@ const modes = [
 const tabs: ReadonlyArray<{ id: ControlsTab; label: string; Icon: typeof Grid2X2 }> = [
 	{ id: "layout", label: "Layout", Icon: Grid2X2 },
 	{ id: "zoom", label: "Zoom & Nitidez", Icon: ZoomIn },
+	{ id: "memory", label: "Memória", Icon: Activity },
 	{ id: "appearance", label: "Aparência", Icon: Palette },
 ];
 
@@ -493,9 +499,59 @@ export function CanvasControls({
 										checked={Boolean(prefs.liteMode)}
 										onChange={() => update({ liteMode: !prefs.liteMode })}
 									/>
-									<span>Modo leve (menos sombras e blur)</span>
+									<span>Modo leve (menos sombras/blur e scrollback 2k)</span>
 								</label>
 							</div>
+						</section>
+					</div>
+				)}
+
+				{activeTab === "memory" && (
+					<div
+						id="layout-panel-memory"
+						role="tabpanel"
+						aria-labelledby="layout-tab-memory"
+						className="layout-panel"
+					>
+						<section className="layout-section">
+							<h3>Economia automática (11 GiB RAM)</h3>
+							<div className="layout-inline-row">
+								<span className="layout-row-label">Hibernar inativos após</span>
+								<div className="layout-segmented" role="group" aria-label="Tempo para hibernar inativos">
+									{AUTO_SLEEP_OPTIONS.map((mins) => (
+										<button
+											type="button"
+											key={mins}
+											aria-pressed={(prefs.autoSleepMinutes ?? 0) === mins}
+											onClick={() => update({ autoSleepMinutes: mins })}
+										>
+											{mins === 0 ? "Off" : `${mins}m`}
+										</button>
+									))}
+								</div>
+							</div>
+							<div className="layout-checks-grid">
+								<label>
+									<input
+										type="checkbox"
+										checked={prefs.lowMemoryAlert !== false}
+										onChange={() => update({ lowMemoryAlert: prefs.lowMemoryAlert === false })}
+									/>
+									<span>Alertar RAM livre &lt; 1,5 GiB</span>
+								</label>
+								<label>
+									<input
+										type="checkbox"
+										checked={Boolean(prefs.sharedPortalSession)}
+										onChange={() => update({ sharedPortalSession: !prefs.sharedPortalSession })}
+									/>
+									<span>Sessão compartilhada nos portais</span>
+								</label>
+							</div>
+							<p className="layout-hint">
+								Terminais no Modo leve usam scrollback de 2.000 linhas (5.000 no padrão).
+								O Electron limita processos renderer (máx. 6) e cache em disco (64 MiB).
+							</p>
 						</section>
 					</div>
 				)}

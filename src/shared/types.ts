@@ -635,6 +635,8 @@ export interface OrquestraApi {
 	linuxAppStatus(nodeId: string): Promise<LinuxAppSessionInfo | null>;
 	linuxAppList(): Promise<LinuxAppSessionInfo[]>;
 	onLinuxAppStatus(cb: (info: LinuxAppSessionInfo) => void): () => void;
+	memorySnapshot(): Promise<MemorySnapshot>;
+	memoryReclaim(options?: MemoryReclaimOptions): Promise<MemoryReclaimResult>;
 	testRemoteSpace(remote: RemoteSpaceConfig): Promise<{ ok: boolean; message?: string; error?: string }>;
 	ptyStart(req: PtyStartRequest): Promise<PtyStartResponse>;
 	ptyWrite(nodeId: string, data: string): void;
@@ -646,4 +648,44 @@ export interface OrquestraApi {
 	ptyListProcesses(nodeId: string): Promise<PtyProcessInfo[]>;
 	onPtyData(cb: (ev: PtyDataEvent) => void): () => void;
 	onPtyStatus(cb: (ev: PtyStatusEvent) => void): () => void;
+}
+
+export interface MemoryLinuxAppItem {
+	nodeId: string;
+	name: string;
+	command: string;
+	memoryMb: number;
+	pids: number;
+}
+
+export interface MemorySnapshot {
+	systemTotalMb: number;
+	systemAvailableMb: number;
+	systemUsedPct: number;
+	electronMb: number;
+	electronProcesses: number;
+	linuxAppsMb: number;
+	linuxApps: MemoryLinuxAppItem[];
+	activePtys: number;
+	exitedReplays: number;
+	exitedReplayMb: number;
+	loadedWebPortals: number;
+	totalMb: number;
+	lowMemory: boolean;
+}
+
+export interface MemoryReclaimOptions {
+	unloadInactive?: boolean;
+	clearCaches?: boolean;
+	clearReplays?: boolean;
+}
+
+export interface MemoryReclaimResult {
+	ok: boolean;
+	unloadedPtys: number;
+	stoppedLinuxApps: number;
+	unloadedPortals: number;
+	clearedReplays: number;
+	clearedCaches: number;
+	reclaimedMb: number;
 }

@@ -460,6 +460,7 @@ interface PortalWebModalProps {
 	open: boolean;
 	mobilePortal: boolean;
 	portalUrl: string;
+	defaultSharedSession?: boolean;
 	stageSize: { width: number; height: number };
 	onChangeUrl: (url: string) => void;
 	onClose: () => void;
@@ -467,6 +468,10 @@ interface PortalWebModalProps {
 		url: string,
 		container: { width: number; height: number },
 		mode?: "mobile" | "android" | "linux",
+		simulatorId?: string,
+		linuxApp?: LinuxAppConfig,
+		portalName?: string,
+		partition?: string,
 	) => void;
 }
 
@@ -474,11 +479,16 @@ export function PortalWebModal({
 	open,
 	mobilePortal,
 	portalUrl,
+	defaultSharedSession = false,
 	stageSize,
 	onChangeUrl,
 	onClose,
 	onAddPortal,
 }: PortalWebModalProps) {
+	const [sharedSession, setSharedSession] = useState(defaultSharedSession);
+	useEffect(() => {
+		if (open) setSharedSession(defaultSharedSession);
+	}, [open, defaultSharedSession]);
 	return (
 		<ModalDialog
 			open={open}
@@ -499,6 +509,10 @@ export function PortalWebModal({
 						portalUrl.trim() || "https://example.com",
 						stageSize,
 						mobilePortal ? "mobile" : undefined,
+						undefined,
+						undefined,
+						undefined,
+						sharedSession ? "persist:orquestra-shared" : undefined,
 					);
 					onClose();
 				}}
@@ -520,6 +534,14 @@ export function PortalWebModal({
 						onChange={(e) => onChangeUrl(e.target.value)}
 					/>
 				</div>
+				<label className="orq-checkbox-row" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12.5, color: "#cbd5e1" }}>
+					<input
+						type="checkbox"
+						checked={sharedSession}
+						onChange={(e) => setSharedSession(e.target.checked)}
+					/>
+					<span>Usar sessão compartilhada (economiza RAM e mantém logins)</span>
+				</label>
 				<div className="orq-form-actions">
 					<button type="button" className="btn" onClick={onClose}>
 						Cancelar

@@ -83,6 +83,8 @@ const api: OrquestraApi = {
 			ipcRenderer.removeListener("linux-app:status-changed", listener);
 		};
 	},
+	memorySnapshot: () => ipcRenderer.invoke("memory:snapshot"),
+	memoryReclaim: (options) => ipcRenderer.invoke("memory:reclaim", options),
 	testRemoteSpace: (remote) => ipcRenderer.invoke("space:test-remote", remote),
 	ptyStart: (req: PtyStartRequest) => ipcRenderer.invoke("pty:start", req),
 	ptyWrite: (nodeId: string, data: string) => ipcRenderer.send("pty:write", { nodeId, data }),

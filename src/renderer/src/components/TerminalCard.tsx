@@ -38,6 +38,7 @@ interface TerminalCardProps {
 	showComposer: boolean;
 	fontSize: number;
 	cursorBlink: boolean;
+	liteMode?: boolean;
 	restartSignal: number;
 	renameSignal: number;
 	onSelect: () => void;
@@ -63,6 +64,7 @@ export function TerminalCard({
 	showComposer,
 	fontSize,
 	cursorBlink,
+	liteMode = false,
 	restartSignal,
 	renameSignal,
 	onSelect,
@@ -151,6 +153,12 @@ export function TerminalCard({
 		previousStatus.current = session.status.kind;
 	}, [session.status, node.monitorActivity, node.name]);
 
+	useEffect(() => {
+		if (termRef.current) {
+			termRef.current.options.scrollback = liteMode ? 2000 : 5000;
+		}
+	}, [liteMode]);
+
 	const sessionRef = useRef(session);
 	onReleaseFocusRef.current = onReleaseFocus;
 	sessionRef.current = session;
@@ -162,7 +170,7 @@ export function TerminalCard({
 
 		const term = new XTerm({
 			cursorBlink,
-			scrollback: 5000,
+			scrollback: liteMode ? 2000 : 5000,
 			fontSize,
 			lineHeight: 1.28,
 			fontFamily: XTERM_FONT_FAMILY,

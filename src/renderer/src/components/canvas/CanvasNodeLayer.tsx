@@ -335,6 +335,7 @@ export function CanvasNodeLayer({
 							onToggleComposer={onToggleComposer}
 							fontSize={node.terminalFont ?? fontSize}
 							cursorBlink={cursorBlink}
+							liteMode={Boolean(prefs.liteMode)}
 							restartSignal={restartCounter[node.id] ?? 0}
 							renameSignal={renameCounter[node.id] ?? 0}
 							onSelect={() => onCardSelect(node.id)}

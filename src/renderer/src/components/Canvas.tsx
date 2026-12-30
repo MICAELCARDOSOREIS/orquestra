@@ -53,6 +53,7 @@ import { useCanvasKeyboard } from "./canvas/useCanvasKeyboard.ts";
 import { useCanvasLayout } from "./canvas/useCanvasLayout.ts";
 import { useCanvasPointer } from "./canvas/useCanvasPointer.ts";
 import { useCanvasPreferencesState } from "./canvas/useCanvasPreferencesState.ts";
+import { useMemoryGuard } from "./canvas/useMemoryGuard.ts";
 import "./FloorOverview.css";
 
 export function Canvas({
@@ -307,6 +308,14 @@ export function Canvas({
 		onNotify,
 	});
 	const { stageSize, guide, edge } = layoutCtrl;
+	const memoryGuard = useMemoryGuard({
+		autoSleepMinutes: prefs.autoSleepMinutes ?? 0,
+		lowMemoryAlert: prefs.lowMemoryAlert !== false,
+		activeWorkspaceId: workspace.id,
+		activeFloorId: workspace.activeFloorId ?? workspace.floors[0]?.id ?? "",
+		allWorkspaces,
+		onNotify,
+	});
 
 	const openSettings = useCallback(() => {
 		if (document.activeElement instanceof HTMLElement) {
@@ -830,6 +839,8 @@ export function Canvas({
 				onOpenMobilePortal={() => { setMobilePortal(true); setPortalOpen(true); }}
 				onOpenWebPortal={() => { setMobilePortal(false); setPortalOpen(true); }}
 				onOpenLinuxApp={(deps) => { setLinuxAppOpen(true); setLinuxAppDeps(deps); }}
+				onNotify={onNotify}
+				onMemorySnapshot={memoryGuard.handleSnapshot}
 			>
 				<CanvasContextualBar
 					visibleNodes={visibleNodes} visibleBands={visibleBands} visibleDrawings={visibleDrawings}
@@ -1091,7 +1102,8 @@ export function Canvas({
 			/>
 
 			<PortalWebModal
-				open={portalOpen} mobilePortal={mobilePortal} portalUrl={portalUrl} stageSize={stageSize}
+				open={portalOpen} mobilePortal={mobilePortal} portalUrl={portalUrl}
+				defaultSharedSession={Boolean(prefs.sharedPortalSession)} stageSize={stageSize}
 				onChangeUrl={setPortalUrl} onClose={() => setPortalOpen(false)} onAddPortal={onAddPortal}
 			/>
 

@@ -682,6 +682,20 @@ export class PtyManager {
 		return Date.now() - session.lastOutputAt < quietWindowMs;
 	}
 
+	getExitedReplayStats(): { count: number; bytes: number } {
+		let bytes = 0;
+		for (const item of this.#lastExited.values()) {
+			bytes += item.replay.length * 2;
+		}
+		return { count: this.#lastExited.size, bytes };
+	}
+
+	clearExitedReplays(): { count: number; bytes: number } {
+		const stats = this.getExitedReplayStats();
+		this.#lastExited.clear();
+		return stats;
+	}
+
 	killAll(): void {
 		for (const [nodeId, session] of [...this.#sessions.entries()]) {
 			this.#recordExitedReplay(session);

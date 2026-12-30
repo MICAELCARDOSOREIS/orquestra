@@ -61,6 +61,7 @@ export interface CanvasProps {
 		simulatorId?: string,
 		linuxApp?: LinuxAppConfig,
 		portalName?: string,
+		partition?: string,
 	) => void;
 	onAddFileTree: (container: { width: number; height: number }) => void;
 	onAddText: (container: { width: number; height: number }) => void;
