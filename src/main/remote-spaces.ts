@@ -29,6 +29,8 @@ export interface RemoteSpawnSpec {
 export interface RemoteSpawnOptions {
 	readonly sessionSuffix?: string;
 	readonly cwd?: string;
+	/** O servidor tmux do usuário não herda o ambiente do cliente; só as variáveis do Orquestra seguem. */
+	readonly env?: Record<string, string>;
 }
 
 export type RemoteExecutor = (
@@ -171,6 +173,9 @@ export function buildRemoteSpawnSpec(
 			(options?.cwd && isValidRemoteDir(options.cwd) ? options.cwd.trim() : undefined);
 		if (startDir) {
 			args.push("-c", startDir);
+		}
+		for (const [key, value] of Object.entries(options?.env ?? {})) {
+			if (key.startsWith("ORQUESTRA_")) args.push("-e", `${key}=${value}`);
 		}
 		if (trimmedCmd) {
 			args.push("sh", "-lc", trimmedCmd);

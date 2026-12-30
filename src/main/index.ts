@@ -32,6 +32,7 @@ import { registerMemoryHandlers } from "./memory-monitor.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
+import { PersistentSessions } from "./persistent-sessions.ts";
 import { PtyManager } from "./pty-manager.ts";
 import { testRemoteConnection } from "./remote-spaces.ts";
 import { RoutineScheduler } from "./routines.ts";
@@ -388,6 +389,7 @@ void app.whenReady().then(async () => {
 			if (node && node.lastSessionId !== sessionId) node.lastSessionId = sessionId;
 		}, true);
 	};
+	const persistent = new PersistentSessions(app.getPath("userData"), runtimeDir);
 	const ptyManager = new PtyManager(
 		(file, args, options) => pty.spawn(file, args, options),
 		{
@@ -409,6 +411,10 @@ void app.whenReady().then(async () => {
 			},
 			onSessionId: ({ nodeId, workspaceId, sessionId }) => saveSession(workspaceId, nodeId, sessionId),
 		},
+		undefined,
+		undefined,
+		undefined,
+		persistent,
 	);
 
 	const accountsDir = path.join(os.homedir(), ".orquestra", "accounts");
@@ -512,6 +518,8 @@ void app.whenReady().then(async () => {
 		}
 
 		const remote = req.remote ?? space?.remote;
+		// O tmux do usuário também sobrevive ao app: o token precisa valer na próxima abertura.
+		if (remote?.kind === "tmux") Object.assign(extraEnv, persistent.env(req.nodeId));
 		if (waking) agentHub?.wake(req.nodeId);
 		if (effectiveCommand === baseCommand) resumedAt.delete(req.nodeId);
 		else if (!ptyManager.isRunning(req.nodeId)) resumedAt.set(req.nodeId, Date.now());
@@ -519,6 +527,8 @@ void app.whenReady().then(async () => {
 			...req,
 			command: remote ? effectiveCommand : withClaudeHooks(effectiveCommand, claudeHooksFile),
 			extraEnv,
+			// Uma sessão que ficou viva é reencontrada mesmo que a preferência tenha sido desligada.
+			persistent: !remote && (system.persist || persistent.list().has(req.nodeId)),
 			...(remote ? { remote } : {}),
 		});
 	};
@@ -791,6 +801,13 @@ void app.whenReady().then(async () => {
 	await ipcServer.start().catch((err) => {
 		process.stderr.write(`orquestra: falha ao iniciar socket IPC: ${String(err)}\n`);
 	});
+	try {
+		persistent.linkSocket(socketPath);
+	} catch (err) {
+		console.error("[sessões] caminho estável do socket indisponível:", err);
+	}
+	// Reconecta já o que ficou aberto, para a Central mostrar o estado real sem esperar cada card.
+	for (const nodeId of persistent.list().keys()) void ensurePtyStarted(nodeId);
 
 	// ===== IPC Handlers =====
 	ipcMain.handle("editor:open", async (event, workspaceId: string, floorId: string, editor: string) => {
@@ -1439,7 +1456,7 @@ void app.whenReady().then(async () => {
 			// já removido
 		}
 		agentHub?.history.flush();
-		ptyManager.killAll();
+		ptyManager.killAll({ detach: system.persist });
 		linuxAppManager.stopAllSync();
 	});
 });

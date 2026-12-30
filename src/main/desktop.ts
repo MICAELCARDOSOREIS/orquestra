@@ -66,7 +66,9 @@ export function desktop() {
 				buttons: ["Cancelar", "Sair"],
 				defaultId: 0,
 				cancelId: 0,
-				message: "Encerrar o Orquestra e seus terminais?",
+				message: prefs.persist
+					? "Fechar o Orquestra? Os terminais persistentes continuam em segundo plano."
+					: "Encerrar o Orquestra e seus terminais?",
 			}) !== 1
 		) {
 			e.preventDefault();
@@ -151,6 +153,9 @@ export function desktop() {
 	return {
 		get restore() {
 			return prefs.restore;
+		},
+		get persist() {
+			return prefs.persist;
 		},
 		get exiting() {
 			return exiting;

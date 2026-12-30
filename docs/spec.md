@@ -93,3 +93,13 @@ As partituras são transferidas em JSON do Orquestra sem comandos, sessões, URL
 - **Modo Foco e navegação:** tela cheia no palco com barra superior de `44px`, alternância `Ctrl+Tab`/`Ctrl+Shift+Tab`/`Alt+Setas` mesmo com foco no terminal, composer acoplado em largura total com toggle no rodapé (`Ctrl+Shift+P`).
 - **Limite arquitetural de tamanho:** `scripts/check-architecture.mjs` impõe teto máximo de **1500 linhas** para todos os arquivos `.ts`, `.tsx`, `.mjs`, `.js` e `.css` em `src/` e `bin/` (executado automaticamente em `npm run check`).
 - **Regressão de UI:** suíte Playwright versionada em `scripts/test-ui.cjs` (`npm run test:ui`) cobrindo inicialização limpa, Modo Foco, navegação enquanto digita, composer acoplado + toggle, Portal Linux real (`zenity`, com *skip* gracioso se faltar `labwc`/`wayvnc`) e `orquestra app check` via socket real.
+
+### Sessões persistentes — 30/12/2026
+
+Decisão em `docs/adr/0003-sessoes-persistentes-tmux.md`. Referência do cofre: `work/active/Orquestra.md`.
+
+- Preferência `persist`, desligada por padrão. Sem `tmux`, o terminal comum continua sendo usado.
+- Ao abrir, o app reconecta todas as sessões vivas de cards existentes; a Central volta com o estado real.
+- Encerrar o card, liberar RAM e repouso encerram a sessão. Só fechar o app preserva.
+- Espaços do tipo tmux local também sobrevivem ao fechamento.
+- Verificação: `test/persistent-sessions.test.ts` e `scripts/ui-persistencia.cjs`.

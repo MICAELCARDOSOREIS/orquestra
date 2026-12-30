@@ -151,6 +151,7 @@ export const defaults = {
 	confirmExit: false,
 	tray: false,
 	restore: true,
+	persist: false,
 	updates: false,
 	flash: false,
 	badge: false,

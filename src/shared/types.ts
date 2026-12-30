@@ -404,6 +404,8 @@ export interface PtyStartRequest {
 	remote?: RemoteSpaceConfig;
 	/** Retoma um agente em repouso; sem isto ele continua em repouso. */
 	wake?: boolean;
+	/** Mantém a sessão viva ao fechar o app. Decidido pelo processo principal. */
+	persistent?: boolean;
 }
 
 export interface PtyStartResponse {

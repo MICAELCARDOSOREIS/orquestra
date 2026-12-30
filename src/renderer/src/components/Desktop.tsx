@@ -6,6 +6,7 @@ const groups: Record<string, Partial<Record<keyof Preferences, string>>> = {
 		confirmExit: "Pedir confirmação ao sair",
 		tray: "Fechar para a bandeja do sistema",
 		restore: "Retomar sessões de agentes compatíveis",
+		persist: "Manter terminais abertos ao fechar o Orquestra (requer tmux)",
 	},
 	Notificações: {
 		turns: "Resposta final de um agente no chat",

@@ -29,6 +29,7 @@ import {
 	resolveAgentState,
 	type TerminalMatch,
 } from "../shared/agent-activity.ts";
+import type { PersistentBackend } from "./persistent-sessions.ts";
 import { buildRemoteSpawnSpec, killTmuxSession, type RemoteExecutor } from "./remote-spaces.ts";
 
 export interface PtyProcess {
@@ -56,6 +57,9 @@ interface ManagedSession {
 	pty: PtyProcess;
 	token: string;
 	remote?: RemoteSpaceConfig;
+	/** Vive no tmux do Orquestra: fechar o app só desconecta. */
+	persistent: boolean;
+	panePid?: number;
 	replayChunks: string[];
 	replayLength: number;
 	totalChars: number;
@@ -323,6 +327,7 @@ export class PtyManager {
 	readonly #env: NodeJS.ProcessEnv;
 	readonly #listProcessTree: (rootPid: number) => PtyProcessInfo[];
 	readonly #remoteExecutor?: RemoteExecutor;
+	readonly #persistence?: PersistentBackend;
 	readonly #sessions = new Map<string, ManagedSession>();
 	readonly #lastExited = new Map<string, ExitedReplaySnapshot>();
 
@@ -332,12 +337,14 @@ export class PtyManager {
 		env: NodeJS.ProcessEnv = process.env,
 		listProcessTree: (rootPid: number) => PtyProcessInfo[] = listProcessTreeFromProc,
 		remoteExecutor?: RemoteExecutor,
+		persistence?: PersistentBackend,
 	) {
 		this.#spawn = spawn;
 		this.#callbacks = callbacks;
 		this.#env = env;
 		this.#listProcessTree = listProcessTree;
 		this.#remoteExecutor = remoteExecutor;
+		this.#persistence = persistence;
 	}
 
 	#recordExitedReplay(session: ManagedSession): void {
@@ -354,7 +361,7 @@ export class PtyManager {
 		}
 	}
 
-	#disposeAndKill(session: ManagedSession): void {
+	#disposeAndKill(session: ManagedSession, detach = false): void {
 		try {
 			session.dataDisposable?.dispose();
 		} catch {
@@ -365,12 +372,14 @@ export class PtyManager {
 		} catch {
 			// ignora erro ao descartar listener
 		}
+		// Encerra a sessão antes do cliente: um reinício imediato não pode reencontrá-la viva.
+		if (session.persistent && !detach) this.#persistence?.kill(session.nodeId);
 		try {
 			session.pty.kill();
 		} catch {
 			// já encerrado
 		}
-		if (session.remote?.kind === "tmux") {
+		if (session.remote?.kind === "tmux" && !detach) {
 			void killTmuxSession(session.remote, session.nodeId, this.#remoteExecutor);
 		}
 	}
@@ -409,11 +418,16 @@ export class PtyManager {
 		const command = req.command?.trim() ?? "";
 		let file: string;
 		let args: string[];
+		let history = "";
+		const persistent = Boolean(
+			req.persistent && !req.remote && this.#persistence?.supports(req.nodeId),
+		);
 		if (req.remote) {
 			try {
 				const spec = buildRemoteSpawnSpec(req.remote, command || undefined, {
 					sessionSuffix: req.nodeId,
 					cwd,
+					env: sanitizeExtraEnv(req.extraEnv),
 				});
 				file = spec.file;
 				args = spec.args;
@@ -427,14 +441,22 @@ export class PtyManager {
 				});
 				return { ok: false, error: message };
 			}
+		} else if (persistent) {
+			history = this.#persistence!.history(req.nodeId);
+			({ file, args } = this.#persistence!.spawnSpec(req.nodeId, resolveShell(this.#env), command, cwd));
 		} else {
 			file = resolveShell(this.#env);
 			args = command ? ["-lc", command] : [];
 		}
 		const size = clampGrid(req.cols, req.rows);
+		// Empurra o histórico para a rolagem antes de o tmux redesenhar a tela.
+		if (history) history += "\r\n".repeat(size.rows);
 
 		try {
-			const safeExtra = sanitizeExtraEnv(req.extraEnv);
+			const safeExtra = {
+				...sanitizeExtraEnv(req.extraEnv),
+				...(persistent ? this.#persistence!.env(req.nodeId) : {}),
+			};
 			const token = safeExtra.ORQUESTRA_TOKEN?.trim() || crypto.randomBytes(24).toString("hex");
 			const mergedEnv = {
 				...buildTerminalEnv(this.#env),
@@ -455,14 +477,16 @@ export class PtyManager {
 				pty,
 				token,
 				remote: req.remote,
+				persistent,
 				replayChunks: [],
 				replayLength: 0,
-				totalChars: 0,
+				totalChars: history.length,
 				lastOutputAt: Date.now(),
 				lastActivityAt: 0,
 				lastUserEventAt: Date.now(),
 				sessionScanTail: "",
 			};
+			appendReplayChunk(session, history);
 			this.#sessions.set(req.nodeId, session);
 
 			session.dataDisposable = pty.onData((data) => {
@@ -511,7 +535,7 @@ export class PtyManager {
 					nodeId: req.nodeId,
 					workspaceId: req.workspaceId,
 					status: "exited",
-					exitCode,
+					exitCode: (persistent ? this.#persistence?.takeExitCode(req.nodeId) : undefined) ?? exitCode,
 				});
 			});
 
@@ -522,7 +546,7 @@ export class PtyManager {
 				pid: pty.pid,
 			});
 
-			return { ok: true, pid: pty.pid, reused: false, replay: "" };
+			return { ok: true, pid: pty.pid, reused: false, replay: history };
 		} catch (err) {
 			const message = err instanceof Error ? err.message : String(err);
 			this.#callbacks.onStatus({
@@ -729,7 +753,7 @@ export class PtyManager {
 	listActive(): Record<string, ActivePtyInfo> {
 		const result: Record<string, ActivePtyInfo> = {};
 		for (const [nodeId, session] of this.#sessions.entries()) {
-			result[nodeId] = { workspaceId: session.workspaceId, pid: session.pty.pid };
+			result[nodeId] = { workspaceId: session.workspaceId, pid: this.#rootPid(session) };
 		}
 		return result;
 	}
@@ -737,7 +761,16 @@ export class PtyManager {
 	listProcesses(nodeId: string): PtyProcessInfo[] {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return [];
-		return this.#listProcessTree(session.pty.pid);
+		const tree = this.#listProcessTree(this.#rootPid(session));
+		if (!session.persistent || session.panePid === undefined || tree.length < 2) return tree;
+		// O primeiro é só o invólucro que guarda o código de saída.
+		return tree.slice(1).map((proc, index) => ({ ...proc, isRoot: index === 0 }));
+	}
+
+	/** Na sessão persistente o PTY é só o cliente; os processos pertencem ao servidor tmux. */
+	#rootPid(session: ManagedSession): number {
+		if (session.persistent) session.panePid ??= this.#persistence?.panePid(session.nodeId);
+		return session.panePid ?? session.pty.pid;
 	}
 
 	getReplay(nodeId: string): string {
@@ -783,11 +816,12 @@ export class PtyManager {
 		return stats;
 	}
 
-	killAll(): void {
+	/** Com `detach`, sessões persistentes e tmux seguem vivas; as demais são encerradas. */
+	killAll({ detach = false }: { detach?: boolean } = {}): void {
 		for (const [nodeId, session] of [...this.#sessions.entries()]) {
 			this.#recordExitedReplay(session);
 			this.#sessions.delete(nodeId);
-			this.#disposeAndKill(session);
+			this.#disposeAndKill(session, session.remote?.kind === "tmux" || (session.persistent && detach));
 		}
 	}
 }

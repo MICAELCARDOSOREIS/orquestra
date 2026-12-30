@@ -45,6 +45,7 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 - **Histórico:** o que cada agente recebeu, quanto tempo levou, quantos comandos rodou e quais arquivos alterou com ferramentas de edição. Fica só neste computador, com os 200 pedidos mais recentes. Clique em um arquivo para ver o que o agente mudou nele naquele pedido; alterações feitas por comandos, como `sed`, podem não aparecer.
 - **Repouso:** um agente parado há 60 minutos é encerrado para liberar RAM e retoma a conversa quando você abre o card. Ajuste ou desligue em "Organizar canvas" → Memória. Não entram em repouso agentes trabalhando, à espera de você, com texto não enviado, com processos próprios abertos ou sem estado confirmado pelos hooks.
 - **Estado real:** o Claude Code avisa sozinho. Codex e OpenCode são ativados em Configurações, Agentes; no Codex, também é preciso confiar nos hooks com `/hooks`. Nos demais, o estado é estimado pela saída do terminal ou informado com `orquestra status <working|waiting|done|idle>`.
+- **Terminais persistentes:** ligue em Configurações, Sistema, "Manter terminais abertos ao fechar o Orquestra" (requer `tmux`). Os agentes continuam trabalhando com o app fechado e voltam com o histórico. Fechar o card encerra de verdade. Nesse modo, programas de tela cheia não recebem a roda do mouse.
 - **Memória:** o monitor mostra o uso real, inclui os agentes e permite encerrar os que estão parados.
 - **Busca no conteúdo:** em `Ctrl+K`, a partir de três letras, a busca inclui o texto de notas e terminais de todos os workspaces.
 - **Desfazer:** `Ctrl+Z` e `Ctrl+Shift+Z` valem para mover, editar, conectar, desenhar e fechar cards. O histórico é separado por andar e nunca encerra terminais.
@@ -77,6 +78,7 @@ npm run build                # build de produção (main + preload + renderer co
 npm run check                # executa arquitetura + typecheck + testes + build
 npm run dev                  # abre o app Electron em desenvolvimento (Wayland automático no Niri)
 npm run smoke:e2e            # smoke test E2E real do Electron compilado e da CLI via socket Unix
+npm run test:ui:todos        # todas as suítes de interface em paralelo, cada uma em um labwc virtual
 npm run test:ui              # suíte Playwright de regressão (Modo Foco, navegação, composer, Portal Linux e CLI)
 node scripts/install-desktop.mjs  # instala launcher ~/Applications/Orquestra/orquestra e atalho .desktop
 ```

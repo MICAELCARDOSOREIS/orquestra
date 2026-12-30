@@ -155,6 +155,7 @@ const errors = [];
 		await p.locator(".orq-shortcut-key-btn.recording").waitFor();
 		await p.keyboard.press("Control+Shift+Comma");
 		await click("Fechar configurações");
+		await p.locator("dialog[open]").waitFor({state:"hidden"});
 		await p.keyboard.press("Control+Shift+Comma");
 		// Regressão: fechar Configurações durante gravação não pode sequestrar tecla simples (A).
 		await p.locator('[aria-label^="Gravar atalho para Paleta de comandos"]').first().click();
