@@ -10,12 +10,11 @@ export function snapshot(cards: readonly CanvasNode[]): Layout {
 	return new Map(cards.map(({id,x,y,width,height}) => [id,{x,y,width,height}]));
 }
 
-export function tile(cards: readonly CanvasNode[], stage: Stage, view: Viewport): Layout {
+export function tile(cards: readonly CanvasNode[], stage: Stage, view: Viewport, gap = 24): Layout {
 	const fixed = cards.filter(c => c.positionLocked);
 	const movable = cards.filter(c => !c.positionLocked);
 	const slots: TerminalBounds[] = [...fixed];
 	const result: Layout = new Map();
-	const gap = 24;
 	const cols = Math.max(1, Math.min(Math.ceil(Math.sqrt(movable.length)), Math.floor((stage.width-16) / (400 * view.zoom))));
 	const width = Math.max(360,Math.floor(((stage.width-32)/view.zoom - gap*(cols-1))/cols));
 	const rows = Math.max(1, Math.ceil(movable.length/cols));
@@ -35,6 +34,53 @@ export function tile(cards: readonly CanvasNode[], stage: Stage, view: Viewport)
 		slots.push(placed);
 	});
 	return result;
+}
+
+function arrangeInFixedColumns(
+	cards: readonly CanvasNode[],
+	stage: Stage,
+	view: Viewport,
+	cols: number,
+	gap: number,
+): Layout {
+	const fixed = cards.filter(c => c.positionLocked);
+	const movable = cards.filter(c => !c.positionLocked);
+	const result: Layout = new Map();
+	if (!movable.length) return result;
+	const slots: TerminalBounds[] = [...fixed];
+	const safeCols = Math.max(1, Math.min(cols, movable.length));
+	const rows = Math.max(1, Math.ceil(movable.length / safeCols));
+	const width = Math.max(360, Math.floor(((stage.width - 32) / view.zoom - gap * (safeCols - 1)) / safeCols));
+	const height = Math.max(260, Math.floor(((stage.height - CANVAS_TOP - CANVAS_BOTTOM) / view.zoom - gap * (rows - 1)) / rows));
+	const startX = Math.round((16 - view.x) / view.zoom);
+	let rowY = Math.round((CANVAS_TOP - view.y) / view.zoom);
+	let rowHeight = 0;
+	movable.forEach((card, index) => {
+		if (index && index % safeCols === 0) {
+			rowY += rowHeight + gap;
+			rowHeight = 0;
+		}
+		const box = {
+			x: startX + (index % safeCols) * (width + gap),
+			y: rowY,
+			width: card.kind === "portal" ? card.width : width,
+			height: card.kind === "portal" ? card.height : height,
+		};
+		const placed = { ...box, ...clearCardPosition(box, slots) };
+		rowHeight = Math.max(rowHeight, placed.height);
+		result.set(card.id, placed);
+		slots.push(placed);
+	});
+	return result;
+}
+
+export function arrangeColumns(cards: readonly CanvasNode[], stage: Stage, view: Viewport, gap = 28): Layout {
+	const movableCount = cards.filter(c => !c.positionLocked).length;
+	return arrangeInFixedColumns(cards, stage, view, Math.max(1, movableCount), gap);
+}
+
+export function arrangeTwoByTwo(cards: readonly CanvasNode[], stage: Stage, view: Viewport, gap = 28): Layout {
+	return arrangeInFixedColumns(cards, stage, view, 2, gap);
 }
 
 export function splitBox(edge:Edge, stage:Stage, view:Viewport): TerminalBounds {

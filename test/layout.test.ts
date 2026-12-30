@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { snapshot, tile, splitBox, neighborCard } from "../src/shared/layout.ts";
+import { arrangeColumns, arrangeTwoByTwo, snapshot, tile, splitBox, neighborCard } from "../src/shared/layout.ts";
 import { createDefaultState, sanitizeState } from "../src/main/store.ts";
 import { zoomAtPoint } from "../src/shared/canvas-math.ts";
 
@@ -61,4 +61,43 @@ test("neighborCard navega nas quatro direções e dá volta circular no modo foc
 	assert.equal(neighborCard(cards[2]!,cards,"down")?.id,"b");
 	assert.equal(neighborCard(cards[0]!,cards,"up")?.id,"d");
 	assert.equal(neighborCard(cards[0]!,cards.slice(0,1),"right"),null);
+});
+
+test("arrangeColumns e arrangeTwoByTwo respeitam gap e cartões bloqueados",()=>{
+	const locked = {...node,id:"c0",positionLocked:true,x:-500,y:-500,width:300,height:200};
+	const nodes = [locked,...Array.from({length:3},(_,i)=>({...node,id:`c${i+1}`,positionLocked:false,x:0,y:0,width:400,height:300}))];
+	const cols = arrangeColumns(nodes,stage,view,48);
+	assert.equal(cols.size,3);
+	assert.ok(!cols.has("c0"));
+	const c1 = cols.get("c1")!;
+	const c2 = cols.get("c2")!;
+	const c3 = cols.get("c3")!;
+	assert.equal(c1.y,c2.y);
+	assert.equal(c2.y,c3.y);
+	assert.ok(c2.x - (c1.x + c1.width) >= 48);
+
+	const grid2 = arrangeTwoByTwo(nodes,stage,view,16);
+	assert.equal(grid2.size,3);
+	const g1 = grid2.get("c1")!;
+	const g2 = grid2.get("c2")!;
+	const g3 = grid2.get("c3")!;
+	assert.equal(g1.y,g2.y);
+	assert.ok(g3.y > g1.y);
+	assert.ok(g2.x - (g1.x + g1.width) >= 16);
+
+	// Quando um cartão bloqueado ocupa a origem, nenhum cartão móvel deve sobrepor ele.
+	const blocking = {...node,id:"blk",positionLocked:true,x:0,y:0,width:400,height:300};
+	const avoided = arrangeColumns([blocking,...nodes.slice(1)],stage,view,28);
+	for (const box of avoided.values()) {
+		assert.ok(
+			box.x + box.width <= blocking.x ||
+			blocking.x + blocking.width <= box.x ||
+			box.y + box.height <= blocking.y ||
+			blocking.y + blocking.height <= box.y,
+		);
+	}
+
+	const tiledTight = tile(nodes.slice(1),stage,view,16);
+	const tiledWide = tile(nodes.slice(1),stage,view,48);
+	assert.ok(tiledWide.get("c2")!.width < tiledTight.get("c2")!.width);
 });

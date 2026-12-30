@@ -332,7 +332,7 @@ textarea:focus-visible {
 	stroke-width: 2.2;
 }
 
-#canvas-main[data-zoom-tier="far"] [data-node-id][data-lod-label]:not([hidden])::after {
+#canvas-main[data-zoom-tier="far"][data-lod="on"] [data-node-id][data-lod-label]:not([hidden])::after {
 	content: attr(data-lod-label);
 	position: absolute;
 	left: var(--lod-x, 0px);
@@ -353,8 +353,15 @@ textarea:focus-visible {
 	z-index: 950;
 }
 
-#canvas-main[data-zoom-tier="far"] .canvas-card {
+#canvas-main[data-zoom-tier="far"] .canvas-card,
+#canvas-main[data-lite="on"] .canvas-card,
+#canvas-main[data-lite="on"] .hud-pill,
+#canvas-main[data-lite="on"] .round-hud-btn,
+#canvas-main[data-lite="on"] .agent-dock,
+#canvas-main[data-lite="on"] .minimap,
+#canvas-main[data-lite="on"] .connect-banner {
 	box-shadow: none;
+	backdrop-filter: none;
 }
 
 .edge-path:hover {

@@ -56,7 +56,7 @@ import { useCanvasPreferencesState } from "./canvas/useCanvasPreferencesState.ts
 import "./FloorOverview.css";
 
 export function Canvas({
-	layout: { prefs, update },
+	layout: { prefs, update, reset: resetPrefs },
 	onLayout,
 	primaryCli,
 	onPrimaryCliChange,
@@ -700,7 +700,13 @@ export function Canvas({
 			data-tone={prefs.tone}
 			data-hide={prefs.hide}
 			data-focused={!!focused}
-			data-zoom-tier={!focused && viewport.zoom < 0.72 ? "far" : "normal"}
+			data-lod={prefs.lodEnabled !== false ? "on" : "off"}
+			data-lite={prefs.liteMode ? "on" : "off"}
+			data-zoom-tier={
+				!focused && prefs.lodEnabled !== false && viewport.zoom < (prefs.lodThreshold ?? 72) / 100
+					? "far"
+					: "normal"
+			}
 			style={
 				{
 					"--canvas-inv-zoom": String(Math.min(2.4, Math.max(1, 1 / Math.max(0.25, viewport.zoom)))),
@@ -1005,7 +1011,7 @@ export function Canvas({
 
 			{controls && (
 				<CanvasControls
-					prefs={prefs} update={update} node={selectedNode} close={() => setControls(false)}
+					prefs={prefs} update={update} onResetPrefs={resetPrefs} node={selectedNode} close={() => setControls(false)}
 					mode={layoutCtrl.changeMode}
 					focus={selectedNode ? () => layoutCtrl.focus(selectedNode.id) : undefined}
 					limits={limits}
@@ -1043,6 +1049,24 @@ export function Canvas({
 					changeFont={(value) =>
 						selectedNode?.kind === "terminal" && onUpdateNode(selectedNode.id, { terminalFont: value })
 					}
+					globalFont={fontSize}
+					changeGlobalFont={(value) => setFontSize(Math.min(22, Math.max(10, value)))}
+					showMinimap={showMinimap}
+					toggleMinimap={() => setShowMinimap((v) => !v)}
+					showComposer={showComposer}
+					toggleComposer={() => setShowComposer((v) => !v)}
+					onFitAll={() => layoutCtrl.frameCards()}
+					onResetZoom={() =>
+						onChangeViewport(
+							zoomAtPoint(viewport, 1, {
+								x: stageSize.width / 2,
+								y: stageSize.height / 2,
+							}),
+						)
+					}
+					onArrangeColumns={layoutCtrl.arrangeInColumns}
+					onArrangeTwoByTwo={layoutCtrl.arrangeInTwoByTwo}
+					canArrange={navigationCards.length > 0}
 				/>
 			)}
 
