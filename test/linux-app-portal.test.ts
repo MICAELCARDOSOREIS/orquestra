@@ -23,6 +23,7 @@ import {
 	matchSinkInputsForPids,
 	parsePactlSinkInputs,
 } from "../src/main/linux-app-audio.ts";
+import { parseStatmRssBytes } from "../src/main/linux-app-metrics.ts";
 import { applyIsolatedProfileArgs, resolveSafeProfileDir } from "../src/main/linux-app-profiles.ts";
 import {
 	applyHeadlessResolution,
@@ -608,4 +609,10 @@ Sink Input #77
 	assert.deepEqual(parsed[1], { id: 77, pid: 4242, muted: true, volumePercent: 100 });
 	const matched = matchSinkInputsForPids(parsed, new Set([9000, 9001]));
 	assert.deepEqual(matched.map((m) => m.id), [42]);
+});
+
+test("parseStatmRssBytes calcula RSS em bytes corretamente a partir de /proc/<pid>/statm", () => {
+	assert.equal(parseStatmRssBytes("1024 256 64 0 0 0 0", 4096), 256 * 4096);
+	assert.equal(parseStatmRssBytes(""), 0);
+	assert.equal(parseStatmRssBytes("10 -5 0", 4096), 0);
 });

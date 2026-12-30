@@ -69,6 +69,7 @@ const api: OrquestraApi = {
 	linuxAppAudioMute: (nodeId, muted) => ipcRenderer.invoke("linux-app:audio-mute", { nodeId, muted }),
 	linuxAppAudioVolume: (nodeId, volume) =>
 		ipcRenderer.invoke("linux-app:audio-volume", { nodeId, volume }),
+	linuxAppStats: (nodeId) => ipcRenderer.invoke("linux-app:stats", nodeId),
 	linuxAppStatus: (nodeId) => ipcRenderer.invoke("linux-app:status", nodeId),
 	linuxAppList: () => ipcRenderer.invoke("linux-app:list"),
 	onLinuxAppStatus: (cb) => {

@@ -1233,6 +1233,11 @@ void app.whenReady().then(async () => {
 			return linuxAppManager.setAudioVolume(payload.nodeId, payload.volume);
 		},
 	);
+	ipcMain.handle("linux-app:stats", (ev, nodeId: string) => {
+		assertAuthorizedSender(ev);
+		if (typeof nodeId !== "string" || !nodeId.trim()) return { pids: 0, memoryMb: 0 };
+		return linuxAppManager.getMetrics(nodeId);
+	});
 	ipcMain.handle("linux-app:status", (ev, nodeId: string) => {
 		assertAuthorizedSender(ev);
 		if (typeof nodeId !== "string" || !nodeId.trim()) return null;

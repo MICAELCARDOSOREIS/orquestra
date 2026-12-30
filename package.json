@@ -1,6 +1,6 @@
 {
   "name": "orquestra",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "type": "module",
   "description": "Workspace espacial em canvas infinito para agentes de IA, terminais PTY reais, notas e portais.",
