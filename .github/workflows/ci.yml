@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # A mesma da publicação: o tmux de lá é antigo (3.2a) e já revelou um defeito só na hora da tag.
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
       - name: Checkout
