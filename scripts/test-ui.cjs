@@ -203,7 +203,12 @@ async function run() {
 				`Canvas do app Linux cobre menos de 95% do stage (w=${widthRatio.toFixed(3)}, h=${heightRatio.toFixed(3)})`,
 			);
 
-			const beforeStats = await analyzeCanvas(appCanvasLoc);
+			// Com a máquina ocupada, a janela pode demorar a ser desenhada.
+			let beforeStats = await analyzeCanvas(appCanvasLoc);
+			for (let i = 0; i < 20 && beforeStats.count <= 5000; i++) {
+				await p.waitForTimeout(500);
+				beforeStats = await analyzeCanvas(appCanvasLoc);
+			}
 			assert.ok(
 				beforeStats.count > 5000,
 				`Poucos pixels não-pretos no diálogo zenity (${beforeStats.count} <= 5000)`,

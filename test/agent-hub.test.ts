@@ -146,6 +146,19 @@ describe("respostas pela Central", () => {
 		assert.match(JSON.stringify(await answer), /"deny"/);
 	});
 
+	it("reconhece texto não enviado, mas não a tecla que responde a um pedido", async () => {
+		const { hub, hook, state } = createHub();
+		await hook("SessionStart", { session_id: "sessao-1" });
+		hub.userTyped("a", "oi");
+		assert.equal(hub.hasDraft("a"), true);
+		hub.userTyped("a", "\x7f");
+		hub.userTyped("a", "\x7f");
+		assert.equal(hub.hasDraft("a"), false);
+		state.value = "waiting";
+		hub.userTyped("a", "1");
+		assert.equal(hub.hasDraft("a"), false);
+	});
+
 	it("só envia texto a um agente parado, nunca a um shell ou diálogo", async () => {
 		const { hub, state, written } = createHub();
 		for (const value of ["working", "waiting"] as const) {

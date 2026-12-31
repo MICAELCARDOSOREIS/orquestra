@@ -35,6 +35,16 @@
 	color: var(--gray-87);
 }
 
+.terminal-card .card-responsibility {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--ui-label);
+	color: var(--text-secondary);
+}
+
 .terminal-card.selected .card-title {
 	color: var(--gray-97);
 }

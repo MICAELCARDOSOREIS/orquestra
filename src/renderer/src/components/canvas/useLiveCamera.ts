@@ -55,14 +55,16 @@ export function useLiveCamera(params: LiveCameraParams): LiveCamera {
 		const stage = stageRef.current;
 		if (stage) {
 			stage.classList.toggle("interacting", moving.current);
-			const cell = (zoom < 0.45 ? 64 : 32) * zoom;
+			// De longe, a grade abre para não virar um borrão.
+			let cell = 32 * zoom;
+			while (cell < 14) cell *= 2;
 			stage.style.backgroundPosition = grid ? `${x}px ${y}px` : "";
 			stage.style.backgroundSize = grid ? `${cell}px ${cell}px` : "";
 			// Recalcular esta variável afeta todos os cards: só no repouso.
 			if (!moving.current) {
 				stage.style.setProperty(
 					"--canvas-inv-zoom",
-					String(Math.min(2.4, Math.max(1, 1 / Math.max(0.25, zoom)))),
+					String(Math.max(1, 1 / zoom)),
 				);
 			}
 		}

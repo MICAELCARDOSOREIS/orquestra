@@ -15,7 +15,7 @@ Entregar o aplicativo desktop **Orquestra** executável no Linux (Niri Wayland) 
    - Criar, filtrar, renomear, alternar e excluir (com confirmação explícita) workspaces apontando para um diretório real do disco.
    - Exibir contagem de terminais ativos por workspace e botão para descarregar (*unload*) sessões de workspaces inativos (economia de RAM).
 2. **Canvas espacial infinito:**
-   - Pan (botão do meio, arraste no fundo ou `Espaço + arraste`), zoom (`-` / `100%` / `+` / `Ctrl + roda do mouse`, limites `0.25x`–`2.0x`), centralizar/enquadrar (`Fit`).
+   - Pan (botão do meio, arraste no fundo ou `Espaço + arraste`), zoom (`-` / `100%` / `+` / `Ctrl + roda do mouse`, sem limites ajustáveis: de `0.02x` a `5x`), centralizar/enquadrar (`Fit`).
    - Arraste e redimensionamento fluido de cards com snapping opcional, elevação de foco (*z-index*) e minimapa no canto inferior direito.
    - Barra de ferramentas flutuante superior para criar novos terminais (`Shell`, `Antigravity`, `Claude Code`, comando customizado).
 3. **Terminais PTY reais (`node-pty` + `xterm.js`):**

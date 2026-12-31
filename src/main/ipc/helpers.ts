@@ -501,9 +501,10 @@ export function renderAsciiMap(nodes: readonly CanvasNode[]): string {
 }
 
 export function isPrivilegedAction(action: string, subaction?: string): boolean {
-	if (action === "recruit" || action === "dismiss" || action === "band" || action === "connect") {
+	if (action === "recruit" || action === "delegate" || action === "restore" || action === "dismiss" || action === "band" || action === "connect") {
 		return true;
 	}
+	if (action === "board" && subaction === "write") return true;
 	if (
 		action === "floor" &&
 		(subaction === "create" ||

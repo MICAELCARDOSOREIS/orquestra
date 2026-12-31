@@ -44,7 +44,6 @@ export const AGENT_SLEEP_OPTIONS = [0, 30, 60, 120] as const;
 export const defaults = {
 	mode: "assist" as Mode,
 	snap: true,
-	guides: true,
 	split: true,
 	hide: false,
 	scale: 100,
@@ -112,8 +111,6 @@ export interface CanvasControlsProps {
 	close: () => void;
 	mode: (name: Mode) => void;
 	focus: (() => void) | undefined;
-	limits: [number, number];
-	limit: (range: [number, number]) => void;
 	undo?: () => void;
 	redo?: () => void;
 	lock: () => void;
@@ -145,8 +142,6 @@ export function CanvasControls({
 	close,
 	mode,
 	focus,
-	limits,
-	limit,
 	undo,
 	redo,
 	lock,
@@ -421,7 +416,6 @@ export function CanvasControls({
 								{(
 									[
 										["snap", "Alinhamento magnético"],
-										["guides", "Linhas-guia"],
 										["split", "Dividir tela ao arrastar até a borda"],
 									] as const
 								).map(([key, label]) => (
@@ -436,31 +430,6 @@ export function CanvasControls({
 									</label>
 								))}
 							</div>
-						</section>
-
-						<section className="layout-section">
-							<h3>Limites de zoom</h3>
-							{limits.map((value, i) => (
-								<label key={i} className="layout-range-row">
-									<span>{i ? "Zoom máximo" : "Zoom mínimo"}</span>
-									<input
-										type="range"
-										min={i ? 100 : 25}
-										max={i ? 200 : 100}
-										step="5"
-										value={Math.round(value * 100)}
-										onChange={(e) => {
-											const next = +e.target.value / 100;
-											limit(
-												i
-													? [Math.min(limits[0], next), next]
-													: [next, Math.max(limits[1], next)],
-											);
-										}}
-									/>
-									<output>{Math.round(value * 100)}%</output>
-								</label>
-							))}
 						</section>
 
 						<section className="layout-section">

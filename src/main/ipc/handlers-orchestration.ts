@@ -49,6 +49,7 @@ export async function handleRecruit(ctx: IpcHandlerContext,
 	id: string | undefined,
 	params: Record<string, unknown>,
 	callerNodeId?: string,
+	team: Pick<TerminalNode, "responsibility" | "leaderId"> = {},
 ): Promise<IpcResponse> {
 	const state = await ctx.deps.getState();
 	const replaceRef = asString(params.replace);
@@ -236,6 +237,7 @@ export async function handleRecruit(ctx: IpcHandlerContext,
 			...(icon ? { icon } : {}),
 			...(roleId ? { roleId } : {}),
 			...(finalAccount ? { account: finalAccount } : {}),
+			...team,
 			maestro: asBoolean(params.maestro) ?? Boolean(fallbackPresetDef?.maestro),
 			...(fallbackPresetDef?.chat ? { chatMode: true } : {}),
 			x: asNumber(params.x) ?? pos.x,

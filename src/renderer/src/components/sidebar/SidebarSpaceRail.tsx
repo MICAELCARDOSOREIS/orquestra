@@ -22,6 +22,7 @@ interface SidebarSpaceRailProps {
 	activeSpaceId: string;
 	activeSpace: Space | undefined;
 	workspaces: readonly Workspace[];
+	activeWorkspaceId: string;
 	editingSpaceId: string | null;
 	hasSpaceEditor: boolean;
 	telemetryOpen: boolean;
@@ -46,6 +47,7 @@ export function SidebarSpaceRail({
 	activeSpaceId,
 	activeSpace,
 	workspaces,
+	activeWorkspaceId,
 	editingSpaceId,
 	hasSpaceEditor,
 	telemetryOpen,
@@ -147,6 +149,7 @@ export function SidebarSpaceRail({
 				</button>
 				<AgentHub
 					workspaces={workspaces}
+					activeWorkspaceId={activeWorkspaceId}
 					open={telemetryOpen}
 					onToggle={onToggleTelemetry}
 					onClose={onCloseTelemetry}

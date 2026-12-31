@@ -1,5 +1,4 @@
 export interface Viewport {
-	limits?: [number, number];
 	x: number;
 	y: number;
 	zoom: number;
@@ -20,6 +19,7 @@ import type {
 	AgentUsage,
 	TerminalMatch,
 } from "./agent-activity.ts";
+import type { TeamSnapshot } from "./agent-tasks.ts";
 
 export type TerminalPresetId = string;
 
@@ -157,6 +157,10 @@ export interface TerminalNode extends BaseNode {
 	account?: string;
 	lastSessionId?: string;
 	maestro?: boolean;
+	/** O que este agente faz na equipe. */
+	responsibility?: string;
+	/** Maestro que criou este agente. */
+	leaderId?: string;
 	chatMode?: boolean;
 	activeThread?: ChatThreadColor;
 	threads?: Partial<Record<ChatThreadColor, ChatMessage[]>>;
@@ -713,6 +717,13 @@ export interface OrquestraApi {
 	mobilePair(): Promise<MobilePairing | null>;
 	mobileRevoke(id: string): Promise<MobileAccessStatus>;
 	agentUsage(): Promise<AgentUsage[]>;
+	/** Pedidos, reservas e esperas das equipes. */
+	teamSnapshot(): Promise<TeamSnapshot>;
+	onTeamChanged(callback: (snapshot: TeamSnapshot) => void): () => void;
+	/** `false` se o pedido não existir ou já tiver terminado. */
+	teamCancel(taskId: string): Promise<boolean>;
+	/** Retoma um pedido em pausa, abrindo o agente se preciso. */
+	teamResume(taskId: string): Promise<boolean>;
 	agentHistory(): Promise<AgentTurn[]>;
 	agentHistoryClear(): Promise<void>;
 	/** O que o agente mudou no arquivo naquele pedido; `null` se não houver registro. */

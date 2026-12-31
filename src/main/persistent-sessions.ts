@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { missedTurnsFile } from "./missed-turns.ts";
 
 const NODE_ID_RE = /^[a-zA-Z0-9_-]{1,100}$/;
 const SESSION_PREFIX = "orq-";
@@ -63,7 +64,8 @@ type TmuxRunner = (args: string[]) => string;
 export class PersistentSessions implements PersistentBackend {
 	readonly server: string;
 	readonly stableSocketPath: string;
-	readonly #dir: string;
+	/** Pasta do perfil com os arquivos das sessões. */
+	readonly dir: string;
 	readonly #conf: string;
 	readonly #secret: Buffer;
 	readonly #run: TmuxRunner;
@@ -73,11 +75,11 @@ export class PersistentSessions implements PersistentBackend {
 		const id = crypto.createHash("sha256").update(path.resolve(profileDir)).digest("hex").slice(0, 12);
 		this.server = `orquestra-${id}`;
 		this.stableSocketPath = path.join(runtimeDir, `orquestra-${id}.sock`);
-		this.#dir = path.join(profileDir, "persistent");
-		fs.mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
-		this.#conf = path.join(this.#dir, "tmux.conf");
+		this.dir = path.join(profileDir, "persistent");
+		fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+		this.#conf = path.join(this.dir, "tmux.conf");
 		fs.writeFileSync(this.#conf, TMUX_CONF, { mode: 0o600 });
-		this.#secret = readOrCreateSecret(path.join(this.#dir, "secret"));
+		this.#secret = readOrCreateSecret(path.join(this.dir, "secret"));
 		this.#run =
 			run ??
 			((args) =>
@@ -117,6 +119,7 @@ export class PersistentSessions implements PersistentBackend {
 			ORQUESTRA_SOCKET: this.stableSocketPath,
 			ORQUESTRA_TOKEN: crypto.createHmac("sha256", this.#secret).update(nodeId).digest("hex"),
 			ORQUESTRA_EXIT_FILE: this.#exitFile(nodeId),
+			ORQUESTRA_TURNS_FILE: missedTurnsFile(this.dir, nodeId),
 		};
 	}
 
@@ -161,6 +164,7 @@ export class PersistentSessions implements PersistentBackend {
 
 	kill(nodeId: string): void {
 		this.#tmux(["kill-session", "-t", this.#target(nodeId)]);
+		fs.rmSync(missedTurnsFile(this.dir, nodeId), { force: true });
 		fs.rmSync(this.#exitFile(nodeId), { force: true });
 	}
 
@@ -181,7 +185,7 @@ export class PersistentSessions implements PersistentBackend {
 	}
 
 	#exitFile(nodeId: string): string {
-		return path.join(this.#dir, `${nodeId}.exit`);
+		return path.join(this.dir, `${nodeId}.exit`);
 	}
 
 	/** Falha comum e inofensiva: servidor ainda não iniciado ou sessão já encerrada. */

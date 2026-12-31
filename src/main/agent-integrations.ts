@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { AgentIntegration, AgentIntegrationId } from "../shared/agent-activity.ts";
-import { CODEX_HOOKS, hookCommand } from "./agent-hooks.ts";
+import { CODEX_HOOKS, hookCommand, teamHookCommand } from "./agent-hooks.ts";
 import { OPENCODE_PLUGIN_FILES, OPENCODE_PLUGIN_NAME } from "./opencode-plugin.ts";
 
 type Json = Record<string, unknown>;
@@ -35,7 +35,7 @@ function writeAtomic(file: string, content: string): void {
 const isOurs = (group: unknown): boolean =>
 	isRecord(group) &&
 	Array.isArray(group.hooks) &&
-	group.hooks.some((h) => isRecord(h) && h.command === hookCommand("codex"));
+	group.hooks.some((h) => isRecord(h) && [hookCommand("codex"), teamHookCommand("codex")].includes(String(h.command)));
 
 function parseCodexHooks(raw: string | null, file: string): Json {
 	if (raw === null || !raw.trim()) return {};

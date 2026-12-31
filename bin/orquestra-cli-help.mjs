@@ -21,9 +21,30 @@ Comandos disponíveis:
   list [--floor <id>]
       Lista você, cards conectados (incluindo membros de band), árvore de notas e conexões.
 
-  ask <alvo> <prompt> [--raw] [--no-wait] [--timeout <ms>] [--batch '<json>']
-      Envia um prompt síncrono (ou paralelo com --batch) para terminais alvo.
+  ask <alvo> <prompt> [--no-wait] [--silent] [--timeout <ms>] [--raw] [--batch '<json>']
+      Faz um pedido a outro terminal e espera o resultado (vários em paralelo com --batch).
+      Agentes ocupados recebem o pedido quando ficarem livres. Se a espera acabar, ou com
+      --no-wait, o resultado chega sozinho na conversa do agente que pediu.
       Suporta endereçamento cross-workspace ("Nome @ Workspace") e cross-space ("Nome @ Space > Workspace").
+
+  delegate <nome> <pedido> --as <responsabilidade> [--files <a/**,b>] [--preset <id>]
+      Entrega trabalho a um agente da equipe e cria o terminal dele se não existir (só Maestro).
+      Não espera: o resultado chega na conversa do Maestro.
+
+  task [list [--all] | show <pedido> | wait <pedido> [--timeout <ms>] | resume <pedido> | cancel <pedido>]
+      Acompanha os pedidos feitos e recebidos por este terminal e retoma os que ficaram em pausa.
+
+  files [list | wait <arquivo> [--timeout <ms>]]
+      Mostra os arquivos reservados na equipe ou espera um ser liberado.
+
+  board [show | write - | add <texto>]
+      Mural da equipe: rotas, formatos e nomes combinados (só o Maestro reescreve).
+
+  restore [list | diff <ponto> | apply <ponto>]
+      Pontos de retorno criados antes de a equipe começar (só Maestro).
+
+  reply <pedido> <resultado>
+      Responde a um pedido recebido (agentes integrados respondem sozinhos ao terminar).
 
   check <alvo> [--lines <n>]
       Lê as últimas linhas do buffer de saída de um terminal alvo.
@@ -179,7 +200,13 @@ export const COMMAND_HELP = {
 	list: `Uso: orquestra list [--floor <id>] [--workspace <ref>] [--json]\nLista você, cards conectados (incluindo membros de band), árvore de notas e conexões.`,
 	app: `Uso:\n  orquestra app check | list | status <alvo>\n  orquestra app start [--name <nome>] [--width <n>] [--height <n>] [--isolated] [--] <comando...>\n  orquestra app stop <alvo> | maximize <alvo> | resize <alvo> <largura> <altura> | wait <alvo> [--state <running|stopped>] [--timeout <ms>]\n  orquestra app screenshot <alvo> [--out <arquivo.png>]\n  orquestra app type <alvo> [--] <texto>\n  orquestra app key <alvo> <tecla>\n  orquestra app click <alvo> <x> <y> [--right|--middle|--double]\n  orquestra app move <alvo> <x> <y>\n  orquestra app drag <alvo> <x1> <y1> <x2> <y2> [--right|--middle] [--steps <n>]\n  orquestra app scroll <alvo> <dy> [--x <x>] [--y <y>]\nUse \`--\` antes do comando quando ele tiver flags próprias (ex.: \`orquestra app start --name ok -- zenity --info --text="OK"\`).`,
 	niri: `Uso:\n  orquestra niri windows\n  orquestra niri focus <id|app_id|titulo>\n  orquestra niri toggle-orquestra\nIntegra o Orquestra com janelas nativas do compositor Wayland Niri.`,
-	ask: `Uso:\n  orquestra ask <alvo> <prompt> [--raw] [--no-wait] [--timeout <ms>]\n  orquestra ask --batch '{"A": "prompt", "B": "prompt"}' [--timeout <ms>]\nEnvia prompt a terminais conectados (suporta "Nome @ Workspace" e "Nome @ Space > Workspace").\nO timeout do socket acompanha automaticamente --timeout + margem.`,
+	ask: `Uso:\n  orquestra ask <alvo> <prompt> [--no-wait] [--silent] [--timeout <ms>] [--raw]\n  orquestra ask <alvo> - < pedido.md\n  orquestra ask --batch '{"A": "prompt", "B": "prompt"}' [--timeout <ms>]\nEnvia prompt a terminais conectados (suporta "Nome @ Workspace" e "Nome @ Space > Workspace").\n\nO pedido entra na fila do agente e é entregue quando ele estiver livre. A resposta traz \`taskId\`, \`state\`, \`output\` e \`files\`.\n  --no-wait   Não espera: o resultado chega na conversa de quem pediu quando o trabalho terminar.\n  --silent    Não envia o resultado depois; consulte com \`orquestra task show <pedido>\`.\n  --timeout   Tempo de espera (padrão: 60000). Se acabar, o pedido continua valendo.\n  --raw       Envia teclas sem fila nem acompanhamento.`,
+	delegate: `Uso:\n  orquestra delegate <nome> <pedido> --as <responsabilidade> [--files <áreas>] [--preset <id>]\n  orquestra delegate <nome> - --as <responsabilidade> < pedido.md\nCria o agente abaixo do Maestro, ligado a ele, e entrega o pedido. Se o nome já existir, reaproveita o agente e \`--as\` é opcional. Sem \`--preset\`, usa o mesmo agente do Maestro.\n  --files  Pastas e arquivos só dele até o pedido terminar, separados por vírgula (ex.: "server/**,package.json").`,
+	files: `Uso:\n  orquestra files [list]\n  orquestra files wait <arquivo> [--timeout <ms>]\nUm arquivo fica reservado a quem o edita até o fim do turno; uma área, até o fim do pedido.`,
+	board: `Uso:\n  orquestra board\n  orquestra board write - < mural.md\n  orquestra board add "<texto>"\nO mural é a Nota "Mural da equipe", ligada ao Maestro e criada na primeira escrita. \`write\` substitui tudo (só Maestro); \`add\` acrescenta uma linha com o nome de quem escreveu. Limite: 20000 caracteres.`,
+	restore: `Uso:\n  orquestra restore [list]\n  orquestra restore diff <ponto>\n  orquestra restore apply <ponto>\nVolta os arquivos do projeto ao ponto e apaga os criados depois dele. O estado atual é guardado antes e pode ser recuperado. Não altera commits nem arquivos ignorados pelo Git.`,
+	task: `Uso:\n  orquestra task [list] [--all]\n  orquestra task show <pedido>\n  orquestra task wait <pedido> [--timeout <ms>]\n  orquestra task resume <pedido>\n  orquestra task cancel <pedido>\nEstados: queued, running, paused, done, failed, interrupted, cancelled. Cancelar não interrompe um agente que já começou.\nUm pedido fica em pausa (paused) quando o app fecha antes do fim; só quem o fez pode retomá-lo.`,
+	reply: `Uso:\n  orquestra reply <pedido> <resultado>\n  orquestra reply <pedido> - < resultado.md\nEnvia o resultado de um pedido recebido a quem o fez.`,
 	check: `Uso: orquestra check <alvo> [--lines <n>] [--json]\nLê a saída atual do terminal alvo sem enviar entrada.`,
 	say: `Uso:\n  orquestra say [mensagem] [--thread <cor>] [--progress] [--file [caminho]] [--attach <arquivo>...]\n  orquestra say --question <texto> --option <A> [--detail <nota>] [--recommended] --option <B>\n  cat resposta.md | orquestra say\nEnvia mensagem no chat do terminal. --file limitado a 256 KB; --question exige ao menos 2 --option.`,
 	recall: `Uso:\n  orquestra recall [blue|purple|pink|red|orange|yellow|green] [--turns <1-500> | --last <day|week|month|N> | --from <DATA> [--to <DATA>] | --all] [--json]\n  orquestra recall list\n  orquestra recall attachment <idOuNome>\nPadrão: últimos 10 turnos da thread ativa, omitindo atualizações --progress.`,
@@ -269,6 +296,8 @@ export const VALUE_FLAGS = new Set([
 	"--proxy",
 	"--proxy-bypass",
 	"--proxy-only",
+	"--as",
+	"--files",
 	"--proxy-user",
 	"--proxy-username",
 	"--proxy-password-env",

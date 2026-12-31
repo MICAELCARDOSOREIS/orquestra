@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	computeEdgePath,
-	MAX_ZOOM,
-	MIN_ZOOM,
 	screenToWorld,
 	zoomAtPoint,
 } from "../../../shared/canvas-math.ts";
@@ -283,7 +281,6 @@ export function Canvas({
 
 	const focused = visibleNodes.some((n) => n.id === focusId) ? focusId : null;
 	const assisted = prefs.mode === "assist";
-	const limits: [number, number] = workspace.viewport.limits ?? [MIN_ZOOM, MAX_ZOOM];
 	const viewport = focused ? FOCUS_VIEWPORT : workspace.viewport;
 	const camera = useLiveCamera({
 		stageRef,
@@ -314,7 +311,6 @@ export function Canvas({
 		selectedNodeId,
 		focused,
 		viewport,
-		limits,
 		onLayout,
 		onUpdateNode,
 		onChangeViewport,
@@ -327,7 +323,7 @@ export function Canvas({
 		onCloseCanvasMenu: () => setCanvasMenuOpen(false),
 		onNotify,
 	});
-	const { stageSize, guide, edge } = layoutCtrl;
+	const { stageSize, edge } = layoutCtrl;
 	const memoryGuard = useMemoryGuard({
 		autoSleepMinutes: prefs.autoSleepMinutes ?? 0,
 		agentSleepMinutes: prefs.agentSleepMinutes,
@@ -898,13 +894,12 @@ export function Canvas({
 						isHiddenInStack={isHiddenInStack} focused={focused} stageSize={stageSize}
 						viewport={viewport} selectedNodeId={selectedNodeId} selectedMultiIds={selectedMultiIds}
 						connectMode={connectMode} assisted={assisted} prefs={prefs}
-						pointerDown={layoutCtrl.pointerDown} moved={layoutCtrl.moved}
+						pointerDown={layoutCtrl.pointerDown}
 						movingTerminal={layoutCtrl.movingTerminal} edgeRef={layoutCtrl.edgeRef}
 						dragEnd={layoutCtrl.dragEnd} groupDragRef={groupDragRef} noteHost={noteHost}
 						workspace={workspace} activeDir={activeDir} roles={roles} allWorkspaces={allWorkspaces}
 						showComposer={showComposer} fontSize={fontSize} cursorBlink={cursorBlink}
 						renameCounter={renameCounter} fitNoteCounter={fitNoteCounter} restartCounter={restartCounter}
-						onSetGuide={layoutCtrl.setGuide}
 						onFinishSplit={layoutCtrl.finishSplit} onUpdateNode={onUpdateNode}
 						onChangeViewport={onChangeViewport} onCardSelect={handleCardSelect}
 						onSelectNode={onSelectNode} onSetActiveStackTab={setActiveStackTab}
@@ -944,7 +939,7 @@ export function Canvas({
 				selectedNodeId={selectedNodeId} overview={overview} floorsOpen={floorsOpen}
 				floorStack={floorStack} activeFloor={activeFloor} workspace={workspace}
 				quickStartPresets={quickStartPresets} cardIndex={layoutCtrl.cardIndex}
-				viewport={viewport} limits={limits} zoomDelta={zoomDelta} stageSize={stageSize}
+				viewport={viewport} zoomDelta={zoomDelta} stageSize={stageSize}
 				floorOptionsRef={floorOptionsRef} floorTriggerRef={floorTriggerRef}
 				onMoveBar={layoutCtrl.moveBar}
 				onCloseMinimap={() => setShowMinimap(false)} onToggleMinimap={() => setShowMinimap((v) => !v)}
@@ -955,12 +950,6 @@ export function Canvas({
 				onZoomStep={layoutCtrl.zoomStep} onChangeViewport={onChangeViewport}
 			/>
 
-			{guide.x !== undefined && (
-				<div className="layout-guide" style={{ left: viewport.x + guide.x * viewport.zoom, top: 0, width: 1, height: "100%" }} />
-			)}
-			{guide.y !== undefined && (
-				<div className="layout-guide" style={{ top: viewport.y + guide.y * viewport.zoom, left: 0, height: 1, width: "100%" }} />
-			)}
 			{edge &&
 				(() => {
 					const box = splitBox(edge, stageSize, viewport);
@@ -982,16 +971,6 @@ export function Canvas({
 					prefs={prefs} update={update} onResetPrefs={resetPrefs} node={selectedNode} close={() => setControls(false)}
 					mode={layoutCtrl.changeMode}
 					focus={selectedNode ? () => layoutCtrl.focus(selectedNode.id) : undefined}
-					limits={limits}
-					limit={(range) =>
-						onChangeViewport({
-							...zoomAtPoint({ ...viewport, limits: range }, viewport.zoom, {
-								x: stageSize.width / 2,
-								y: stageSize.height / 2,
-							}),
-							limits: range,
-						})
-					}
 					undo={canUndo ? () => layoutCtrl.travel(false) : undefined}
 					redo={canRedo ? () => layoutCtrl.travel(true) : undefined}
 					lock={() => selectedNode && onUpdateNode(selectedNode.id, { positionLocked: !selectedNode.positionLocked })}

@@ -4,6 +4,7 @@ import { Terminal as XTerm } from "@xterm/xterm";
 import { Folder, Rows2 } from "lucide-react";
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { MIN_NODE_HEIGHT, MIN_NODE_WIDTH } from "../../../shared/canvas-math.ts";
+import { AgentTeamBadge } from "../features/agents/view/AgentTeamBadge.tsx";
 import { useAgentState } from "../features/agents/viewmodel/useAgentActivity.ts";
 import type {
 	AgentRole,
@@ -593,6 +594,7 @@ export function TerminalCard({
 					<Folder size={11} aria-hidden="true" />
 					{formatFooterPath(effectiveCwd)}
 				</span>
+				<AgentTeamBadge nodeId={node.id} />
 				{onToggleComposer ? (
 					<button
 						type="button"
