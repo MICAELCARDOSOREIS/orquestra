@@ -451,6 +451,9 @@ export function Agents({ workspace, onOpenPresets }: AgentsProps) {
 													{pty ? `Ativo · PID ${pty.pid}` : "Parado"}
 												</span>
 											</div>
+											{node.responsibility && (
+												<p className="agents-responsibility">{node.responsibility}</p>
+											)}
 											<div className="agents-badges">
 												<span className="agents-badge agents-mono">
 													{node.command || preset?.command || "(shell)"}

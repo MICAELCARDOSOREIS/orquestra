@@ -339,6 +339,11 @@ textarea:focus-visible {
 	top: var(--lod-y, 0px);
 	transform: translateY(calc(-100% - 8px)) scale(var(--canvas-inv-zoom, 1));
 	transform-origin: bottom left;
+	/* O rótulo tem o mesmo tamanho na tela em qualquer zoom e nunca passa da largura do card. */
+	box-sizing: border-box;
+	max-width: calc(var(--lod-w, 980px) / var(--canvas-inv-zoom, 1));
+	overflow: hidden;
+	text-overflow: ellipsis;
 	padding: 3px 9px;
 	border-radius: var(--r-md);
 	background: rgba(24, 24, 28, 0.92);

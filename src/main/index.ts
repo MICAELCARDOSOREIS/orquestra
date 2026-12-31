@@ -24,12 +24,14 @@ import type {
 import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
 import { listInstalledLinuxApps } from "./linux-app-desktop.ts";
 import { LinuxAppPortalManager } from "./linux-app-portal.ts";
-import { usageDirOf, withClaudeHooks, writeClaudeHookSettings } from "./agent-hooks.ts";
+import { usageDirOf, acceptsClaudeHooks, withClaudeHooks, writeClaudeHookSettings } from "./agent-hooks.ts";
+import { buildInstructions } from "./agent-instructions.ts";
+import { type AgentLaunch, prepareLaunch } from "./agent-launch.ts";
 import { isSafeSessionId, resumeCommand } from "./agent-resume.ts";
 import { readAgentUsage } from "./agent-usage.ts";
 import { AgentHub } from "./agent-hub.ts";
 import { AgentIntegrations } from "./agent-integrations.ts";
-import { registerMemoryHandlers } from "./memory-monitor.ts";
+import { readSystemMemory, registerMemoryHandlers } from "./memory-monitor.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
 import { createMobileAccess } from "./mobile-access.ts";
 import { registerGitActions, toPastedPrompt } from "./git-actions.ts";
@@ -37,12 +39,17 @@ import { registerFloorHandlers } from "./floor-ipc.ts";
 import { FloorScriptRunner } from "./floor-scripts.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
 import { dropBundlePaths, writeCliLauncher } from "./packaged-env.ts";
+import { takeMissedTurns } from "./missed-turns.ts";
 import { PersistentSessions } from "./persistent-sessions.ts";
 import { PtyManager } from "./pty-manager.ts";
 import { testRemoteConnection } from "./remote-spaces.ts";
 import { RoutineScheduler } from "./routines.ts";
+import { AgentMemory } from "./team-memory.ts";
+import { portEnv, TeamPorts } from "./team-ports.ts";
+import { registerTeamIpc } from "./team-view.ts";
 import { registerTextFiles } from "./text-files.ts";
 import { WorkspaceStore } from "./store.ts";
+import { statusEnv } from "./terminal-status.ts";
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -425,6 +432,7 @@ void app.whenReady().then(async () => {
 				}
 			},
 			onSessionId: ({ nodeId, workspaceId, sessionId }) => saveSession(workspaceId, nodeId, sessionId),
+			onBlocked: () => agentHub?.publish(),
 		},
 		undefined,
 		undefined,
@@ -468,6 +476,7 @@ void app.whenReady().then(async () => {
 			if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 		},
 		notify: (kind, text) => system.notifyAgent(kind, text),
+		isEngaged: (nodeId) => ipcServer.isEngaged(nodeId),
 	});
 	agentHub.registerIpc(ipcMain, isAuthorizedSender);
 	const mobileAccess = createMobileAccess(app.getPath("userData"), agentHub, () => cachedState);
@@ -485,6 +494,11 @@ void app.whenReady().then(async () => {
 		},
 	});
 
+	const agentMemory = new AgentMemory(() => {
+		const { totalMb, availableMb } = readSystemMemory();
+		return totalMb > 0 ? availableMb : null;
+	});
+	const teamPorts = new TeamPorts(path.join(app.getPath("userData"), "team-ports.json"));
 	const startPtyWithRole = async (req: PtyStartRequest): Promise<PtyStartResponse> => {
 		const waking = agentHub?.isSleeping(req.nodeId) ?? false;
 		if (waking && !req.wake) {
@@ -502,6 +516,7 @@ void app.whenReady().then(async () => {
 			ORQUESTRA_NODE_ID: req.nodeId,
 			ORQUESTRA_WORKSPACE_ID: req.workspaceId,
 			...(node?.maestro ? { ORQUESTRA_MAESTRO: "1" } : {}),
+			...(node?.maestro || node?.leaderId ? { ORQUESTRA_TEAM: "1" } : {}),
 		});
 
 		// Isolamento real de credenciais multi-conta por CLI (--account)
@@ -540,21 +555,51 @@ void app.whenReady().then(async () => {
 		if (isSafeSessionId(sessionId)) {
 			extraEnv.ORQUESTRA_SESSION_ID = sessionId;
 		}
+		if (node?.leaderId && !node.maestro) {
+			const cards = cachedState.workspaces.flatMap((w) => w.nodes.map((n) => n.id));
+			Object.assign(extraEnv, portEnv(baseCommand, extraEnv, () => teamPorts.portFor(req.nodeId, cards)));
+		}
 
 		const remote = req.remote ?? space?.remote;
+		const instructions = node
+			? buildInstructions({
+					name: node.name,
+					maestro: Boolean(node.maestro),
+					responsibility: node.responsibility,
+					leaderName: ws?.nodes.find((n) => n.id === node.leaderId)?.name,
+					role,
+				})
+			: null;
+		let launch: AgentLaunch = { command: effectiveCommand, env: {} };
+		if (!remote) {
+			try {
+				launch = prepareLaunch(effectiveCommand, {
+					dataDir: app.getPath("userData"),
+					nodeId: req.nodeId,
+					instructions,
+					team: node?.maestro ? "maestro" : node?.leaderId ? "member" : null,
+					env: { ...process.env, ...extraEnv },
+				});
+			} catch (err) {
+				console.error("[agentes] instruções não gravadas:", err);
+			}
+		}
+		Object.assign(extraEnv, launch.env, statusEnv(baseCommand, { ...process.env, ...extraEnv }));
 		// O tmux do usuário também sobrevive ao app: o token precisa valer na próxima abertura.
 		if (remote?.kind === "tmux") Object.assign(extraEnv, persistent.env(req.nodeId));
 		if (waking) agentHub?.wake(req.nodeId);
 		if (effectiveCommand === baseCommand) resumedAt.delete(req.nodeId);
 		else if (!ptyManager.isRunning(req.nodeId)) resumedAt.set(req.nodeId, Date.now());
-		return ptyManager.start({
+		const started = ptyManager.start({
 			...req,
-			command: remote ? effectiveCommand : withClaudeHooks(effectiveCommand, claudeHooksFile),
+			command: remote ? effectiveCommand : withClaudeHooks(launch.command, claudeHooksFile),
 			extraEnv,
 			// Uma sessão que ficou viva é reencontrada mesmo que a preferência tenha sido desligada.
 			persistent: !remote && (system.persist || persistent.list().has(req.nodeId)),
 			...(remote ? { remote } : {}),
 		});
+		if (started.ok && !started.reused && !remote) agentMemory.opened(baseCommand);
+		return started;
 	};
 
 	const ensurePtyStarted = async (nodeId: string): Promise<boolean> => {
@@ -803,6 +848,26 @@ void app.whenReady().then(async () => {
 		notify: sendNotification,
 		floorNotifyHandledByPreferences: () => system.notifiesFloors,
 		ensurePtyStarted,
+		hasDraft: (nodeId) => agentHub?.hasDraft(nodeId) ?? false,
+		turnFiles: (nodeId) => agentHub?.turnFiles(nodeId) ?? [],
+		tasksFile: path.join(app.getPath("userData"), "agent-tasks.json"),
+		agentMemory,
+		onTeamChanged: (snapshot) => {
+			if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("agents:team-changed", snapshot);
+		},
+		reportsSessionStart: (nodeId) => {
+			const ws = getState().workspaces.find((w) => w.nodes.some((n) => n.id === nodeId));
+			const node = ws?.nodes.find((n) => n.id === nodeId);
+			const remote = getState().spaces.find((s) => s.id === ws?.spaceId)?.remote;
+			// Uma sessão reencontrada no tmux já passou do início e não o avisa de novo.
+			return (
+				node?.kind === "terminal" &&
+				!remote &&
+				Boolean(claudeHooksFile) &&
+				acceptsClaudeHooks(node.command) &&
+				!persistent.list().has(nodeId)
+			);
+		},
 		onAgentSignal: (nodeId) => agentHub?.signalChanged(nodeId),
 		onAgentHook: async (...args) => (await agentHub?.handleHook(...args)) ?? null,
 		executePortalCommand,
@@ -818,6 +883,7 @@ void app.whenReady().then(async () => {
 		},
 		floorScripts,
 	});
+	registerTeamIpc(ipcMain, isAuthorizedSender, ipcServer);
 	await ipcServer.start().catch((err) => {
 		process.stderr.write(`orquestra: falha ao iniciar socket IPC: ${String(err)}\n`);
 	});
@@ -826,6 +892,8 @@ void app.whenReady().then(async () => {
 	} catch (err) {
 		console.error("[sessões] caminho estável do socket indisponível:", err);
 	}
+	// Só depois do caminho refeito: a partir daqui os avisos chegam pelo socket.
+	ipcServer.replayMissedTurns(takeMissedTurns(persistent.dir));
 	// Reconecta já o que ficou aberto, para a Central mostrar o estado real sem esperar cada card.
 	for (const nodeId of persistent.list().keys()) void ensurePtyStarted(nodeId);
 
@@ -944,7 +1012,12 @@ void app.whenReady().then(async () => {
 			assertAuthorizedSender(event);
 			if (typeof id !== "string" || !id.trim()) throw new Error("ID de nota inválido.");
 			const findNote = () => cachedState.workspaces.flatMap(ws => ws.nodes).find(n => n.id === id);
-			const note = findNote();
+			let note = findNote();
+			// A tela grava com atraso: uma nota recém-importada leva um instante para chegar aqui.
+			for (let i = 0; i < 50 && !(note?.kind === "note" && note.linkedFilePath); i++) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				note = findNote();
+			}
 			if (note?.kind !== "note" || !note.linkedFilePath) throw new Error("Aguarde o salvamento da nota vinculada.");
 			const source = note.linkedFilePath;
 			const choice = await dialog.showOpenDialog(mainWindow!, {

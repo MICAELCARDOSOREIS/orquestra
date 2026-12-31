@@ -513,7 +513,7 @@ export function App() {
 					? {
 							...w,
 							activeFloorId: node.floorId ?? w.activeFloorId,
-							viewport: { ...viewport, ...(w.viewport.limits ? { limits: w.viewport.limits } : {}) },
+							viewport,
 						}
 					: w,
 			),
@@ -801,11 +801,8 @@ export function App() {
 		}));
 	};
 
-	const resolveViewport = (viewport: Viewport): Viewport => {
-		const limits = viewport.limits ?? activeWorkspace.viewport.limits;
-		const next = limits ? {...viewport, limits, zoom:Math.max(limits[0], Math.min(limits[1], viewport.zoom))} : viewport;
-		return layout.prefs.mode === "free" ? next : keepCardsInReach(next, floorNodes, getStageSize());
-	};
+	const resolveViewport = (viewport: Viewport): Viewport =>
+		layout.prefs.mode === "free" ? viewport : keepCardsInReach(viewport, floorNodes, getStageSize());
 	const handleChangeViewport = (viewport: Viewport) => {
 		const reachable = resolveViewport(viewport);
 		updateActiveWorkspace((ws) => ({ ...ws, viewport: reachable }));

@@ -817,7 +817,7 @@ export function NewTerminal({
 						</label>
 						<label className="nt-row">
 							<span>
-								Maestro<small>Permite reger os demais terminais do canvas.</small>
+								Maestro<small>Cria e coordena uma equipe de agentes, cada um com sua responsabilidade.</small>
 							</span>
 							<input
 								role="switch"

@@ -349,12 +349,11 @@
 #canvas-main .minimap-node {font:600 12px system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--blue-18);cursor:pointer;padding:0}
 #canvas-main .minimap-node:hover {outline:2px solid white;z-index:2}
 #canvas-main .map-close {z-index:4}
-.layout-guide,.split-preview {position:absolute;pointer-events:none;z-index:35;background:var(--layout-accent)}
+.split-preview {position:absolute;pointer-events:none;z-index:35;background:var(--layout-accent)}
 .split-preview {border:2px solid var(--layout-accent);background:color-mix(in srgb,var(--layout-accent) 15%,transparent);border-radius:var(--r-lg)}
 .pty-activity {display:flex;align-items:center;gap:5px;font-size:var(--fs-md);white-space:nowrap;color:var(--gray-84)}
 .pty-activity::before {content:"";width:8px;height:8px;background:var(--blue-76);border-radius:50%}
 .pty-activity[data-busy=true]::before {background:var(--green-81)}
-@container (max-width:550px) {.pty-activity {font-size:0}}
 .app-shell :is(.hud-top-left,.hud-top-center,.hud-top-right,.hud-bottom-right,.maestri-sidebar,.orq-modal,.orq-settings,.command-palette) {zoom:var(--layout-scale,1)}
 #canvas-main[data-focused=true] .hud-top-right > :not(.exit-focus,.focus-switcher) {display:none}
 #canvas-main .canvas-world [data-node-id][hidden] {display:none}

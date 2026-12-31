@@ -11,7 +11,8 @@ import { PtyManager } from "../src/main/pty-manager.ts";
 const hasTmux = spawnSync("tmux", ["-V"]).status === 0;
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "orq-persist-"));
 const waitFor = async (check: () => boolean, what: string) => {
-	for (let i = 0; i < 100; i++) {
+	// Até 20 s: na máquina do GitHub, abrir o tmux e o shell já passou de 5 s.
+	for (let i = 0; i < 400; i++) {
 		if (check()) return;
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}

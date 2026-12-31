@@ -2,20 +2,25 @@ import { MemoryStick } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AGENT_STATE_LABELS } from "../../../../../shared/agent-activity.ts";
 import type { Workspace } from "../../../../../shared/types.ts";
+import { plural } from "../../../shared/ui-format.ts";
 import {
 	canReply,
 	formatElapsed,
 	sortByAttention,
 	summarizeActivity,
 } from "../model/AgentActivityStore.ts";
+import { isTeamEmpty, viewTeam } from "../model/TeamStore.ts";
 import { AgentHistoryList } from "./AgentHistoryList.tsx";
 import { AgentUsageMeters } from "./AgentUsageMeters.tsx";
 import { AgentReplyForm, AgentRequestForm } from "./AgentRequestForm.tsx";
+import { TeamPanel } from "./TeamPanel.tsx";
 import { useAgentActivityList } from "../viewmodel/useAgentActivity.ts";
+import { useTeamSnapshot } from "../viewmodel/useTeam.ts";
 import "./AgentHub.css";
 
 interface AgentHubProps {
 	workspaces: readonly Workspace[];
+	activeWorkspaceId: string;
 	open: boolean;
 	onToggle: () => void;
 	onClose: () => void;
@@ -26,6 +31,7 @@ interface AgentHubProps {
 /** Central de agentes: quem precisa de você, quem terminou e quem ainda trabalha, em todos os workspaces. */
 export function AgentHub({
 	workspaces,
+	activeWorkspaceId,
 	open,
 	onToggle,
 	onClose,
@@ -34,7 +40,16 @@ export function AgentHub({
 }: AgentHubProps) {
 	const items = useAgentActivityList();
 	const summary = summarizeActivity(items);
-	const [tab, setTab] = useState<"now" | "history">("now");
+	const [tab, setTab] = useState<"now" | "team" | "history">("now");
+	const team = useTeamSnapshot();
+	const pending = viewTeam(team, activeWorkspaceId).pending;
+	// Quem não usa equipe não vê a aba; quem está nela não a perde quando o trabalho acaba.
+	const showTeam =
+		tab === "team" ||
+		!isTeamEmpty(team) ||
+		workspaces.some(
+			(w) => w.id === activeWorkspaceId && w.nodes.some((n) => n.kind === "terminal" && (n.maestro || n.leaderId)),
+		);
 	const [replyTo, setReplyTo] = useState<string | null>(null);
 	const goTo = (workspaceId: string, nodeId: string) => {
 		onClose();
@@ -44,7 +59,7 @@ export function AgentHub({
 	useEffect(() => {
 		if (!open) return;
 		setNow(Date.now());
-		const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+		const timer = window.setInterval(() => setNow(Date.now()), 30_000);
 		return () => window.clearInterval(timer);
 	}, [open, items]);
 
@@ -78,12 +93,34 @@ export function AgentHub({
 						<button type="button" aria-pressed={tab === "now"} onClick={() => setTab("now")}>
 							Agora
 						</button>
+						{showTeam && (
+							<button type="button" aria-pressed={tab === "team"} onClick={() => setTab("team")}>
+								Equipe
+								{pending > 0 && (
+									<span
+										className="agent-hub-count"
+										role="img"
+										aria-label={plural(pending, "pedido em aberto", "pedidos em aberto")}
+									>
+										{pending}
+									</span>
+								)}
+							</button>
+						)}
 						<button type="button" aria-pressed={tab === "history"} onClick={() => setTab("history")}>
 							Histórico
 						</button>
 					</div>
 					{tab === "history" ? (
 						<AgentHistoryList workspaces={workspaces} now={now} onGoToNode={goTo} />
+					) : tab === "team" ? (
+						<TeamPanel
+							snapshot={team}
+							workspaces={workspaces}
+							activeWorkspaceId={activeWorkspaceId}
+							now={now}
+							onGoToNode={goTo}
+						/>
 					) : items.length === 0 ? (
 						<p className="agent-hub-empty">
 							Nenhum terminal aberto. Inicie um agente pela barra inferior do canvas.
@@ -105,7 +142,11 @@ export function AgentHub({
 											<span className="agent-dot" data-state={item.state} aria-hidden="true" />
 											<span className="agent-hub-text">
 												<strong>{node.name}</strong>
-												<span>{ws.name}</span>
+												<span title={"responsibility" in node ? node.responsibility : undefined}>
+													{"responsibility" in node && node.responsibility
+														? `${ws.name} · ${node.responsibility}`
+														: ws.name}
+												</span>
 											</span>
 											<span
 												className="agent-hub-state"

@@ -21,6 +21,7 @@ import {
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { AGENT_STATE_LABELS, type AgentState } from "../../../../shared/agent-activity.ts";
 import type { AgentRole, PtyProcessInfo, TerminalNode } from "../../../../shared/types.ts";
+import { AgentTeamBadge } from "../../features/agents/view/AgentTeamBadge.tsx";
 import type { TerminalSessionStatus } from "../../features/terminals/model/ITerminalDataSource.ts";
 import { positionHeaderPopover } from "./terminal-helpers.ts";
 
@@ -314,6 +315,12 @@ export function TerminalHeader({
 						{node.name}
 					</span>
 				)}
+				{node.responsibility && !editingTitle && (
+					<span className="card-responsibility" title={`Responsabilidade: ${node.responsibility}`}>
+						{node.responsibility}
+					</span>
+				)}
+				{!editingTitle && <AgentTeamBadge nodeId={node.id} />}
 			</div>
 
 			{sessionStatus.kind === "running" && (

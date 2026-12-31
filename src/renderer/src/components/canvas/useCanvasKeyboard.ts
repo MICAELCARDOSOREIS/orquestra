@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { zoomAtPoint } from "../../../../shared/canvas-math.ts";
+import { stepZoom, zoomAtPoint } from "../../../../shared/canvas-math.ts";
 import { neighborCard, type Direction } from "../../../../shared/layout.ts";
 import type { CanvasNode, TerminalBounds, Viewport } from "../../../../shared/types.ts";
 import type { ContextMenuState } from "./canvas-types.ts";
@@ -257,12 +257,12 @@ export function useCanvasKeyboard(params: UseCanvasKeyboardParams) {
 			if (e.ctrlKey && (e.key === "=" || e.key === "+")) {
 				e.preventDefault();
 				const anchor = { x: stageSize.width / 2, y: stageSize.height / 2 };
-				onChangeViewport(zoomAtPoint(viewport, viewport.zoom + params.zoomDelta / 100, anchor));
+				onChangeViewport(zoomAtPoint(viewport, stepZoom(viewport.zoom, params.zoomDelta / 100), anchor));
 			}
 			if (e.ctrlKey && e.key === "-") {
 				e.preventDefault();
 				const anchor = { x: stageSize.width / 2, y: stageSize.height / 2 };
-				onChangeViewport(zoomAtPoint(viewport, viewport.zoom - params.zoomDelta / 100, anchor));
+				onChangeViewport(zoomAtPoint(viewport, stepZoom(viewport.zoom, -params.zoomDelta / 100), anchor));
 			}
 			if (e.ctrlKey && e.key === "0") {
 				e.preventDefault();

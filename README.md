@@ -17,7 +17,7 @@ Abra **Configurações** em `Ctrl+,` ou pelas reticências do canvas. Em **Acess
 
 ### Organização do canvas
 
-Abra **Organizar canvas** no canto superior direito ou em **Configurações → Canvas**. As preferências visuais são locais. Os limites de zoom ficam no espaço de trabalho.
+Abra **Organizar canvas** no canto superior direito ou em **Configurações → Canvas**. As preferências visuais são locais. O zoom não tem limites para ajustar: vai de 2% a 500%, e os nomes dos cards continuam legíveis de longe.
 
 | Modo | Uso |
 | --- | --- |
@@ -44,7 +44,7 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 - **Planos do Claude Code:** leia o plano na Central e aprove, ou escreva o que mudar. Aprovado por ali, ele ainda pede permissão para cada edição.
 - **Histórico:** o que cada agente recebeu, quanto tempo levou, quantos comandos rodou e quais arquivos alterou com ferramentas de edição. Fica só neste computador, com os 200 pedidos mais recentes. Clique em um arquivo para ver o que o agente mudou nele naquele pedido; alterações feitas por comandos, como `sed`, podem não aparecer.
 - **Repouso:** um agente parado há 60 minutos é encerrado para liberar RAM e retoma a conversa quando você abre o card. Ajuste ou desligue em "Organizar canvas" → Memória. Não entram em repouso agentes trabalhando, à espera de você, com texto não enviado, com processos próprios abertos ou sem estado confirmado pelos hooks.
-- **Estado real:** o Claude Code avisa sozinho. Codex e OpenCode são ativados em Configurações, Agentes; no Codex, também é preciso confiar nos hooks com `/hooks`. Nos demais, o estado é estimado pela saída do terminal ou informado com `orquestra status <working|waiting|done|idle>`.
+- **Estado real:** o Claude Code avisa sozinho. O Antigravity avisa quando espera uma permissão ou resposta sua. Codex e OpenCode são ativados em Configurações, Agentes; no Codex, também é preciso confiar nos hooks com `/hooks`. Nos demais, o estado é estimado pela saída do terminal ou informado com `orquestra status <working|waiting|done|idle>`.
 - **Terminais persistentes:** ligue em Configurações, Sistema, "Manter terminais abertos ao fechar o Orquestra" (requer `tmux`). Os agentes continuam trabalhando com o app fechado e voltam com o histórico. Fechar o card encerra de verdade. Nesse modo, programas de tela cheia não recebem a roda do mouse.
 - **Central no celular:** em Configurações → Agentes, ative o acesso, leia o QR e responda aos agentes pelo navegador do celular. Exige o Tailscale nos dois aparelhos e vem desligada.
 - **Uso das contas:** a Central mostra quanto das cotas do Claude e do Codex já foi usado e quando renovam, por conta, sem enviar nada para fora. O Claude só informa depois da primeira resposta em um card do Orquestra.
@@ -54,6 +54,81 @@ Abra **Organizar canvas** no canto superior direito ou em **Configurações → 
 - **Memória:** o monitor mostra o uso real, inclui os agentes e permite encerrar os que estão parados.
 - **Busca no conteúdo:** em `Ctrl+K`, a partir de três letras, a busca inclui o texto de notas e terminais de todos os workspaces.
 - **Desfazer:** `Ctrl+Z` e `Ctrl+Shift+Z` valem para mover, editar, conectar, desenhar e fechar cards. O histórico é separado por andar e nunca encerra terminais.
+
+## Equipe do Maestro (`orquestra delegate`)
+
+Ative **Maestro** em um card do Claude Code e diga o objetivo. Ele divide o trabalho, cria um terminal para cada agente abaixo do próprio card, com nome e responsabilidade, entrega os pedidos e recebe os resultados na conversa.
+
+```bash
+orquestra delegate Testes "cubra a rota /sync" --as "Escrever os testes da API" [--preset codex]
+```
+
+- A responsabilidade aparece no cabeçalho do card e na Central, e vale para a sessão inteira do Claude Code. O papel (Role) escolhido no card também passa a valer.
+- São até 6 agentes por Maestro. Repetir o nome reaproveita o agente. Só o Maestro cria agentes.
+- O Maestro delega sem pedir confirmação. Cada agente continua pedindo as próprias permissões, que você responde na Central.
+- As instruções entram quando a sessão abre: ao ativar o Maestro em um card já aberto, reinicie o terminal dele.
+- **Memória:** antes de criar um agente, o Orquestra confere se há memória livre para ele (450 MB para o OpenCode, 350 MB para os demais) e mais 600 MB para o sistema. Se faltar, o Maestro é orientado a reaproveitar alguém da equipe. Reaproveitar nunca é barrado.
+- **Porta própria:** cada agente da equipe abre com `PORT` e `ORQUESTRA_PORT`, entre 3100 e 3999, sempre a mesma enquanto o card existir. Uma `PORT` definida por você no comando do card prevalece.
+- O Maestro automático depende do Claude Code. Os outros agentes podem fazer parte da equipe ou usar o comando se você pedir.
+
+### Sem conflitos na equipe
+
+Os agentes de uma equipe dividem a mesma pasta. O Orquestra confere cada edição e comando antes de acontecer:
+
+- **Arquivo com dono:** quem edita um arquivo o reserva até o fim do turno. Com `--files "server/**,package.json"`, o Maestro reserva áreas inteiras até o fim do pedido, sem sobreposição.
+- **Um comando pesado por vez:** instalações, builds e migrações esperam a vez, por até 9 minutos.
+- **Git no final:** enquanto há pedidos em aberto, `commit`, `stash`, troca de branch e afins são barrados. Consultas continuam liberadas.
+- **Ponto de retorno:** antes de a equipe começar, os arquivos são guardados no Git local, sem mexer em branch, índice ou `stash`. Ficam os 10 mais recentes.
+- **Conferência:** quando o último pedido termina, o Maestro é orientado a rodar os testes e devolver cada erro ao responsável.
+
+```bash
+orquestra files list | wait <arquivo>
+orquestra restore list | diff <ponto> | apply <ponto>
+```
+
+**Limites:** é proteção contra acidentes: um script pode alterar arquivos por fora, e o Maestro só é avisado quando o Claude Code informa a alteração. Arquivos ignorados pelo Git, como `.env`, não entram no ponto de retorno.
+
+### Mural da equipe
+
+Rotas, formatos e nomes combinados ficam em uma Nota comum, "Mural da equipe", ligada ao Maestro e criada na primeira escrita. Você pode editá-la ou bloqueá-la: bloqueada, os agentes só leem. O limite é de 20 mil caracteres. Se a nota for renomeada ou desligada do Maestro, a próxima escrita cria outra.
+
+```bash
+orquestra board                     # mostra
+orquestra board write - < mural.md  # substitui (só Maestro)
+orquestra board add "<texto>"       # acrescenta uma linha com o nome de quem escreveu
+```
+
+### Quando o app fecha
+
+Os pedidos ficam guardados neste computador (`agent-tasks.json`, acesso só do seu usuário). Ao reabrir, os que estavam na fila ou em andamento aparecem **em pausa**, e nada é enviado a um agente sem você mandar. Retome pela Central ou, no terminal de quem fez o pedido, com `orquestra task resume <pedido>`: o agente é aberto se preciso, as áreas voltam a ser reservadas e, se o trabalho já tinha começado, ele é avisado para conferir o que já está feito. Resultados que não chegaram a ser entregues continuam em `orquestra task show <pedido>`.
+
+### Quais agentes funcionam
+
+| Agente | Maestro e equipe | Conflito barrado | Avisa o fim |
+|---|---|---|---|
+| Claude Code | sim | sim | sim |
+| Antigravity (`agy`) | sim | sim | sim |
+| OpenCode | sim | sim | sim |
+| Codex | sim, com a integração | com a integração | com a integração; sem ela, por `orquestra reply` |
+| Outros (Gemini, Aider…) | só equipe | não, só recebem as regras | por `orquestra reply` |
+
+As instruções valem só para a sessão do card, sem alterar o projeto nem a configuração do agente (`src/main/agent-launch.ts`). Se o `config.toml` do Codex já define `developer_instructions`, ele prevalece. Na equipe, o OpenCode e o Antigravity abrem com um servidor próprio, o que usa mais memória (cerca de 400 MB por OpenCode).
+
+## Pedidos entre agentes (`orquestra ask`)
+
+```bash
+orquestra ask Beta "crie os testes da rota /sync"      # espera o resultado
+orquestra ask Beta "construa a tela de login" --no-wait # segue trabalhando; o resultado chega depois
+orquestra ask Beta - < pedido.md                        # pedido longo
+orquestra task list | show <pedido> | wait <pedido> | resume <pedido> | cancel <pedido>
+orquestra reply <pedido> "<resultado>"                  # agentes sem integração
+```
+
+- **Fila:** o pedido é entregue quando o agente fica livre, um por vez. Nada é escrito enquanto ele trabalha, espera uma permissão ou tem texto não enviado.
+- **Resultado:** com o Claude Code, o Codex e o OpenCode integrados, quem pediu recebe a mensagem final e os arquivos alterados, na própria conversa. Se a espera acabar antes (60 s por padrão), o pedido continua valendo.
+- **Delegação em cadeia:** um agente que delegou só conclui o próprio pedido depois de receber o que pediu.
+- **Falhas:** interrupção, erro, reinício ou encerramento do terminal também são informados a quem pediu.
+- **Limites:** sem integração, o fim é estimado por silêncio na saída. Em um shell, o resultado não é escrito no terminal: use `orquestra task`. Um pedido em aberto quando o app fecha fica em pausa até alguém retomá-lo. Com **terminais persistentes**, o agente continua trabalhando: se ele terminar com o app fechado, o pedido aparece concluído na próxima abertura, com o resultado em `orquestra task show`.
 
 ## CLI para agentes de IA (`orquestra app`)
 

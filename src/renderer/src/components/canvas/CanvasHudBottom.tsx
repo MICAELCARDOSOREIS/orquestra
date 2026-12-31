@@ -12,6 +12,8 @@ import {
 	SlidersHorizontal,
 } from "lucide-react";
 import {
+	MAX_ZOOM,
+	MIN_ZOOM,
 	zoomAtPoint,
 } from "../../../../shared/canvas-math.ts";
 import type {
@@ -44,7 +46,6 @@ interface CanvasHudBottomProps {
 	quickStartPresets: readonly TerminalPreset[];
 	cardIndex: number;
 	viewport: Viewport;
-	limits: [number, number];
 	zoomDelta: number;
 	stageSize: { width: number; height: number };
 	floorOptionsRef: RefObject<HTMLDivElement | null>;
@@ -82,7 +83,6 @@ export function CanvasHudBottom({
 	quickStartPresets,
 	cardIndex,
 	viewport,
-	limits,
 	zoomDelta,
 	stageSize,
 	floorOptionsRef,
@@ -281,7 +281,7 @@ export function CanvasHudBottom({
 						className="icon-btn"
 						title="Reduzir zoom (Ctrl+-)"
 						aria-label="Reduzir zoom"
-						disabled={viewport.zoom <= limits[0]}
+						disabled={viewport.zoom <= MIN_ZOOM}
 						onClick={() => onZoomStep(-zoomDelta / 100)}
 					>
 						<Minus size={14} />
@@ -302,7 +302,7 @@ export function CanvasHudBottom({
 						className="icon-btn"
 						title="Aumentar zoom (Ctrl++)"
 						aria-label="Aumentar zoom"
-						disabled={viewport.zoom >= limits[1]}
+						disabled={viewport.zoom >= MAX_ZOOM}
 						onClick={() => onZoomStep(zoomDelta / 100)}
 					>
 						<Plus size={14} />

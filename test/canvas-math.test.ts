@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+	boundsOf,
 	clampZoom,
 	clearCardPosition, focusCard, keepCardsInReach,
 	computeEdgePath,
@@ -14,13 +15,16 @@ import {
 	PORTAL_HEADER_HEIGHT,
 	PORTAL_STACK_TABS_HEIGHT,
 	screenToWorld,
+	stepZoom,
 	worldToScreen,
 	zoomAtPoint,
 } from "../src/shared/canvas-math.ts";
 
 test("clampZoom respeita limites mínimo e máximo e trata NaN", () => {
-	assert.equal(clampZoom(0.05), MIN_ZOOM);
-	assert.equal(clampZoom(5), MAX_ZOOM);
+	assert.equal(clampZoom(0.05), 0.05);
+	assert.equal(clampZoom(3), 3);
+	assert.equal(clampZoom(-1), MIN_ZOOM);
+	assert.equal(clampZoom(500), MAX_ZOOM);
 	assert.equal(clampZoom(Number.NaN), 1);
 	assert.equal(clampZoom(1.25), 1.25);
 });
@@ -155,13 +159,39 @@ test("zoom de leitura e foco mantêm acessível o cabeçalho de cartões grandes
 	const card = {x:1200,y:-900,width:1700,height:950};
 	const stage = {width:900,height:620};
 	const vp = focusCard(card,stage);
-	assert.equal(vp.zoom,0.7);
-	assert.equal(clampZoom(1.68),1.25);
-	assert.deepEqual(worldToScreen(vp,card),{x:20,y:132});
+	assert.equal(vp.zoom,0.44);
+	const corner = worldToScreen(vp,card);
+	assert.ok(corner.x >= 20 && corner.x + card.width * vp.zoom <= 880);
+	assert.ok(corner.y === 132 && corner.y + card.height * vp.zoom <= 550.5);
 	assert.equal(keepCardsInReach(vp,[card],stage),vp);
 	const lost = keepCardsInReach({...vp,x:8000,y:-6000},[card],stage);
 	const point = worldToScreen(lost,card);
 	assert.ok(point.x <= 760 && point.y + card.height * lost.zoom >= 212);
+});
+
+test("o passo do zoom sai de 100% até os extremos e nunca trava no meio", () => {
+	for (const delta of [-0.1, 0.1]) {
+		let zoom = 1;
+		let steps = 0;
+		for (let next = clampZoom(stepZoom(zoom, delta)); next !== zoom; next = clampZoom(stepZoom(zoom, delta))) {
+			zoom = next;
+			assert.ok(++steps < 60, `parou em ${zoom}`);
+		}
+		assert.equal(zoom, delta < 0 ? MIN_ZOOM : MAX_ZOOM);
+	}
+	assert.equal(clampZoom(stepZoom(0.7, -0.1)), 0.6);
+});
+
+test("a visão de todos os cards cabe entre as barras, mesmo com cards muito distantes", () => {
+	const cards = [{x:-9000,y:-4000,width:980,height:600},{x:8000,y:5000,width:560,height:420}];
+	const stage = {width:1200,height:800};
+	const vp = focusCard(boundsOf(cards),stage);
+	assert.ok(vp.zoom < 0.1);
+	for (const card of cards) {
+		const at = worldToScreen(vp,card);
+		assert.ok(at.x >= 19 && at.x + card.width * vp.zoom <= 1181);
+		assert.ok(at.y >= 131 && at.y + card.height * vp.zoom <= 731);
+	}
 });
 
 test("encaixe preserva posições livres e resolve colisões pelos quatro lados", () => {

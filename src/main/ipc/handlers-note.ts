@@ -9,7 +9,7 @@ import {
 	DEFAULT_NOTE_WIDTH,
 	findFreePosition,
 } from "../../shared/canvas-math.ts";
-import type { CanvasEdge, NoteNode } from "../../shared/types.ts";
+import type { CanvasEdge, NoteNode, Workspace } from "../../shared/types.ts";
 import { assertInsideAllowedRoots } from "../fs-git.ts";
 import {
 	addEdgeIfMissing,
@@ -27,6 +27,25 @@ import {
 	resolveWorkspace,
 } from "./helpers.ts";
 import type { IpcHandlerContext, IpcResponse } from "./types.ts";
+
+/** Acrescenta uma Nota de tamanho padrão ao workspace. */
+export function insertNote(
+	ws: Workspace,
+	fields: Pick<NoteNode, "name" | "content" | "floorId" | "x" | "y"> & Partial<NoteNode>,
+): NoteNode {
+	const note: NoteNode = {
+		id: makeId("note"),
+		kind: "note",
+		locked: false,
+		width: DEFAULT_NOTE_WIDTH,
+		height: DEFAULT_NOTE_HEIGHT,
+		zIndex: nextZIndex(ws.nodes),
+		accent: "#fff9c4",
+		...fields,
+	};
+	ws.nodes.push(note);
+	return note;
+}
 
 export async function handleNote(ctx: IpcHandlerContext, 
 	id: string | undefined,
@@ -70,9 +89,7 @@ export async function handleNote(ctx: IpcHandlerContext,
 			}
 		}
 
-		const note: NoteNode = {
-			id: makeId("note"),
-			kind: "note",
+		const note = insertNote(ws, {
 			floorId: floor?.id ?? ws.activeFloorId,
 			stackName,
 			name,
@@ -82,12 +99,8 @@ export async function handleNote(ctx: IpcHandlerContext,
 			linkedFilePath: safeLinkedPath,
 			x: asNumber(params.x) ?? pos.x,
 			y: asNumber(params.y) ?? pos.y,
-			width: DEFAULT_NOTE_WIDTH,
-			height: DEFAULT_NOTE_HEIGHT,
-			zIndex: nextZIndex(ws.nodes),
 			accent,
-		};
-		ws.nodes.push(note);
+		});
 
 		let edge: CanvasEdge | undefined;
 		if (callerNodeId && asBoolean(params.connectToCaller) !== false && ws.nodes.some((n) => n.id === callerNodeId)) {
@@ -127,23 +140,14 @@ export async function handleNote(ctx: IpcHandlerContext,
 				1280,
 				760,
 			);
-			const createdNote: NoteNode = {
-				id: makeId("note"),
-				kind: "note",
+			const createdNote = insertNote(freshWs, {
 				floorId: targetFloorId,
 				name,
 				pinnedName: true,
 				content,
-				locked: false,
 				...(isCopy ? {} : { linkedFilePath: resolvedPath }),
-				x: pos.x,
-				y: pos.y,
-				width: DEFAULT_NOTE_WIDTH,
-				height: DEFAULT_NOTE_HEIGHT,
-				zIndex: nextZIndex(freshWs.nodes),
-				accent: "#fff9c4",
-			};
-			freshWs.nodes.push(createdNote);
+				...pos,
+			});
 			if (
 				callerNodeId &&
 				asBoolean(params.connectToCaller) !== false &&

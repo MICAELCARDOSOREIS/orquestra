@@ -7,6 +7,7 @@ import {
 	MIN_NODE_HEIGHT,
 	MIN_NODE_WIDTH,
 	screenToWorld,
+	stepZoom,
 	zoomAtPoint,
 } from "../../../../shared/canvas-math.ts";
 import type {
@@ -417,8 +418,8 @@ export function useCanvasPointer(params: UseCanvasPointerParams) {
 			if (!rect) return;
 			const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 			if (targetEl?.closest(".modal-backdrop, .orq-panel, .hud-submenu") || !e.deltaY) return;
-			const step = Math.min(zoomDelta / 100, Math.abs(e.deltaY) * 0.002);
-			params.camera.move(zoomAtPoint(view, view.zoom - Math.sign(e.deltaY) * step, anchor));
+			const step = Math.sign(e.deltaY) * Math.min(zoomDelta / 100, Math.abs(e.deltaY) * 0.002);
+			params.camera.move(zoomAtPoint(view, stepZoom(view.zoom, -step), anchor));
 			return;
 		}
 		// Permite rolar conteúdo interno de cards, menus e diálogos sem mover a câmera

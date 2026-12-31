@@ -4,8 +4,9 @@
 
 import type { CanvasNode, NoteNode, Viewport } from "./types.ts";
 
-export const MIN_ZOOM = 0.7;
-export const MAX_ZOOM = 1.25;
+/** Sem trava de uso: só o ponto em que os cards somem da tela ou o Chromium deixa de desenhá-los bem. */
+export const MIN_ZOOM = 0.02;
+export const MAX_ZOOM = 5;
 export const DEFAULT_NODE_WIDTH = 980;
 export const DEFAULT_NODE_HEIGHT = 600;
 export const DEFAULT_NOTE_WIDTH = 560;
@@ -31,9 +32,14 @@ export function getPortalChromeHeight(options: {
 	);
 }
 
-export function clampZoom(zoom: number, [min, max]: [number, number] = [MIN_ZOOM, MAX_ZOOM]): number {
+export function clampZoom(zoom: number): number {
 	if (!Number.isFinite(zoom)) return 1;
-	return Math.min(max, Math.max(min, Math.round(zoom * 1000) / 1000));
+	return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(zoom * 1000) / 1000));
+}
+
+/** `delta` vale entre 50% e 100%; fora disso é proporcional, para o passo parecer igual de longe e de perto. */
+export function stepZoom(zoom: number, delta: number): number {
+	return zoom + delta * (zoom < 0.5 ? zoom * 2 : Math.max(1, zoom));
 }
 
 export function screenToWorld(
@@ -61,7 +67,7 @@ export function zoomAtPoint(
 	nextZoomRaw: number,
 	anchorScreen: { x: number; y: number },
 ): Viewport {
-	const nextZoom = clampZoom(nextZoomRaw, viewport.limits);
+	const nextZoom = clampZoom(nextZoomRaw);
 	const worldBefore = screenToWorld(viewport, anchorScreen);
 	return {
 		...viewport,
@@ -104,6 +110,18 @@ export function fitNodesInViewport(
 		x: Math.round(containerWidth / 2 - centerX * zoom),
 		y: Math.round(containerHeight / 2 - centerY * zoom),
 		zoom,
+	};
+}
+
+/** Menor área que contém todos os cards. */
+export function boundsOf(cards: readonly CardRect[]): CardRect {
+	const x = Math.min(...cards.map((card) => card.x));
+	const y = Math.min(...cards.map((card) => card.y));
+	return {
+		x,
+		y,
+		width: Math.max(1, ...cards.map((card) => card.x + card.width - x)),
+		height: Math.max(1, ...cards.map((card) => card.y + card.height - y)),
 	};
 }
 

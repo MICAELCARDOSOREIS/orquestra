@@ -73,9 +73,9 @@ export interface AgentTurn {
 	commands: number;
 }
 
-export const AGENT_KINDS = ["claude", "codex", "opencode"] as const;
+export const AGENT_KINDS = ["claude", "codex", "opencode", "antigravity"] as const;
 export type AgentKind = (typeof AGENT_KINDS)[number];
-export type AgentIntegrationId = Exclude<AgentKind, "claude">;
+export type AgentIntegrationId = Exclude<AgentKind, "claude" | "antigravity">;
 
 export interface AgentIntegration {
 	id: AgentIntegrationId;

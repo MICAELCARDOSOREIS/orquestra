@@ -2,7 +2,7 @@
  * Servidor IPC sobre Unix Domain Socket com protocolo NDJSON (permissão 0600 sem janela TOCTOU).
  *
  * Expõe as ações de orquestração do canvas para o CLI (`bin/orquestra-cli.mjs`)
- * e agentes conectados: list, ask, check, say, recall, notify, recruit, dismiss,
+ * e agentes conectados: list, ask, delegate, task, reply, files, board, restore, check, say, recall, notify, recruit, dismiss,
  * connect, band, arrange, note, portal, space, workspace, floor, routine,
  * partitura, preset, role e debug.
  */
@@ -11,6 +11,12 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import type { AppState } from "../shared/types.ts";
+import { AgentTasks } from "./agent-tasks.ts";
+import { AgentTasksFile } from "./agent-tasks-file.ts";
+import type { MissedTurn } from "./missed-turns.ts";
+import { TeamGuard } from "./team-guard.ts";
+import { TeamView } from "./team-view.ts";
+import type { TeamSnapshot } from "../shared/agent-tasks.ts";
 import {
 	createFloorWorktree,
 	createPullRequestFloor,
@@ -19,6 +25,7 @@ import {
 	landFloorWorktree,
 } from "./git-floors.ts";
 import { handlePartitura, handlePreset, handleRole, handleRoutine } from "./ipc/handlers-automation.ts";
+import { handleBoard } from "./ipc/handlers-board.ts";
 import { handleNote } from "./ipc/handlers-note.ts";
 import { handleArrange, handleBand, handleConnect, handleDismiss, handleRecruit } from "./ipc/handlers-orchestration.ts";
 import { handleLinuxApp, handleNiri, handlePortal } from "./ipc/handlers-portal.ts";
@@ -33,6 +40,10 @@ import {
 	handleRecall,
 	handleSay,
 } from "./ipc/handlers-terminal.ts";
+import { handleDelegate } from "./ipc/handlers-delegate.ts";
+import { handleFiles, handleRestore } from "./ipc/handlers-team.ts";
+import { handleReply, handleTask } from "./ipc/handlers-task.ts";
+import { resumeTask } from "./ipc/task-resume.ts";
 import { handleFloor, handleSpace, handleWorkspace } from "./ipc/handlers-workspace.ts";
 import {
 	ANDROID_PORTAL_VERBS,
@@ -49,7 +60,6 @@ import type {
 	IpcRequest,
 	IpcResponse,
 	IpcSocketServerDeps,
-	PendingAskEntry,
 } from "./ipc/types.ts";
 
 export { resolveNamedColor } from "./ipc/helpers.ts";
@@ -60,11 +70,35 @@ export class IpcSocketServer {
 	readonly #floorOps: FloorOps;
 	#server: net.Server | null = null;
 	readonly #connections = new Set<net.Socket>();
-	readonly #pendingAsks = new Map<string, PendingAskEntry[]>();
+	readonly #tasks: AgentTasks | null;
+	readonly #guard: TeamGuard;
+	readonly #team: TeamView;
 	#queue: Promise<void> = Promise.resolve();
 
 	constructor(deps: IpcSocketServerDeps) {
 		this.#deps = deps;
+		const { ptyManager } = deps;
+		this.#guard = new TeamGuard({
+			isRunning: (nodeId) => ptyManager?.isRunning(nodeId) ?? false,
+			isWorking: (nodeId) => {
+				const state = ptyManager?.listActivity().find((item) => item.nodeId === nodeId)?.state;
+				return state === "working" || state === "waiting";
+			},
+			onChange: () => this.#team.touch(),
+		});
+		this.#tasks = deps.ptyManager
+			? new AgentTasks({
+					pty: deps.ptyManager,
+					hasDraft: deps.hasDraft,
+					turnFiles: deps.turnFiles,
+					onFinish: (task) => this.#guard.taskEnded(task.id, task.targetId),
+					onReserve: ({ id, targetId, targetName, workspaceId }, { root, paths }) =>
+						this.#guard.reserve(id, { id: targetId, name: targetName, workspaceId, root }, paths),
+					onChange: () => this.#team.touch(),
+					...(deps.tasksFile ? { file: new AgentTasksFile(deps.tasksFile) } : {}),
+				})
+			: null;
+		this.#team = new TeamView(this.#tasks, this.#guard, (snapshot) => deps.onTeamChanged?.(snapshot));
 		this.#floorOps = {
 			create: deps.floorOps?.create ?? createFloorWorktree,
 			land: deps.floorOps?.land ?? landFloorWorktree,
@@ -76,6 +110,33 @@ export class IpcSocketServer {
 
 	get socketPath(): string {
 		return this.#deps.socketPath;
+	}
+
+	/** O terminal fez ou recebeu um pedido ainda em aberto. */
+	isEngaged(nodeId: string): boolean {
+		return this.#tasks?.isEngaged(nodeId) ?? false;
+	}
+
+	/** Turnos que acabaram com o app fechado, em sessões persistentes. */
+	replayMissedTurns(missed: readonly MissedTurn[]): void {
+		this.#tasks?.replay(missed);
+	}
+
+	teamSnapshot(): TeamSnapshot {
+		return this.#team.snapshot();
+	}
+
+	/** Cancelamento pelo usuário, na Central. */
+	cancelTask(taskId: string): boolean {
+		return this.#tasks?.cancelByUser(taskId) ?? false;
+	}
+
+	/** Retomada pelo usuário; o motivo de uma recusa fica no próprio pedido. */
+	resumeTask(taskId: string): Promise<boolean> {
+		return resumeTask(this.#makeContext(), taskId).then(
+			() => true,
+			() => false,
+		);
 	}
 
 	async #commitMutation<T>(updater: (state: AppState) => T): Promise<T> {
@@ -121,12 +182,8 @@ export class IpcSocketServer {
 		const server = this.#server;
 		this.#server = null;
 
-		for (const entries of this.#pendingAsks.values()) {
-			for (const entry of entries) {
-				entry.abort.abort();
-			}
-		}
-		this.#pendingAsks.clear();
+		this.#tasks?.close();
+		this.#team.close();
 
 		for (const conn of this.#connections) {
 			conn.destroy();
@@ -203,13 +260,14 @@ export class IpcSocketServer {
 		const baseAction = action.includes(".") || action.includes(":") ? action.split(/[.:]/, 2)[0] ?? action : action;
 		const isLongRunning =
 			(baseAction === "ask" && !req.params?.noWait) ||
+			((baseAction === "task" || baseAction === "files") && subaction === "wait") ||
 			(baseAction === "portal" &&
 				Boolean(subaction && (PORTAL_BRIDGE_VERBS.has(subaction) || ANDROID_PORTAL_VERBS.has(subaction))));
 
 		// Requisições longas (ask síncrono e automação de portal) rodam fora da fila global
 		// para evitar deadlock quando o agente alvo chama orquestra list/note/say/ask.
-		if (baseAction === "hook") {
-			// O pedido vale enquanto o hook do agente estiver esperando por ele.
+		if (baseAction === "hook" || (isLongRunning && baseAction !== "portal")) {
+			// Vale enquanto houver alguém esperando: o hook do agente ou quem chamou `ask`.
 			const abort = new AbortController();
 			const onClose = () => abort.abort();
 			socket.once("close", onClose);
@@ -259,7 +317,8 @@ export class IpcSocketServer {
 		return {
 			deps: this.#deps,
 			floorOps: this.#floorOps,
-			pendingAsks: this.#pendingAsks,
+			tasks: this.#tasks,
+			guard: this.#guard,
 			commitMutation: (updater) => this.#commitMutation(updater),
 			allowedRoots: (state) => this.#allowedRoots(state),
 		};
@@ -323,7 +382,19 @@ export class IpcSocketServer {
 				case "list":
 					return await handleList(ctx, id, params, callerNodeId);
 				case "ask":
-					return await handleAsk(ctx, id, params, callerNodeId);
+					return await handleAsk(ctx, id, params, callerNodeId, signal);
+				case "delegate":
+					return await handleDelegate(ctx, id, params, callerNodeId);
+				case "task":
+					return await handleTask(ctx, id, subaction, params, callerNodeId, signal);
+				case "files":
+					return await handleFiles(ctx, id, subaction, params, callerNodeId, signal);
+				case "board":
+					return await handleBoard(ctx, id, subaction, params, callerNodeId);
+				case "restore":
+					return await handleRestore(ctx, id, subaction, params, callerNodeId);
+				case "reply":
+					return handleReply(ctx, id, params, callerNodeId);
 				case "check":
 					return await handleCheck(ctx, id, params, callerNodeId);
 				case "say":
