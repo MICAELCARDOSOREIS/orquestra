@@ -49,6 +49,7 @@ import { portEnv, TeamPorts } from "./team-ports.ts";
 import { registerTeamIpc } from "./team-view.ts";
 import { registerTextFiles } from "./text-files.ts";
 import { WorkspaceStore } from "./store.ts";
+import { statusEnv } from "./terminal-status.ts";
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -431,6 +432,7 @@ void app.whenReady().then(async () => {
 				}
 			},
 			onSessionId: ({ nodeId, workspaceId, sessionId }) => saveSession(workspaceId, nodeId, sessionId),
+			onBlocked: () => agentHub?.publish(),
 		},
 		undefined,
 		undefined,
@@ -582,7 +584,7 @@ void app.whenReady().then(async () => {
 				console.error("[agentes] instruções não gravadas:", err);
 			}
 		}
-		Object.assign(extraEnv, launch.env);
+		Object.assign(extraEnv, launch.env, statusEnv(baseCommand, { ...process.env, ...extraEnv }));
 		// O tmux do usuário também sobrevive ao app: o token precisa valer na próxima abertura.
 		if (remote?.kind === "tmux") Object.assign(extraEnv, persistent.env(req.nodeId));
 		if (waking) agentHub?.wake(req.nodeId);

@@ -34,6 +34,7 @@ Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP 
 
 - `orquestra status <working|waiting|done|idle>` — informa à Central de agentes o estado do próprio terminal.
 - O Claude Code informa sozinho, por hooks; na equipe, o Antigravity e o OpenCode também. Codex, e OpenCode fora da equipe, só se o usuário ativar a integração em Configurações → Agentes. Os demais usam estimativa pela saída, ou este comando.
+- O Antigravity avisa pelo próprio terminal que espera uma permissão ou resposta (`src/main/terminal-status.ts`): OSC 7501 ou, no tmux, OSC 9;4. Esse estado prevalece sobre os hooks até ele avisar outra coisa.
 - `orquestra hook <agente>` é de uso interno dos hooks. A aprovação de pedidos existe só na interface (`agents:decide`) e em aparelhos pareados (`src/main/mobile-access.ts`, ADR 0004); nunca a exponha no socket ou na CLI.
 
 ## Pedidos entre Agentes (`orquestra ask`)

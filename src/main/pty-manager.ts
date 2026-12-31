@@ -29,6 +29,7 @@ import {
 	resolveAgentState,
 	type TerminalMatch,
 } from "../shared/agent-activity.ts";
+import { TerminalStatusReader, usesProgress } from "./terminal-status.ts";
 import type { PersistentBackend } from "./persistent-sessions.ts";
 import { buildRemoteSpawnSpec, killTmuxSession, type RemoteExecutor } from "./remote-spaces.ts";
 
@@ -71,6 +72,9 @@ interface ManagedSession {
 	reported?: Pick<AgentActivity, "state" | "since">;
 	detectedSessionId?: string;
 	sessionScanTail: string;
+	readonly status: TerminalStatusReader;
+	/** O agente avisou pelo terminal que espera o usuário. Prevalece até ele mesmo avisar outra coisa. */
+	blocked: boolean;
 	dataDisposable?: { dispose(): void } | void;
 	exitDisposable?: { dispose(): void } | void;
 }
@@ -321,6 +325,8 @@ export interface PtyManagerCallbacks {
 	onData: (ev: PtyDataEvent) => void;
 	onStatus: (ev: PtyStatusEvent) => void;
 	onSessionId?: (ev: { nodeId: string; workspaceId: string; sessionId: string }) => void;
+	/** O agente passou a esperar o usuário, ou deixou de esperar. */
+	onBlocked?: (nodeId: string) => void;
 }
 
 export class PtyManager {
@@ -487,6 +493,8 @@ export class PtyManager {
 				lastActivityAt: 0,
 				lastUserEventAt: Date.now(),
 				sessionScanTail: "",
+				status: new TerminalStatusReader(persistent && usesProgress(req.command ?? "")),
+				blocked: false,
 			};
 			appendReplayChunk(session, history);
 			this.#sessions.set(req.nodeId, session);
@@ -511,6 +519,12 @@ export class PtyManager {
 						workspaceId: req.workspaceId,
 						sessionId: detected,
 					});
+				}
+
+				const blocked = session.status.read(data);
+				if (blocked !== null && blocked !== session.blocked) {
+					session.blocked = blocked;
+					this.#callbacks.onBlocked?.(req.nodeId);
 				}
 
 				this.#callbacks.onData({ nodeId: req.nodeId, data });
@@ -588,7 +602,9 @@ export class PtyManager {
 
 	listActivity(now = Date.now()): AgentActivity[] {
 		return [...this.#sessions.values()].map((session) => {
-			const { state, source } = resolveAgentState(session.signal, session.lastActivityAt, now);
+			const { state, source } = session.blocked
+				? ({ state: "waiting", source: "hook" } as const)
+				: resolveAgentState(session.signal, session.lastActivityAt, now);
 			if (session.reported?.state !== state) session.reported = { state, since: now };
 			return {
 				nodeId: session.nodeId,
@@ -796,7 +812,7 @@ export class PtyManager {
 	hasOngoingWork(nodeId: string, quietWindowMs = 15_000): boolean {
 		const session = this.#sessions.get(nodeId);
 		if (!session) return false;
-		if (session.remote) return true;
+		if (session.remote || session.blocked) return true;
 		if (session.signal) {
 			const { state } = resolveAgentState(session.signal, session.lastActivityAt, Date.now());
 			if (state === "working" || state === "waiting") return true;
