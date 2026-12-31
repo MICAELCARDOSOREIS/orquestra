@@ -1,5 +1,4 @@
 export interface Viewport {
-	limits?: [number, number];
 	x: number;
 	y: number;
 	zoom: number;

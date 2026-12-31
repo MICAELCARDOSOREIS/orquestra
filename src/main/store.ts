@@ -120,14 +120,10 @@ export function createDefaultState(homeDir: string): AppState {
 function sanitizeViewport(raw: unknown): Viewport {
 	if (!raw || typeof raw !== "object") return { x: 160, y: 120, zoom: 1 };
 	const v = raw as Record<string, unknown>;
-	const limits: [number,number] | undefined = Array.isArray(v.limits) &&
-		Number.isFinite(v.limits[0]) && Number.isFinite(v.limits[1])
-		? [Math.max(.25,Math.min(1,v.limits[0])),Math.max(1,Math.min(2,v.limits[1]))] : undefined;
 	return {
-		...(limits ? {limits} : {}),
 		x: typeof v.x === "number" && Number.isFinite(v.x) ? v.x : 160,
 		y: typeof v.y === "number" && Number.isFinite(v.y) ? v.y : 120,
-		zoom: clampZoom(typeof v.zoom === "number" ? v.zoom : 1, limits),
+		zoom: clampZoom(typeof v.zoom === "number" ? v.zoom : 1),
 	};
 }
 

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { MAX_ZOOM } from "../src/shared/canvas-math.ts";
 import { createDefaultState, sanitizeState, WorkspaceStore } from "../src/main/store.ts";
 
 async function withTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
@@ -88,7 +89,7 @@ test("sanitizeState corrige valores inválidos de zoom, dimensões e activeWorks
 	};
 	const clean = sanitizeState(dirty, "/home/teste");
 	assert.equal(clean.activeWorkspaceId, clean.workspaces[0]!.id);
-	assert.equal(clean.workspaces[0]!.viewport.zoom, 1.25);
+	assert.equal(clean.workspaces[0]!.viewport.zoom, MAX_ZOOM);
 	const first = clean.workspaces[0]!.nodes[0]!;
 	assert.equal(first.width, 360);
 	assert.equal(first.height, 240);

@@ -29,18 +29,20 @@ test("as duas orientações de divisão preservam um intervalo e respeitam a câ
 		assert.ok(Math.abs(top.y*zoom+view.y-132)<1);
 	}
 });
-test("limites personalizados, tamanho da fonte e bloqueio sobrevivem à restauração",()=>{
+test("zoom livre, tamanho da fonte e bloqueio sobrevivem à restauração",()=>{
 	const state=createDefaultState("/home/teste");
 	const ws=state.workspaces[0]!;
-	ws.viewport={...view,limits:[.4,1.6]};
-	ws.viewport=zoomAtPoint(ws.viewport,2,{x:100,y:100});
-	assert.equal(ws.viewport.zoom,1.6);
+	ws.viewport=zoomAtPoint(view,.12,{x:100,y:100});
+	assert.equal(ws.viewport.zoom,.12);
+	const camera={...ws.viewport};
+	// Limites gravados por versões antigas deixam de valer.
+	Object.assign(ws.viewport,{limits:[.7,1.25]});
 	const first=ws.nodes[0]!;
 	if(first.kind!=="terminal") throw new Error("Terminal inicial ausente");
 	first.terminalFont=21;
 	first.positionLocked=true;
 	const clean=sanitizeState(state,"/home/teste").workspaces[0]!;
-	assert.deepEqual(clean.viewport,ws.viewport);
+	assert.deepEqual(clean.viewport,camera);
 	const saved=clean.nodes[0]!;
 	assert.ok(saved.kind==="terminal" && saved.positionLocked && saved.terminalFont===21);
 });

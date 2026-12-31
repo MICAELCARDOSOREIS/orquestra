@@ -37,7 +37,6 @@ interface CanvasNodeLayerProps {
 	assisted: boolean;
 	prefs: Preferences;
 	pointerDown: MutableRefObject<boolean>;
-	moved: MutableRefObject<boolean>;
 	movingTerminal: MutableRefObject<boolean>;
 	edgeRef: MutableRefObject<Edge | null>;
 	dragEnd: MutableRefObject<(() => void) | null>;
@@ -53,7 +52,6 @@ interface CanvasNodeLayerProps {
 	renameCounter: Record<string, number>;
 	fitNoteCounter: Record<string, number>;
 	restartCounter: Record<string, number>;
-	onSetGuide: (guide: { x?: number; y?: number }) => void;
 	onFinishSplit: (node: TerminalNode, side: Edge) => boolean;
 	onUpdateNode: (nodeId: string, patch: Partial<CanvasNode>) => void;
 	onChangeViewport: (viewport: Viewport) => void;
@@ -135,14 +133,13 @@ const NodeCard = memo(function NodeCard({
 	);
 	const updateSnapped = (patch: Partial<CanvasNode>) => {
 		const {
-			assisted, dragEnd, edgeRef, focused, groupDragRef, moved, movingTerminal, navigationCards,
-			onChangeViewport, onFinishSplit, onSetGuide, onUpdateNode, pointerDown,
+			assisted, dragEnd, edgeRef, focused, groupDragRef, movingTerminal, navigationCards,
+			onChangeViewport, onFinishSplit, onUpdateNode, pointerDown,
 			prefs, selectedMultiIds, stageSize, viewport, visibleNodes,
 		} = layer.current;
 		const isMoving = patch.x !== undefined || patch.y !== undefined;
 		const geometry = isMoving || patch.width !== undefined || patch.height !== undefined;
 		if (geometry && (focused || node.positionLocked || prefs.mode === "grid")) return;
-		if (geometry && pointerDown.current) moved.current = true;
 		if (isMoving && selectedMultiIds.length >= 2 && selectedMultiIds.includes(node.id)) {
 			if (!groupDragRef.current || groupDragRef.current.anchorId !== node.id) {
 				const origins = new Map<string, { x: number; y: number }>();
@@ -180,7 +177,6 @@ const NodeCard = memo(function NodeCard({
 			assisted && prefs.snap ? snapNodePatch(node.id, patch, visibleNodes) : patch;
 		if (assisted && isMoving && pointerDown.current) {
 			movingTerminal.current = node.kind === "terminal" && prefs.split;
-			if (prefs.guides) onSetGuide({ x: snapped.x, y: snapped.y });
 		}
 		onUpdateNode(node.id, snapped);
 		if (assisted && pointerDown.current && geometry) {
@@ -211,7 +207,7 @@ const NodeCard = memo(function NodeCard({
 
 	if (node.kind === "text") {
 		return (
-			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={hidden}>
+			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px`, "--lod-w": `${node.width}px` } as React.CSSProperties} hidden={hidden}>
 				<TextCard
 					node={node}
 					zoom={zoom}
@@ -226,7 +222,7 @@ const NodeCard = memo(function NodeCard({
 	}
 	if (node.kind === "note") {
 		return (
-			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={hidden}>
+			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px`, "--lod-w": `${node.width}px` } as React.CSSProperties} hidden={hidden}>
 				<NoteCard
 					fitSignal={fitSignal}
 					toolbar={toolbar}
@@ -261,7 +257,7 @@ const NodeCard = memo(function NodeCard({
 	}
 	if (node.kind === "portal") {
 		return (
-			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={hidden}>
+			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px`, "--lod-w": `${node.width}px` } as React.CSSProperties} hidden={hidden}>
 				<PortalCard
 					node={node}
 					zoom={zoom}
@@ -297,7 +293,7 @@ const NodeCard = memo(function NodeCard({
 	}
 	if (node.kind === "files") {
 		return (
-			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={hidden}>
+			<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px`, "--lod-w": `${node.width}px` } as React.CSSProperties} hidden={hidden}>
 				<FileTreeCard
 					node={node}
 					workspaceRootDir={activeDir}
@@ -313,7 +309,7 @@ const NodeCard = memo(function NodeCard({
 		);
 	}
 	return (
-		<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px` } as React.CSSProperties} hidden={hidden}>
+		<div data-node-id={node.id} data-lod-label={node.name} style={{ "--lod-x": `${node.x}px`, "--lod-y": `${node.y}px`, "--lod-w": `${node.width}px` } as React.CSSProperties} hidden={hidden}>
 			<TerminalCard
 				node={node}
 				workspaceId={workspaceId}

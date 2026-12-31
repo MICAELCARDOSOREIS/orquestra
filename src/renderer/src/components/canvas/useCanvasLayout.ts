@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
+	boundsOf,
 	CANVAS_BOTTOM,
 	CANVAS_TOP,
 	clearCardPosition,
@@ -10,6 +11,7 @@ import {
 	keepCardsInReach,
 	MIN_NODE_HEIGHT,
 	MIN_NODE_WIDTH,
+	stepZoom,
 	zoomAtPoint,
 } from "../../../../shared/canvas-math.ts";
 import {
@@ -42,7 +44,6 @@ interface UseCanvasLayoutParams {
 	selectedNodeId: string | null;
 	focused: string | null;
 	viewport: Viewport;
-	limits: [number, number];
 	onLayout: (changes: Layout) => void;
 	onUpdateNode: (nodeId: string, patch: Partial<CanvasNode>) => void;
 	onChangeViewport: (viewport: Viewport) => void;
@@ -68,7 +69,6 @@ export function useCanvasLayout({
 	selectedNodeId,
 	focused,
 	viewport,
-	limits,
 	onLayout,
 	onUpdateNode,
 	onChangeViewport,
@@ -82,12 +82,10 @@ export function useCanvasLayout({
 	onNotify,
 }: UseCanvasLayoutParams) {
 	const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
-	const [guide, setGuide] = useState<{ x?: number; y?: number }>({});
 	const [edge, setEdge] = useState<Edge | null>(null);
 
 	const edgeRef = useRef<Edge | null>(null);
 	const movingTerminal = useRef(false);
-	const moved = useRef(false);
 	const dragEnd = useRef<(() => void) | null>(null);
 	const pointerDown = useRef(false);
 	const centeredWorkspaceRef = useRef<string | null>(null);
@@ -96,7 +94,6 @@ export function useCanvasLayout({
 	useEffect(() => {
 		const begin = () => {
 			pointerDown.current = true;
-			moved.current = false;
 		};
 		const track = (e: PointerEvent) => {
 			if (!movingTerminal.current || !stageRef.current) return;
@@ -121,7 +118,6 @@ export function useCanvasLayout({
 			const resolve = dragEnd.current;
 			dragEnd.current = null;
 			resolve?.();
-			if (moved.current) setGuide({});
 			movingTerminal.current = false;
 			edgeRef.current = null;
 			setEdge(null);
@@ -323,10 +319,7 @@ export function useCanvasLayout({
 		const firstVisible = selectedNode ?? navigationCards[0];
 		if (focused || prefs.mode === "free") return;
 		if (
-			firstVisible &&
-			(keepCardsInReach(viewport, navigationCards, stageSize) !== viewport ||
-				viewport.zoom === limits[0] ||
-				viewport.zoom === limits[1])
+			firstVisible && keepCardsInReach(viewport, navigationCards, stageSize) !== viewport
 		) {
 			onChangeViewport(focusCard(firstVisible, stageSize, viewport.zoom));
 			return;
@@ -371,7 +364,7 @@ export function useCanvasLayout({
 
 	const zoomStep = (delta: number) => {
 		const anchor = { x: stageSize.width / 2, y: stageSize.height / 2 };
-		onChangeViewport(zoomAtPoint(viewport, viewport.zoom + delta, anchor));
+		onChangeViewport(zoomAtPoint(viewport, stepZoom(viewport.zoom, delta), anchor));
 	};
 
 	const centerCard = (node: CanvasNode) => {
@@ -389,17 +382,13 @@ export function useCanvasLayout({
 		onChangeViewport(focusCard(node, stageSize));
 	};
 
+	/** Mostra todos os cards, por mais longe que a câmera precise ir. */
 	const frameCards = () => {
-		const fitted = fitNodesInViewport(navigationCards, stageSize.width, stageSize.height);
-		const clipped = navigationCards.some(
-			(card) =>
-				card.x * fitted.zoom + fitted.x < 12 ||
-				card.y * fitted.zoom + fitted.y < CANVAS_TOP ||
-				(card.x + card.width) * fitted.zoom + fitted.x > stageSize.width - 12 ||
-				(card.y + card.height) * fitted.zoom + fitted.y > stageSize.height - CANVAS_BOTTOM,
+		onChangeViewport(
+			navigationCards.length
+				? focusCard(boundsOf(navigationCards), stageSize)
+				: fitNodesInViewport([], stageSize.width, stageSize.height),
 		);
-		const target = selectedNode ?? navigationCards[0];
-		onChangeViewport(clipped && target ? focusCard(target, stageSize) : fitted);
 	};
 
 	const separateCards = () => {
@@ -435,12 +424,9 @@ export function useCanvasLayout({
 
 	return {
 		stageSize,
-		guide,
-		setGuide,
 		edge,
 		edgeRef,
 		movingTerminal,
-		moved,
 		dragEnd,
 		pointerDown,
 		travel,
