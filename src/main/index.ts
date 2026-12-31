@@ -1012,7 +1012,12 @@ void app.whenReady().then(async () => {
 			assertAuthorizedSender(event);
 			if (typeof id !== "string" || !id.trim()) throw new Error("ID de nota inválido.");
 			const findNote = () => cachedState.workspaces.flatMap(ws => ws.nodes).find(n => n.id === id);
-			const note = findNote();
+			let note = findNote();
+			// A tela grava com atraso: uma nota recém-importada leva um instante para chegar aqui.
+			for (let i = 0; i < 50 && !(note?.kind === "note" && note.linkedFilePath); i++) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				note = findNote();
+			}
 			if (note?.kind !== "note" || !note.linkedFilePath) throw new Error("Aguarde o salvamento da nota vinculada.");
 			const source = note.linkedFilePath;
 			const choice = await dialog.showOpenDialog(mainWindow!, {
