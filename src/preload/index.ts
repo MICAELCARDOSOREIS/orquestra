@@ -18,6 +18,7 @@ const api: OrquestraApi = {
 	backups,
 	preferences: value => ipcRenderer.invoke("desktop:prefs", value),
 	desktopInfo: action => ipcRenderer.invoke("desktop:info", action),
+	appUpdate: action => ipcRenderer.invoke("desktop:update", action),
 	openEditor: (workspaceId, floorId, editor) => ipcRenderer.invoke("editor:open", workspaceId, floorId, editor),
 	loadState: () => ipcRenderer.invoke("state:load"),
 	saveState: (state: AppState) => ipcRenderer.invoke("state:save", state),
@@ -39,6 +40,10 @@ const api: OrquestraApi = {
 	writeLinkedNoteFile: (filePath: string, content: string) =>
 		ipcRenderer.invoke("fs:write-note", { filePath, content }),
 	gitDiff: (dirPath: string) => ipcRenderer.invoke("git:diff", dirPath),
+	readTextFile: (filePath) => ipcRenderer.invoke("files:read-text", filePath),
+	writeTextFile: (filePath, content, version) => ipcRenderer.invoke("files:write-text", filePath, content, version),
+	gitRun: (req) => ipcRenderer.invoke("git:run", req),
+	sendToAgent: (nodeId, text) => ipcRenderer.invoke("agent:send", nodeId, text),
 	floorCreate: (req) => ipcRenderer.invoke("floor:create", req),
 	floorLand: (req) => ipcRenderer.invoke("floor:land", req),
 	floorDelete: (req) => ipcRenderer.invoke("floor:delete", req),
@@ -91,11 +96,39 @@ const api: OrquestraApi = {
 	ptyResize: (nodeId: string, cols: number, rows: number) =>
 		ipcRenderer.send("pty:resize", { nodeId, cols, rows }),
 	ptyKill: (nodeId: string) => ipcRenderer.invoke("pty:kill", nodeId),
+	ptyStop: (nodeId: string) => ipcRenderer.invoke("pty:stop", nodeId),
 	ptyKillMany: (nodeIds: string[]) => ipcRenderer.invoke("pty:kill-many", nodeIds),
 	ptyUnloadWorkspace: (workspaceId: string) =>
 		ipcRenderer.invoke("pty:unload-workspace", workspaceId),
 	ptyListActive: () => ipcRenderer.invoke("pty:list-active"),
 	ptyListProcesses: (nodeId: string) => ipcRenderer.invoke("pty:list-processes", nodeId),
+	agentActivity: () => ipcRenderer.invoke("agents:activity"),
+	agentSeen: (nodeId) => ipcRenderer.send("agents:seen", nodeId),
+	agentFocus: (nodeId) => ipcRenderer.send("agents:focus", nodeId),
+	agentDecide: (requestId, decision) => ipcRenderer.invoke("agents:decide", requestId, decision),
+	agentReply: (nodeId, text) => ipcRenderer.invoke("agents:reply", nodeId, text),
+	mobileStatus: () => ipcRenderer.invoke("mobile:status"),
+	mobileSetEnabled: (enabled) => ipcRenderer.invoke("mobile:set-enabled", enabled),
+	mobilePair: () => ipcRenderer.invoke("mobile:pair"),
+	mobileRevoke: (id) => ipcRenderer.invoke("mobile:revoke", id),
+	agentUsage: () => ipcRenderer.invoke("agents:usage"),
+	agentHistory: () => ipcRenderer.invoke("agents:history"),
+	agentHistoryClear: () => ipcRenderer.invoke("agents:history-clear"),
+	agentHistoryDiff: (turnId, file) => ipcRenderer.invoke("agents:history-diff", turnId, file),
+	agentSleepAfter: (minutes) => ipcRenderer.send("agents:sleep-after", minutes),
+	agentIntegrations: () => ipcRenderer.invoke("agents:integrations"),
+	agentIntegrationSet: (id, enabled) => ipcRenderer.invoke("agents:integration-set", id, enabled),
+	onAgentActivity: (cb) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			payload: import("../shared/agent-activity.ts").AgentActivity[],
+		) => cb(payload);
+		ipcRenderer.on("agents:activity-changed", listener);
+		return () => {
+			ipcRenderer.removeListener("agents:activity-changed", listener);
+		};
+	},
+	searchTerminals: (query) => ipcRenderer.invoke("pty:search", query),
 	onPtyData: (cb: (ev: PtyDataEvent) => void) => {
 		const listener = (_event: Electron.IpcRendererEvent, payload: PtyDataEvent) => cb(payload);
 		ipcRenderer.on("pty:data", listener);

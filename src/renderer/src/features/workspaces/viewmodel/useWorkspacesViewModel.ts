@@ -10,6 +10,7 @@ import type {
 	Workspace,
 } from "../../../../../shared/types.ts";
 import { StateSyncCoordinator } from "../model/state-sync.ts";
+import { useWorkspaceHistory } from "./useWorkspaceHistory.ts";
 import type {
 	AddDrawingStrokeInput,
 	AppendChatMessageInput,
@@ -27,6 +28,10 @@ export interface WorkspacesViewModel {
 	error: string | null;
 	activeWorkspace: Workspace | null;
 	commitState: (updater: (prev: AppState) => AppState) => void;
+	canUndo: boolean;
+	canRedo: boolean;
+	/** Desfaz (ou refaz) a última edição do andar atual; `null` quando não há o que desfazer. */
+	travel: (redo: boolean) => AppState | null;
 
 	// Spaces
 	createSpace: (name?: string, color?: string, icon?: string) => void;
@@ -81,6 +86,7 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const syncRef = useRef<StateSyncCoordinator | null>(null);
+	const { trackLocal, trackOther, travel: travelHistory, canUndo, canRedo } = useWorkspaceHistory(state);
 
 	useEffect(() => {
 		let mounted = true;
@@ -92,7 +98,9 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 				setState((prev) => {
 					if (!prev) return prev;
 					if ((prev.revision ?? 0) >= revision) return prev;
-					return { ...prev, revision };
+					const next = { ...prev, revision };
+					trackOther(prev, next);
+					return next;
 				});
 			},
 			onError: (err) => {
@@ -106,7 +114,7 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 			.bootstrap()
 			.then(({ state: loaded, homeDir: home, activePtys: ptys }) => {
 				if (!mounted) return;
-				coordinator.syncRevision(loaded.revision);
+				coordinator.reset(loaded);
 				setState(loaded);
 				setHomeDir(home);
 				setActivePtys(ptys);
@@ -120,8 +128,12 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 
 		const offState = useCases.subscribeState((nextState) => {
 			if (!mounted) return;
-			const synced = coordinator.handleIncomingMainState(nextState);
-			setState(synced);
+			// Dentro do updater para que edições locais já enfileiradas sejam mescladas antes.
+			setState((prev) => {
+				const next = coordinator.handleIncomingMainState(nextState);
+				trackOther(prev, next);
+				return next;
+			});
 		});
 
 		const offStatus = useCases.subscribePtyStatus((ev) => {
@@ -137,14 +149,18 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 			});
 		});
 
+		const flush = () => coordinator.flush();
+		window.addEventListener("beforeunload", flush);
+
 		return () => {
 			mounted = false;
+			window.removeEventListener("beforeunload", flush);
 			coordinator.dispose();
 			syncRef.current = null;
 			offState();
 			offStatus();
 		};
-	}, [useCases]);
+	}, [useCases, trackOther]);
 
 	const scheduleSave = useCallback((nextState: AppState) => {
 		syncRef.current?.scheduleSave(nextState);
@@ -156,6 +172,7 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 				if (!prev) return prev;
 				try {
 					const next = updater(prev);
+					trackLocal(prev, next);
 					scheduleSave(next);
 					return next;
 				} catch (err) {
@@ -164,7 +181,23 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 				}
 			});
 		},
-		[scheduleSave],
+		[scheduleSave, trackLocal],
+	);
+
+	const travel = useCallback(
+		(redo: boolean): AppState | null => {
+			const apply = state ? travelHistory(state, redo) : null;
+			if (!state || !apply) return null;
+			setState((prev) => {
+				if (!prev) return prev;
+				const next = apply(prev);
+				trackOther(prev, next);
+				scheduleSave(next);
+				return next;
+			});
+			return apply(state);
+		},
+		[scheduleSave, state, trackOther, travelHistory],
 	);
 
 	const activeWorkspace = state
@@ -316,7 +349,7 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 				scheduleSave(next);
 				return band;
 			} catch (err) {
-				setError(err instanceof Error ? err.message : "Não foi possível criar banda.");
+				setError(err instanceof Error ? err.message : "Não foi possível criar o grupo.");
 				return null;
 			}
 		},
@@ -496,6 +529,9 @@ export function useWorkspacesViewModel(useCases: IWorkspaceUseCases): Workspaces
 		error,
 		activeWorkspace,
 		commitState,
+		canUndo,
+		canRedo,
+		travel,
 		createSpace,
 		editSpace,
 		deleteSpace,

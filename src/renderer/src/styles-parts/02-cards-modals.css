@@ -5,7 +5,7 @@
 	flex-direction: column;
 	background: var(--bg-card);
 	border-radius: var(--radius-md);
-	border: 1.5px solid #2b2b2b;
+	border: 1.5px solid var(--gray-28);
 	box-shadow: 0 18px 50px rgba(0, 0, 0, 0.52);
 	overflow: hidden;
 	transition: border-color 110ms ease;
@@ -17,7 +17,7 @@
 }
 
 .canvas-card.connect-target:hover {
-	border: 1.5px solid #60a5fa;
+	border: 1.5px solid var(--blue-71);
 }
 
 .card-header {
@@ -47,7 +47,7 @@
 
 .card-title {
 	font-weight: 500;
-	font-size: 12px;
+	font-size: var(--fs-sm);
 	color: var(--text-secondary);
 	white-space: nowrap;
 	overflow: hidden;
@@ -55,17 +55,17 @@
 }
 
 .inline-title-input {
-	background: #121212;
+	background: var(--gray-18);
 	border: 1px solid var(--accent);
-	border-radius: 4px;
+	border-radius: var(--r-xs);
 	padding: 2px 6px;
-	font-size: 12px;
+	font-size: var(--fs-sm);
 	color: var(--text-primary);
 	width: 170px;
 }
 
 .card-status-chip {
-	font-size: 10.5px;
+	font-size: var(--fs-xs);
 	padding: 1px 6px;
 	border-radius: var(--radius-pill);
 	background: rgba(255, 255, 255, 0.08);
@@ -79,7 +79,7 @@
 	width: 22px;
 	height: 22px;
 	border: none;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	background: transparent;
 	color: var(--text-secondary);
 }
@@ -95,7 +95,7 @@
 	flex: 1;
 	min-height: 0;
 	padding: 8px 10px 6px;
-	background: #0a0a0a;
+	background: var(--gray-15);
 }
 
 .terminal-xterm-host {
@@ -148,11 +148,11 @@
 	background: transparent;
 	border: none;
 	color: var(--text-primary);
-	font-size: 13.5px;
+	font-size: var(--fs-md);
 }
 
 .composer-input::placeholder {
-	color: #8a8a8a;
+	color: var(--gray-63);
 }
 
 .composer-send-btn {
@@ -163,13 +163,13 @@
 	height: 30px;
 	border: none;
 	border-radius: 50%;
-	background: #3b3b3b;
+	background: var(--gray-34);
 	color: var(--text-primary);
 }
 
 .composer-send-btn:not(:disabled) {
 	background: var(--accent);
-	color: #ffffff;
+	color: var(--white);
 }
 
 .composer-send-btn:disabled {
@@ -180,8 +180,8 @@
 .mentions-popover {
 	margin-bottom: 6px;
 	padding: 4px;
-	border-radius: 10px;
-	background: #242424;
+	border-radius: var(--r-lg);
+	background: var(--gray-26b);
 	border: 1px solid var(--border-strong);
 	box-shadow: var(--shadow-float);
 	display: flex;
@@ -191,16 +191,16 @@
 
 .mention-item {
 	border: none;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	padding: 4px 8px;
-	background: #2f2f2f;
+	background: var(--gray-30);
 	color: var(--text-primary);
-	font-size: 12px;
+	font-size: var(--fs-sm);
 }
 
 .mention-item:hover {
 	background: var(--accent);
-	color: #fff;
+	color: var(--white);
 }
 
 .terminal-footer {
@@ -209,9 +209,9 @@
 	justify-content: space-between;
 	height: 24px;
 	padding: 0 10px;
-	background: #181818;
+	background: var(--gray-20);
 	border-top: 1px solid var(--border-subtle);
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	color: var(--text-muted);
 	font-family: var(--font-mono);
 	user-select: none;
@@ -228,7 +228,7 @@
 
 /* Note Card */
 .note-card {
-	background: #1f1e19;
+	background: var(--gray-23);
 	border-color: rgba(250, 204, 21, 0.22);
 }
 
@@ -242,19 +242,19 @@
 	border: none;
 	resize: none;
 	background: transparent;
-	color: #f3f0e2;
+	color: var(--gray-97);
 	padding: 12px;
-	font-size: 13px;
+	font-size: var(--fs-md);
 	line-height: 1.5;
 }
 
 .note-textarea::placeholder {
-	color: #8c8671;
+	color: var(--yellow-62);
 }
 
 /* Portal Card */
 .portal-card {
-	background: #141414;
+	background: var(--gray-18);
 }
 
 .portal-header {
@@ -279,9 +279,9 @@
 	padding: 0 10px;
 	border-radius: var(--radius-pill);
 	border: 1px solid var(--border-subtle);
-	background: #121212;
+	background: var(--gray-18);
 	color: var(--text-primary);
-	font-size: 12px;
+	font-size: var(--fs-sm);
 	font-family: var(--font-mono);
 }
 
@@ -289,7 +289,7 @@
 	position: relative;
 	flex: 1;
 	min-height: 0;
-	background: #ffffff;
+	background: var(--white);
 }
 
 .portal-webview {
@@ -319,7 +319,7 @@
 	border-radius: var(--radius-sm);
 	background: rgba(30, 30, 30, 0.96);
 	border: 1px solid var(--border-strong);
-	font-size: 12px;
+	font-size: var(--fs-sm);
 }
 
 .terminal-banner.error {
@@ -349,25 +349,16 @@
 }
 
 /* Scrollbars discretas */
-.xterm-viewport::-webkit-scrollbar,
-.workspace-list::-webkit-scrollbar,
-.note-textarea::-webkit-scrollbar {
-	width: 6px;
-	height: 6px;
-}
-
-.xterm-viewport::-webkit-scrollbar-track,
-.workspace-list::-webkit-scrollbar-track,
-.note-textarea::-webkit-scrollbar-track {
-	background: transparent;
-}
-
-.xterm-viewport::-webkit-scrollbar-thumb,
-.workspace-list::-webkit-scrollbar-thumb,
-.note-textarea::-webkit-scrollbar-thumb {
-	background: rgba(255, 255, 255, 0.16);
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb {
+	background: var(--gray-51);
+	background-clip: padding-box;
+	border: 2px solid transparent;
 	border-radius: 999px;
 }
+::-webkit-scrollbar-thumb:hover { background-color: var(--gray-63); }
 
 /* Empty & Modals */
 .empty-canvas {
@@ -393,7 +384,7 @@
 
 .empty-canvas-card h2 {
 	margin: 0 0 6px;
-	font-size: 16px;
+	font-size: var(--fs-2xl);
 }
 
 .empty-canvas-card p {
@@ -418,20 +409,20 @@
 	padding: 0 12px;
 	border-radius: var(--radius-sm);
 	border: 1px solid var(--border-strong);
-	background: #282828;
+	background: var(--gray-28);
 	color: var(--text-primary);
-	font-size: 12.5px;
+	font-size: var(--fs-md);
 	font-weight: 500;
 }
 
 .btn:hover {
-	background: #333333;
+	background: var(--gray-33);
 }
 
 .btn.accent {
 	background: var(--accent);
 	border-color: var(--accent);
-	color: #ffffff;
+	color: var(--white);
 	font-weight: 600;
 }
 
@@ -456,7 +447,7 @@
 .modal-card {
 	width: 100%;
 	max-width: 440px;
-	background: #1f1f1f;
+	background: var(--gray-24);
 	border: 1px solid var(--border-strong);
 	border-radius: var(--radius-md);
 	padding: 20px;
@@ -465,7 +456,7 @@
 
 .modal-card h3 {
 	margin: 0 0 14px;
-	font-size: 15px;
+	font-size: var(--fs-xl);
 }
 
 .field {
@@ -476,7 +467,7 @@
 }
 
 .field label {
-	font-size: 12px;
+	font-size: var(--fs-sm);
 	color: var(--text-secondary);
 }
 
@@ -491,9 +482,9 @@
 	padding: 0 10px;
 	border-radius: var(--radius-sm);
 	border: 1px solid var(--border-strong);
-	background: #121212;
+	background: var(--gray-18);
 	color: var(--text-primary);
-	font-size: 13px;
+	font-size: var(--fs-md);
 }
 
 .modal-actions {
@@ -504,7 +495,7 @@
 }
 
 .field-error {
-	font-size: 12px;
+	font-size: var(--fs-sm);
 	color: var(--danger);
 }
 

@@ -2,13 +2,13 @@
 .sidebar.maestri-sidebar {
 	display: flex;
 	flex-direction: column;
-	background: var(--bg-sidebar, #1c1c1c);
+	background: var(--bg-sidebar, var(--gray-23));
 	border-right: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
 	min-width: 0;
 	height: 100%;
 	overflow: visible;
 	user-select: none;
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 /* Topo: Filtrar + botão (+) */
@@ -32,7 +32,7 @@
 .maestri-sidebar .search-box svg {
 	position: absolute;
 	left: 9px;
-	color: var(--text-muted, #737373);
+	color: var(--text-muted, var(--gray-55));
 	pointer-events: none;
 }
 
@@ -40,10 +40,10 @@
 	width: 100%;
 	height: 28px;
 	padding: 0 24px 0 28px;
-	border-radius: 7px;
+	border-radius: var(--r-md);
 	border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
-	background: var(--bg-pill, #232323);
-	color: var(--text-primary, #ececec);
+	background: var(--bg-pill, var(--gray-26));
+	color: var(--text-primary, var(--gray-97));
 	font-size:var(--ui-label);
 	transition: border-color 120ms ease, background 120ms ease;
 }
@@ -55,9 +55,9 @@
 	height: 18px;
 	padding: 0;
 	border: none;
-	border-radius: 4px;
+	border-radius: var(--r-xs);
 	background: transparent;
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -65,27 +65,27 @@
 
 .maestri-sidebar .search-clear-btn:hover {
 	background: rgba(255, 255, 255, 0.1);
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 .maestri-sidebar .search-input::placeholder {
-	color: var(--text-muted, #737373);
+	color: var(--text-muted, var(--gray-55));
 }
 
 .maestri-sidebar .search-input:hover {
-	background: var(--bg-pill-hover, #2a2a2a);
+	background: var(--bg-pill-hover, var(--gray-28));
 }
 
 .maestri-sidebar .search-input:focus-visible {
-	border-color: #90c7ff;
-	background: #252525;
+	border-color: var(--blue-81);
+	background: var(--gray-26b);
 	outline: none;
 }
 
 .maestri-sidebar .inline-title-input {
 	height: 22px;
 	padding: 1px 6px;
-	border-radius: 5px;
+	border-radius: var(--r-xs);
 	line-height: 1.25;
 }
 
@@ -93,10 +93,10 @@
 .maestri-sidebar .sidebar-footer .icon-btn {
 	width: 28px;
 	height: 28px;
-	border-radius: 7px;
+	border-radius: var(--r-md);
 	border: 1px solid transparent;
 	background: transparent;
-	color: var(--text-secondary, #a3a3a3);
+	color: var(--text-secondary, var(--gray-71));
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -108,8 +108,8 @@
 .maestri-sidebar .sidebar-footer .icon-btn:hover,
 .maestri-sidebar .sidebar-top .icon-btn.active,
 .maestri-sidebar .sidebar-footer .icon-btn.active {
-	background: var(--bg-pill-hover, #2e2e2e);
-	color: var(--text-primary, #ececec);
+	background: var(--bg-pill-hover, var(--gray-30));
+	color: var(--text-primary, var(--gray-97));
 }
 
 /* Lista principal */
@@ -126,16 +126,16 @@
 
 .maestri-sidebar .sidebar-section-label {
 	padding: 10px 8px 4px;
-	font-size:13px;
+	font-size:var(--fs-md);
 	font-weight: 600;
 	letter-spacing: 0.06em;
 	text-transform: uppercase;
-	color: var(--text-muted, #737373);
+	color: var(--text-muted, var(--gray-55));
 }
 
 .maestri-sidebar .sidebar-empty {
 	padding: 12px 8px;
-	color: var(--text-muted, #737373);
+	color: var(--text-muted, var(--gray-55));
 	font-size:var(--ui-label);
 }
 
@@ -147,23 +147,23 @@
 	gap: 8px;
 	min-height: 30px;
 	padding: 5px 7px 5px 8px;
-	border-radius: 7px;
+	border-radius: var(--r-md);
 	border: 1px solid transparent;
 	background: transparent;
-	color: var(--text-secondary, #a3a3a3);
+	color: var(--text-secondary, var(--gray-71));
 	cursor: pointer;
 	transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 
 .maestri-sidebar .workspace-item:hover {
 	background: rgba(255, 255, 255, 0.05);
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 .maestri-sidebar .workspace-item.active {
 	background: rgba(255, 255, 255, 0.09);
 	border-color: rgba(255, 255, 255, 0.06);
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 .maestri-sidebar .workspace-item.is-dragging {
@@ -171,23 +171,23 @@
 }
 
 .maestri-sidebar .workspace-item.is-drag-over {
-	border-top-color: var(--accent, #3b82f6);
-	box-shadow: inset 0 2px 0 var(--accent, #3b82f6);
+	border-top-color: var(--accent, var(--blue-62));
+	box-shadow: inset 0 2px 0 var(--accent, var(--blue-62));
 }
 
 .maestri-sidebar .workspace-item:focus-visible {
-	outline: 2px solid var(--accent, #3b82f6);
+	outline: 2px solid var(--accent, var(--blue-62));
 	outline-offset: 1px;
 }
 
 .maestri-sidebar .workspace-folder-icon {
 	flex-shrink: 0;
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 	transition: color 110ms ease;
 }
 
 .maestri-sidebar .workspace-item.active .workspace-folder-icon {
-	color: var(--ws-folder-color, #e879a0);
+	color: var(--ws-folder-color, var(--pink-71));
 }
 
 .maestri-sidebar .workspace-meta {
@@ -209,15 +209,15 @@
 
 .maestri-sidebar .workspace-item.active .workspace-name {
 	font-weight: 600;
-	color: #f5f5f5;
+	color: var(--gray-97);
 }
 
 .maestri-sidebar .workspace-sublabel {
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	font-size:13px;
-	color: var(--text-muted, #737373);
+	font-size:var(--fs-md);
+	color: var(--text-muted, var(--gray-55));
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -231,7 +231,7 @@
 }
 
 .maestri-sidebar .workspace-pin-indicator {
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 	opacity: 0.78;
 	flex-shrink: 0;
 }
@@ -242,27 +242,27 @@
 	gap: 3px;
 	font-size:var(--ui-label);
 	font-variant-numeric: tabular-nums;
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 	padding: 1px 4px;
-	border-radius: 5px;
+	border-radius: var(--r-xs);
 }
 
 .maestri-sidebar .workspace-count.is-live {
-	color: #93c5fd;
+	color: var(--blue-81);
 	background: rgba(59, 130, 246, 0.14);
 }
 
 .maestri-sidebar .workspace-item.active .workspace-count {
-	color: var(--text-secondary, #b5b5b5);
+	color: var(--text-secondary, var(--gray-77));
 }
 
 .maestri-sidebar .workspace-more-btn {
 	width: 20px;
 	height: 20px;
-	border-radius: 5px;
+	border-radius: var(--r-xs);
 	border: none;
 	background: transparent;
-	color: var(--text-secondary, #a3a3a3);
+	color: var(--text-secondary, var(--gray-71));
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -282,7 +282,7 @@
 .maestri-sidebar .workspace-more-btn:hover,
 .maestri-sidebar .workspace-item.menu-open .workspace-more-btn {
 	background: rgba(255, 255, 255, 0.12);
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 /* Sub-andares (floors) */
@@ -301,10 +301,10 @@
 	gap: 6px;
 	width: 100%;
 	padding: 3px 8px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	border: none;
 	background: transparent;
-	color: var(--text-secondary, #a3a3a3);
+	color: var(--text-secondary, var(--gray-71));
 	font-size:var(--ui-label);
 	text-align: left;
 	transition: background 100ms ease, color 100ms ease;
@@ -312,12 +312,12 @@
 
 .maestri-sidebar .workspace-floor-btn:hover {
 	background: rgba(255, 255, 255, 0.05);
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 .maestri-sidebar .workspace-floor-btn.active {
 	background: rgba(59, 130, 246, 0.14);
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 .maestri-sidebar .workspace-floor-dot {
@@ -335,8 +335,8 @@
 }
 
 .maestri-sidebar .workspace-floor-status {
-	font-size:13px;
-	color: var(--text-muted, #737373);
+	font-size:var(--fs-md);
+	color: var(--text-muted, var(--gray-55));
 	max-width: 72px;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -354,23 +354,23 @@
 	gap: 5px;
 	width: 100%;
 	padding: 4px 8px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	border: none;
 	background: transparent;
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 	font-size:var(--ui-label);
 	font-weight: 500;
 	text-align: left;
 }
 
 .maestri-sidebar .sidebar-group-header:hover {
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 	background: rgba(255, 255, 255, 0.04);
 }
 
 .maestri-sidebar .sidebar-group-count {
 	margin-left: auto;
-	font-size:13px;
+	font-size:var(--fs-md);
 	font-variant-numeric: tabular-nums;
 	opacity: 0.75;
 }
@@ -412,10 +412,10 @@
 	gap: 5px;
 	height: 24px;
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	border: 1px solid transparent;
 	background: transparent;
-	color: var(--text-secondary, #a3a3a3);
+	color: var(--text-secondary, var(--gray-71));
 	font-size:var(--ui-label);
 	white-space: nowrap;
 	flex-shrink: 0;
@@ -424,13 +424,13 @@
 
 .maestri-sidebar .space-chip:hover {
 	background: rgba(255, 255, 255, 0.06);
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 .maestri-sidebar .space-chip.active {
 	background: rgba(255, 255, 255, 0.1);
 	border-color: var(--border-subtle, rgba(255, 255, 255, 0.08));
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 }
 
 .maestri-sidebar .space-dot {
@@ -441,27 +441,27 @@
 }
 
 .maestri-sidebar .space-kind-icon {
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 	flex-shrink: 0;
 }
 
 .maestri-sidebar .space-chip-count {
-	font-size:13px;
+	font-size:var(--fs-md);
 	font-variant-numeric: tabular-nums;
-	color: var(--text-muted, #737373);
+	color: var(--text-muted, var(--gray-55));
 	padding-left: 1px;
 }
 
 .maestri-sidebar .space-chip.active .space-chip-count {
-	color: var(--text-secondary, #a3a3a3);
+	color: var(--text-secondary, var(--gray-71));
 }
 
 .maestri-sidebar .space-remote-badge {
-	font-size:13px;
+	font-size:var(--fs-md);
 	padding: 0 4px;
-	border-radius: 4px;
+	border-radius: var(--r-xs);
 	background: rgba(56, 189, 248, 0.18);
-	color: #7dd3fc;
+	color: var(--blue-83);
 	text-transform: uppercase;
 	letter-spacing: 0.02em;
 }
@@ -469,9 +469,9 @@
 .maestri-sidebar .space-edit-popover {
 	margin: 4px 8px 6px;
 	padding: 8px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.13));
-	background: #222222;
+	background: var(--gray-26);
 	box-shadow: var(--shadow-float, 0 8px 26px rgba(0, 0, 0, 0.45));
 }
 
@@ -490,9 +490,9 @@
 	z-index: 1200;
 	min-width: 196px;
 	padding: 4px;
-	border-radius: 9px;
+	border-radius: var(--r-md);
 	border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.13));
-	background: #232323;
+	background: var(--gray-26);
 	box-shadow: var(--shadow-float, 0 10px 28px rgba(0, 0, 0, 0.55));
 	display: flex;
 	flex-direction: column;
@@ -501,9 +501,9 @@
 
 .ws-context-menu-header {
 	padding: 5px 8px 4px;
-	font-size:13px;
+	font-size:var(--fs-md);
 	font-weight: 600;
-	color: var(--text-muted, #8a8a8a);
+	color: var(--text-muted, var(--gray-63));
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -515,10 +515,10 @@
 	gap: 8px;
 	width: 100%;
 	padding: 6px 8px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	border: none;
 	background: transparent;
-	color: var(--text-primary, #ececec);
+	color: var(--text-primary, var(--gray-97));
 	font-size:var(--ui-label);
 	text-align: left;
 	transition: background 90ms ease, color 90ms ease;
@@ -535,13 +535,13 @@
 }
 
 .ws-context-menu-item.danger {
-	color: var(--danger, #f87171);
+	color: var(--danger, var(--red-71));
 }
 
 .ws-context-menu-item.danger:hover,
 .ws-context-menu-item.danger:focus-visible {
 	background: var(--danger-soft, rgba(248, 113, 113, 0.16));
-	color: #fca5a5;
+	color: var(--red-81);
 }
 
 .ws-context-menu-divider {
@@ -561,3 +561,8 @@
 		transition: none;
 	}
 }
+
+/* O menu da linha flutua no fim dela em vez de tirar espaço do nome o tempo todo. */
+.maestri-sidebar .workspace-item .workspace-more-btn { position: absolute; right: 6px; }
+.maestri-sidebar .workspace-item:not(:hover, :focus-within, .menu-open) .workspace-more-btn { opacity: 0; }
+.maestri-sidebar .workspace-item:is(:hover, :focus-within, .menu-open) .workspace-row-tail { padding-right: 29px; }

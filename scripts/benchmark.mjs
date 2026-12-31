@@ -502,7 +502,7 @@ async function main() {
 			playwrightInfo = await tryLoadPlaywright(opts.playwrightPath);
 		}
 
-		const electronArgs = [".", "--ozone-platform-hint=auto", `--user-data-dir=${tmpUserData}`];
+		const electronArgs = [".", `--user-data-dir=${tmpUserData}`];
 		const childEnv = { ...process.env, HOME: tmpHome, XDG_CONFIG_HOME: path.join(tmpHome, ".config") };
 
 		if (playwrightInfo.available) {

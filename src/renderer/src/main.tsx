@@ -2,6 +2,7 @@ import "@xterm/xterm/css/xterm.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import "./tokens.css";
 import "./styles.css";
 import "./workspace.css";
 import "./dialogs.css";

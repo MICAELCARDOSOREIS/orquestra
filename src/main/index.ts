@@ -18,18 +18,30 @@ import type {
 	PortalCommandResponse,
 	PortalNode,
 	PtyStartRequest,
+	PtyStartResponse,
 	TerminalNode,
 } from "../shared/types.ts";
 import { androidKey, androidScreenshot, listAndroidDevices } from "./android-portal.ts";
 import { listInstalledLinuxApps } from "./linux-app-desktop.ts";
 import { LinuxAppPortalManager } from "./linux-app-portal.ts";
+import { usageDirOf, withClaudeHooks, writeClaudeHookSettings } from "./agent-hooks.ts";
+import { isSafeSessionId, resumeCommand } from "./agent-resume.ts";
+import { readAgentUsage } from "./agent-usage.ts";
+import { AgentHub } from "./agent-hub.ts";
+import { AgentIntegrations } from "./agent-integrations.ts";
 import { registerMemoryHandlers } from "./memory-monitor.ts";
 import { assertInsideAllowedRoots, gitDiff, listDir, readFileSnippet } from "./fs-git.ts";
-import { createFloorWorktree, deleteFloorWorktree, landFloorWorktree } from "./git-floors.ts";
+import { createMobileAccess } from "./mobile-access.ts";
+import { registerGitActions, toPastedPrompt } from "./git-actions.ts";
+import { registerFloorHandlers } from "./floor-ipc.ts";
+import { FloorScriptRunner } from "./floor-scripts.ts";
 import { IpcSocketServer } from "./ipc-socket.ts";
+import { dropBundlePaths, writeCliLauncher } from "./packaged-env.ts";
+import { PersistentSessions } from "./persistent-sessions.ts";
 import { PtyManager } from "./pty-manager.ts";
 import { testRemoteConnection } from "./remote-spaces.ts";
 import { RoutineScheduler } from "./routines.ts";
+import { registerTextFiles } from "./text-files.ts";
 import { WorkspaceStore } from "./store.ts";
 
 let mainWindow: BrowserWindow | null = null;
@@ -118,24 +130,6 @@ function sendNotification(title: string, body: string): void {
 	if (Notification.isSupported()) {
 		new Notification({ title, body }).show();
 	}
-}
-
-const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9._:-]{4,128}$/;
-
-function buildResumeCommand(
-	preset: string,
-	command: string,
-	lastSessionId?: string,
-): string {
-	if (!lastSessionId || !SAFE_SESSION_ID_RE.test(lastSessionId)) return command;
-	const p = (preset || "").toLowerCase();
-	if (p.includes("claude") && command && !command.includes("--resume")) {
-		return `${command} --resume ${lastSessionId}`;
-	}
-	if (p.includes("codex") && command && !command.includes("resume")) {
-		return `${command} resume ${lastSessionId}`;
-	}
-	return command;
 }
 
 function getAllowedRoots(state: AppState): string[] {
@@ -260,7 +254,7 @@ void app.whenReady().then(async () => {
 
 	app.on("login", (event, wc, _details, authInfo, callback) => {
 		if (!authInfo.isProxy) return;
-		const partition = partitionBySession.get(wc.session);
+		const partition = wc ? partitionBySession.get(wc.session) : undefined;
 		const creds = partition ? proxyAuthMap.get(partition) : undefined;
 		if (!creds || !partition) return;
 		event.preventDefault();
@@ -322,6 +316,7 @@ void app.whenReady().then(async () => {
 	};
 
 	let saveQueue: Promise<unknown> = Promise.resolve();
+	flushSaves = () => saveQueue;
 	const getState = (): AppState => structuredClone(cachedState);
 	const saveAndBroadcast = (nextState: AppState, broadcast = true): Promise<AppState> => {
 		const task = saveQueue.then(async () => {
@@ -362,11 +357,27 @@ void app.whenReady().then(async () => {
 	};
 
 	void applyPortalProxies(cachedState);
+	const floorScripts = new FloorScriptRunner(() => cachedState, mutateState);
 
 	const runtimeDir = process.env.XDG_RUNTIME_DIR || os.tmpdir();
 	const socketPath = path.join(runtimeDir, `orquestra-${process.pid}.sock`);
-	const cliDir = path.resolve(__dirname, "..", "bin");
-	const cliPath = path.join(cliDir, "orquestra-cli.mjs");
+	let cliPath = path.resolve(__dirname, "..", "bin", "orquestra-cli.mjs");
+	if (app.isPackaged) {
+		dropBundlePaths(process.env);
+		cliPath = writeCliLauncher(
+			path.join(app.getPath("userData"), "bin"),
+			process.execPath,
+			path.join(process.resourcesPath, "app.asar.unpacked", "bin", "orquestra-cli.mjs"),
+		);
+	}
+	const cliDir = path.dirname(cliPath);
+
+	let claudeHooksFile: string | null = null;
+	try {
+		claudeHooksFile = writeClaudeHookSettings(app.getPath("userData"));
+	} catch (err) {
+		console.error("[agentes] hooks indisponíveis; usando a estimativa pela saída:", err);
+	}
 
 	const buildCliEnv = (base: Record<string, string> = {}): Record<string, string> => {
 		const currentPath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
@@ -382,6 +393,18 @@ void app.whenReady().then(async () => {
 		};
 	};
 
+	let agentHub: AgentHub | null = null;
+	const resumedAt = new Map<string, number>();
+	const saveSession = (workspaceId: string, nodeId: string, sessionId: string | undefined): void => {
+		if (sessionId !== undefined && !isSafeSessionId(sessionId)) return;
+		void mutateState((draft) => {
+			const node = draft.workspaces
+				.find((w) => w.id === workspaceId)
+				?.nodes.find((n): n is TerminalNode => n.id === nodeId && n.kind === "terminal");
+			if (node && node.lastSessionId !== sessionId) node.lastSessionId = sessionId;
+		}, true);
+	};
+	const persistent = new PersistentSessions(app.getPath("userData"), runtimeDir);
 	const ptyManager = new PtyManager(
 		(file, args, options) => pty.spawn(file, args, options),
 		{
@@ -391,24 +414,67 @@ void app.whenReady().then(async () => {
 				}
 			},
 			onStatus: (ev) => {
+				if (ev.status !== "running") agentHub?.terminalClosed(ev.nodeId);
+				// Retomada que falha ao abrir (conversa apagada): o próximo início será do zero.
+				const resumed = resumedAt.get(ev.nodeId);
+				if (ev.status === "exited" && ev.exitCode && resumed && Date.now() - resumed < 20_000) {
+					saveSession(ev.workspaceId, ev.nodeId, undefined);
+				}
 				if (mainWindow && !mainWindow.isDestroyed()) {
 					mainWindow.webContents.send("pty:status", ev);
 				}
 			},
-			onSessionId: ({ nodeId, workspaceId, sessionId }) => {
-				if (!SAFE_SESSION_ID_RE.test(sessionId)) return;
-				void mutateState((draft) => {
-					const ws = draft.workspaces.find((w) => w.id === workspaceId);
-					const node = ws?.nodes.find(
-						(n): n is TerminalNode => n.id === nodeId && n.kind === "terminal",
-					);
-					if (node && node.lastSessionId !== sessionId) {
-						node.lastSessionId = sessionId;
-					}
-				}, true);
-			},
+			onSessionId: ({ nodeId, workspaceId, sessionId }) => saveSession(workspaceId, nodeId, sessionId),
 		},
+		undefined,
+		undefined,
+		undefined,
+		persistent,
 	);
+
+	const accountsDir = path.join(os.homedir(), ".orquestra", "accounts");
+	agentHub = new AgentHub({
+		pty: ptyManager,
+		historyFile: path.join(app.getPath("userData"), "agent-history.json"),
+		readUsage: () =>
+			readAgentUsage({
+				usageDir: usageDirOf(app.getPath("userData")),
+				codexDir: process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+				accountsDir,
+			}),
+		integrations: new AgentIntegrations(
+			() => [
+				process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+				...(fs.existsSync(accountsDir) ? fs.readdirSync(accountsDir) : [])
+					.map((name) => path.join(accountsDir, name, "codex"))
+					.filter((dir) => fs.existsSync(dir)),
+			],
+			path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "opencode"),
+		),
+		describeNode: (workspaceId, nodeId) => {
+			const ws = cachedState.workspaces.find((w) => w.id === workspaceId);
+			const node = ws?.nodes.find((n) => n.id === nodeId);
+			return {
+				name: node?.name ?? "Agente",
+				cwd: (node?.kind === "terminal" && node.cwd) || ws?.rootDir || "",
+				command:
+					node?.kind === "terminal" && !cachedState.spaces.find((s) => s.id === ws?.spaceId)?.remote
+						? (node.command ?? "")
+						: "",
+			};
+		},
+		saveSession,
+		send: (channel, payload) => {
+			if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+		},
+		notify: (kind, text) => system.notifyAgent(kind, text),
+	});
+	agentHub.registerIpc(ipcMain, isAuthorizedSender);
+	const mobileAccess = createMobileAccess(app.getPath("userData"), agentHub, () => cachedState);
+	mobileAccess.registerIpc(ipcMain, assertAuthorizedSender);
+	void mobileAccess.start();
+	setInterval(() => agentHub?.publish(), 1_000).unref();
+	setInterval(() => agentHub?.sleepIdle(), 30_000).unref();
 
 	// Gerenciador de portais de aplicativos Linux (labwc/wayvnc) com push de status ao renderer.
 	const linuxAppManager = new LinuxAppPortalManager({
@@ -419,7 +485,11 @@ void app.whenReady().then(async () => {
 		},
 	});
 
-	const startPtyWithRole = async (req: PtyStartRequest) => {
+	const startPtyWithRole = async (req: PtyStartRequest): Promise<PtyStartResponse> => {
+		const waking = agentHub?.isSleeping(req.nodeId) ?? false;
+		if (waking && !req.wake) {
+			return { ok: true, sleeping: true, replay: ptyManager.getReplay(req.nodeId) };
+		}
 		const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
 		const space = ws ? cachedState.spaces.find((s) => s.id === ws.spaceId) : undefined;
 		const node = ws?.nodes.find(
@@ -464,20 +534,26 @@ void app.whenReady().then(async () => {
 			}
 		}
 
-		const effectiveCommand = buildResumeCommand(
-			node?.preset ?? "",
-			req.command ?? node?.command ?? "",
-			system.restore ? node?.lastSessionId : undefined,
-		);
-		if (system.restore && node?.lastSessionId && SAFE_SESSION_ID_RE.test(node.lastSessionId)) {
-			extraEnv.ORQUESTRA_SESSION_ID = node.lastSessionId;
+		const baseCommand = req.command ?? node?.command ?? "";
+		const sessionId = waking || system.restore ? node?.lastSessionId : undefined;
+		const effectiveCommand = resumeCommand(baseCommand, sessionId) ?? baseCommand;
+		if (isSafeSessionId(sessionId)) {
+			extraEnv.ORQUESTRA_SESSION_ID = sessionId;
 		}
 
+		const remote = req.remote ?? space?.remote;
+		// O tmux do usuário também sobrevive ao app: o token precisa valer na próxima abertura.
+		if (remote?.kind === "tmux") Object.assign(extraEnv, persistent.env(req.nodeId));
+		if (waking) agentHub?.wake(req.nodeId);
+		if (effectiveCommand === baseCommand) resumedAt.delete(req.nodeId);
+		else if (!ptyManager.isRunning(req.nodeId)) resumedAt.set(req.nodeId, Date.now());
 		return ptyManager.start({
 			...req,
-			command: effectiveCommand,
+			command: remote ? effectiveCommand : withClaudeHooks(effectiveCommand, claudeHooksFile),
 			extraEnv,
-			...(req.remote ?? space?.remote ? { remote: req.remote ?? space?.remote } : {}),
+			// Uma sessão que ficou viva é reencontrada mesmo que a preferência tenha sido desligada.
+			persistent: !remote && (system.persist || persistent.list().has(req.nodeId)),
+			...(remote ? { remote } : {}),
 		});
 	};
 
@@ -499,6 +575,7 @@ void app.whenReady().then(async () => {
 				roleId: node.roleId,
 				cols: 120,
 				rows: 32,
+				wake: true,
 			});
 			if (res.ok && floor?.unloaded) {
 				await mutateState((draft) => {
@@ -726,6 +803,8 @@ void app.whenReady().then(async () => {
 		notify: sendNotification,
 		floorNotifyHandledByPreferences: () => system.notifiesFloors,
 		ensurePtyStarted,
+		onAgentSignal: (nodeId) => agentHub?.signalChanged(nodeId),
+		onAgentHook: async (...args) => (await agentHub?.handleHook(...args)) ?? null,
 		executePortalCommand,
 		syncRoleFiles,
 		setProxyAuth: (partition: string, username: string, password: string) => {
@@ -737,15 +816,18 @@ void app.whenReady().then(async () => {
 				if (key.startsWith(`${partition}|`)) proxyAuthAttempts.delete(key);
 			}
 		},
-		floorOps: {
-			create: createFloorWorktree,
-			land: landFloorWorktree,
-			delete: deleteFloorWorktree,
-		},
+		floorScripts,
 	});
 	await ipcServer.start().catch((err) => {
 		process.stderr.write(`orquestra: falha ao iniciar socket IPC: ${String(err)}\n`);
 	});
+	try {
+		persistent.linkSocket(socketPath);
+	} catch (err) {
+		console.error("[sessões] caminho estável do socket indisponível:", err);
+	}
+	// Reconecta já o que ficou aberto, para a Central mostrar o estado real sem esperar cada card.
+	for (const nodeId of persistent.list().keys()) void ensurePtyStarted(nodeId);
 
 	// ===== IPC Handlers =====
 	ipcMain.handle("editor:open", async (event, workspaceId: string, floorId: string, editor: string) => {
@@ -938,153 +1020,30 @@ void app.whenReady().then(async () => {
 		return gitDiff(dirPath, getAllowedRoots(cachedState));
 	});
 
-	ipcMain.handle(
-		"floor:create",
-		async (
-			ev,
-			req: {
-				workspaceId: string;
-				name: string;
-				branch?: string;
-				existingBranch?: boolean;
-				noGit?: boolean;
-				copyMode?: boolean;
-				dirPath?: string;
-			},
-		) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.name !== "string") {
-				return { ok: false, error: "Requisição de criação de floor inválida." };
-			}
-			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
-			if (!ws) return { ok: false, error: "Workspace não encontrado." };
-			return createFloorWorktree({
-				rootDir: ws.rootDir,
-				name: req.name,
-				branch: req.branch,
-				existingBranch: req.existingBranch,
-				noGit: req.noGit,
-				copyMode: req.copyMode,
-				dirPath: req.dirPath,
-			});
-		},
-	);
+	registerTextFiles(ipcMain, assertAuthorizedSender, () => getAllowedRoots(cachedState));
+	registerGitActions(ipcMain, assertAuthorizedSender, () => getAllowedRoots(cachedState), async (nodeId, text) => {
+		const node = cachedState.workspaces.flatMap((w) => w.nodes).find((n) => n.id === nodeId);
+		// Em um shell comum o texto viraria comando.
+		if (node?.kind !== "terminal" || node.preset === "shell" || !node.command.trim()) return false;
+		const wasRunning = ptyManager.isRunning(nodeId);
+		if (!(await ensurePtyStarted(nodeId))) return false;
+		for (let i = 0; !wasRunning && i < 40; i++) {
+			await new Promise((r) => setTimeout(r, 250));
+			if (i > 8 && !ptyManager.isBusy(nodeId)) break;
+		}
+		ptyManager.write(nodeId, `${toPastedPrompt(text)}\r`);
+		return true;
+	});
 
-	ipcMain.handle(
-		"floor:land",
-		async (
-			ev,
-			req: {
-				workspaceId: string;
-				floorId: string;
-				intoBranch?: string;
-				deleteBranch?: boolean;
-				keepFloor?: boolean;
-			},
-		) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") {
-				return { ok: false, error: "Requisição de land inválida." };
-			}
-			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
-			const floor = ws?.floors.find((f) => f.id === req.floorId);
-			if (!ws || !floor) return { ok: false, error: "Floor não encontrado." };
-			const res = await landFloorWorktree({
-				rootDir: ws.rootDir,
-				floor,
-				intoBranch: req.intoBranch,
-				deleteBranch: req.deleteBranch,
-				keepFloor: req.keepFloor,
-			});
-			if (res.ok && res.worktreeRemoved && !req.keepFloor) {
-				const floorNodeIds = ws.nodes
-					.filter((n) => n.floorId === floor.id && n.kind === "terminal")
-					.map((n) => n.id);
-				ptyManager.killMany(floorNodeIds);
-				const floorLinuxAppIds = ws.nodes
-					.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
-					.map((n) => n.id);
-				if (floorLinuxAppIds.length > 0) {
-					await linuxAppManager.stopMany(floorLinuxAppIds);
-				}
-			}
-			return res;
-		},
-	);
-
-	ipcMain.handle(
-		"floor:delete",
-		async (
-			ev,
-			req: {
-				workspaceId: string;
-				floorId: string;
-				keepBranch?: boolean;
-				keepFolder?: boolean;
-				force?: boolean;
-			},
-		) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") {
-				return { ok: false, error: "Requisição de exclusão de floor inválida." };
-			}
-			const ws = cachedState.workspaces.find((w) => w.id === req.workspaceId);
-			const floor = ws?.floors.find((f) => f.id === req.floorId);
-			if (!ws || !floor) return { ok: false, error: "Floor não encontrado." };
-			const floorNodeIds = ws.nodes
-				.filter((n) => n.floorId === floor.id && n.kind === "terminal")
-				.map((n) => n.id);
-			ptyManager.killMany(floorNodeIds);
-			const floorLinuxAppIds = ws.nodes
-				.filter((n) => n.floorId === floor.id && n.kind === "portal" && Boolean(n.linuxApp))
-				.map((n) => n.id);
-			if (floorLinuxAppIds.length > 0) {
-				await linuxAppManager.stopMany(floorLinuxAppIds);
-			}
-			return deleteFloorWorktree({
-				rootDir: ws.rootDir,
-				floor,
-				keepBranch: req.keepBranch,
-				keepFolder: req.keepFolder,
-				force: req.force,
-			});
-		},
-	);
-
-	ipcMain.handle(
-		"floor:unload",
-		async (ev, req: { workspaceId: string; floorId: string }) => {
-			assertAuthorizedSender(ev);
-			if (!req || typeof req.workspaceId !== "string" || typeof req.floorId !== "string") return 0;
-			let killed = 0;
-			let linuxAppIds: string[] = [];
-			await mutateState((draft) => {
-				const ws = draft.workspaces.find((w) => w.id === req.workspaceId);
-				const floor = ws?.floors.find((f) => f.id === req.floorId);
-				if (!ws || !floor) return;
-				const floorNodes = ws.nodes.filter(
-					(n) => (n.floorId ?? ws.floors[0]?.id) === floor.id,
-				);
-				const floorNodeIds = floorNodes
-					.filter((n) => n.kind === "terminal")
-					.map((n) => n.id);
-				linuxAppIds = floorNodes
-					.filter((n) => n.kind === "portal" && Boolean(n.linuxApp))
-					.map((n) => n.id);
-				for (const node of floorNodes) {
-					if (node.kind === "portal" && !node.unloaded) {
-						node.unloaded = true;
-					}
-				}
-				killed = ptyManager.killMany(floorNodeIds);
-				floor.unloaded = true;
-			}, true);
-			if (linuxAppIds.length > 0) {
-				killed += await linuxAppManager.stopMany(linuxAppIds);
-			}
-			return killed;
-		},
-	);
+	registerFloorHandlers({
+		ipcMain,
+		assertSender: assertAuthorizedSender,
+		getState: () => cachedState,
+		mutateState,
+		ptyManager,
+		linuxAppManager,
+		floorScripts,
+	});
 
 	ipcMain.handle("android:devices", (ev) => {
 		assertAuthorizedSender(ev);
@@ -1286,6 +1245,7 @@ void app.whenReady().then(async () => {
 	ipcMain.on("pty:write", (ev, payload: { nodeId?: string; data?: string }) => {
 		if (!isAuthorizedSender(ev)) return;
 		if (!payload || typeof payload.nodeId !== "string" || typeof payload.data !== "string") return;
+		agentHub?.userTyped(payload.nodeId, payload.data);
 		ptyManager.write(payload.nodeId, payload.data);
 	});
 	ipcMain.on("pty:resize", (ev, payload: { nodeId?: string; cols?: number; rows?: number }) => {
@@ -1303,7 +1263,12 @@ void app.whenReady().then(async () => {
 	ipcMain.handle("pty:kill", (ev, nodeId: string) => {
 		assertAuthorizedSender(ev);
 		if (typeof nodeId !== "string") return;
+		agentHub?.forget(nodeId);
 		ptyManager.kill(nodeId);
+	});
+	ipcMain.handle("pty:stop", (ev, nodeId: unknown) => {
+		assertAuthorizedSender(ev);
+		return typeof nodeId === "string" && ptyManager.stop(nodeId);
 	});
 	ipcMain.handle("pty:kill-many", (ev, nodeIds: string[]) => {
 		assertAuthorizedSender(ev);
@@ -1387,9 +1352,21 @@ void app.whenReady().then(async () => {
 		} catch {
 			// já removido
 		}
-		ptyManager.killAll();
+		agentHub?.history.flush();
+		ptyManager.killAll({ detach: system.persist });
 		linuxAppManager.stopAllSync();
 	});
+});
+
+// Preserva a última edição: só encerra depois de esvaziar a fila de gravação.
+let flushSaves: (() => Promise<unknown>) | null = null;
+app.on("will-quit", (event) => {
+	if (!flushSaves) return;
+	event.preventDefault();
+	const flush = flushSaves;
+	flushSaves = null;
+	// `app.exit`: a limpeza de `before-quit` já rodou e um segundo `app.quit` aqui não encerra o processo.
+	void Promise.race([flush(), new Promise((resolve) => setTimeout(resolve, 3000))]).finally(() => app.exit());
 });
 
 app.on("window-all-closed", () => {

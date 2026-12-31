@@ -1,3 +1,4 @@
+import { SavedPromptsProvider } from "./features/prompts/view/SavedPrompts.tsx";
 import { useCanvasPreferences } from "./components/CanvasControls.tsx";
 import { DEFAULT_TERMINAL_PRESETS } from "../../shared/types.ts";
 import { ArrowRight, AudioLines, Bot, Code2, Cpu, Sparkles, Terminal } from "lucide-react";
@@ -17,6 +18,12 @@ import {
 	getPortalChromeHeight,
 } from "../../shared/canvas-math.ts";
 import { getNotePrefKeys, removeNotePrefs } from "../../shared/preferences.ts";
+import { nextAttention } from "./features/agents/model/AgentActivityStore.ts";
+import {
+	currentAgentActivity,
+	useMarkAgentSeen,
+	useReportAgentFocus,
+} from "./features/agents/viewmodel/useAgentActivity.ts";
 import type {
 	CanvasNode,
 	ChatThreadColor,
@@ -114,6 +121,12 @@ export function App() {
 	const toastTimersRef = useRef<Map<string, number>>(new Map());
 	const historyRef = useRef<{ ids: string[]; index: number }>({ ids: [], index: -1 });
 	const navigatingHistoryRef = useRef(false);
+
+	/** Preferências de notas fechadas, devolvidas se a nota voltar pelo desfazer. */
+	const closedNotePrefs = useRef(new Map<string, Array<[string, string]>>());
+	const goToNextAgentRef = useRef<() => void>(() => {});
+	useMarkAgentSeen(selectedNodeId);
+	useReportAgentFocus(selectedNodeId);
 
 	const dismissToast = useCallback((id: string) => {
 		const timer = toastTimersRef.current.get(id);
@@ -287,6 +300,14 @@ export function App() {
 						e.stopPropagation();
 						e.stopImmediatePropagation();
 						setSidebarCollapsed((v) => !v);
+						return;
+					}
+					if (def.id === "nextAgent") {
+						if (hasModal) continue;
+						e.preventDefault();
+						e.stopPropagation();
+						e.stopImmediatePropagation();
+						goToNextAgentRef.current();
 						return;
 					}
 					if (
@@ -476,6 +497,50 @@ export function App() {
 		}));
 	};
 
+	/** Leva a câmera até um card de qualquer workspace, trocando de andar se preciso. */
+	const goToNode = (workspaceId: string, nodeId: string) => {
+		const ws = state.workspaces.find((w) => w.id === workspaceId);
+		const node = ws?.nodes.find((n) => n.id === nodeId);
+		if (!ws || !node) return;
+		const viewport = focusCard(node, getStageSize());
+		setSelectedNodeId(nodeId);
+		vm.commitState((prev) => ({
+			...prev,
+			activeSpaceId: ws.spaceId,
+			activeWorkspaceId: ws.id,
+			workspaces: prev.workspaces.map((w) =>
+				w.id === ws.id
+					? {
+							...w,
+							activeFloorId: node.floorId ?? w.activeFloorId,
+							viewport: { ...viewport, ...(w.viewport.limits ? { limits: w.viewport.limits } : {}) },
+						}
+					: w,
+			),
+		}));
+	};
+	const goToNextAgent = () => {
+		const next = nextAttention(currentAgentActivity(), selectedNodeId);
+		if (next) goToNode(next.workspaceId, next.nodeId);
+		else pushToast({ kind: "info", message: "Nenhum agente precisa de você agora." });
+	};
+	goToNextAgentRef.current = goToNextAgent;
+
+	const releaseInactive = async () => {
+		try {
+			const result = await window.orquestra.memoryReclaim({ unloadInactive: true });
+			const kept = result.keptBusyPtys
+				? ` ${plural(result.keptBusyPtys, "terminal com trabalho em andamento continua aberto", "terminais com trabalho em andamento continuam abertos")}.`
+				: "";
+			pushToast({
+				kind: "success",
+				message: `${plural(result.unloadedPtys, "terminal inativo descarregado", "terminais inativos descarregados")}.${kept}`,
+			});
+		} catch {
+			pushToast({ kind: "error", message: "Não foi possível liberar a RAM dos inativos." });
+		}
+	};
+
 	const handleAddNote = (
 		containerSize: { width: number; height: number },
 		page?: Partial<Pick<NoteNode, "x" | "y" | "width" | "height" | "stackName" | "accent">>,
@@ -583,8 +648,8 @@ export function App() {
 	const handleAddFileTree = (containerSize: { width: number; height: number }) => {
 		const pos = findFreePosition(
 			floorNodes,
-			560,
-			460,
+			820,
+			540,
 			activeWorkspace.viewport,
 			containerSize.width,
 			containerSize.height,
@@ -597,8 +662,8 @@ export function App() {
 			name: "Arquivos & Git",
 			x: pos.x,
 			y: pos.y,
-			width: 560,
-			height: 460,
+			width: 820,
+			height: 540,
 			zIndex: maxZ + 1,
 			accent: "#60a5fa",
 		};
@@ -629,6 +694,22 @@ export function App() {
 		}));
 	};
 
+	const travelHistory = (redo: boolean) => {
+		const next = vm.travel(redo);
+		if (!next) return;
+		const ws = next.workspaces.find((w) => w.id === activeWorkspace.id);
+		for (const node of ws?.nodes ?? []) {
+			if (activeWorkspace.nodes.some((n) => n.id === node.id)) continue;
+			for (const [key, saved] of closedNotePrefs.current.get(node.id) ?? []) {
+				try {
+					window.localStorage.setItem(key, saved);
+				} catch {
+					// Ignora falha de quota/acesso ao localStorage.
+				}
+			}
+		}
+	};
+
 	const handleCloseNode = (nodeId: string) => {
 		const target = activeWorkspace.nodes.find((n) => n.id === nodeId);
 		const removedEdges = activeWorkspace.edges.filter(
@@ -644,6 +725,7 @@ export function App() {
 					// Ignora falha de acesso ao localStorage.
 				}
 			}
+			closedNotePrefs.current.set(nodeId, savedNotePrefs);
 			removeNotePrefs(window.localStorage, [nodeId]);
 		}
 		if (target?.kind === "terminal") {
@@ -719,10 +801,13 @@ export function App() {
 		}));
 	};
 
-	const handleChangeViewport = (viewport: Viewport) => {
+	const resolveViewport = (viewport: Viewport): Viewport => {
 		const limits = viewport.limits ?? activeWorkspace.viewport.limits;
 		const next = limits ? {...viewport, limits, zoom:Math.max(limits[0], Math.min(limits[1], viewport.zoom))} : viewport;
-		const reachable = layout.prefs.mode === "free" ? next : keepCardsInReach(next, floorNodes, getStageSize());
+		return layout.prefs.mode === "free" ? next : keepCardsInReach(next, floorNodes, getStageSize());
+	};
+	const handleChangeViewport = (viewport: Viewport) => {
+		const reachable = resolveViewport(viewport);
 		updateActiveWorkspace((ws) => ({ ...ws, viewport: reachable }));
 	};
 
@@ -742,6 +827,10 @@ export function App() {
 	};
 
 	return (
+		<SavedPromptsProvider
+			prompts={state.savedPrompts}
+			onChange={(savedPrompts) => vm.commitState((prev) => ({ ...prev, savedPrompts }))}
+		>
 		<div style={{"--layout-scale":layout.prefs.scale/100,"--layout-accent":layout.prefs.color} as React.CSSProperties} className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
 			<a className="skip-link" href="#canvas-main">
 				Pular para o canvas
@@ -762,6 +851,8 @@ export function App() {
 				workspaces={state.workspaces}
 				activeWorkspaceId={activeWorkspace.id}
 				activePtys={vm.activePtys}
+				onGoToNode={goToNode}
+				onReleaseInactive={() => void releaseInactive()}
 				onSelectSpace={(spaceId) => {
 					vm.commitState((prev) => {
 						const firstInSpace = prev.workspaces.find((w) => w.spaceId === spaceId);
@@ -887,6 +978,10 @@ export function App() {
 				}}
 				onSelectNode={handleSelectNode}
 				onChangeViewport={handleChangeViewport}
+				resolveViewport={resolveViewport}
+				canUndo={vm.canUndo}
+				canRedo={vm.canRedo}
+				onTravel={travelHistory}
 				onAddTerminal={handleAddTerminal}
 				onAddNote={handleAddNote}
 				onAddPortal={handleAddPortal}
@@ -1000,6 +1095,8 @@ export function App() {
 						onToggleMinimap={() =>
 							setPrefToggleSignal((prev) => ({ key: "minimap", seq: (prev?.seq ?? 0) + 1 }))
 						}
+						onGoToNode={goToNode}
+						onNextAgent={goToNextAgent}
 						onOpenRoutines={() => setRoutinesOpen(true)}
 						onOpenPartituras={() => setPartiturasOpen(true)}
 						onOpenPresets={() => setPresetsOpen(true)}
@@ -1011,6 +1108,11 @@ export function App() {
 						open={floorsOpen}
 						workspace={activeWorkspace}
 						useCases={container.floorUseCases}
+						onRunCard={(nodeId) => {
+							setSelectedNodeId(nodeId);
+							setCreateFloor(false);
+							setFloorsOpen(false);
+						}}
 						startCreating={createFloor}
 						onClose={() => {
 							setCreateFloor(false);
@@ -1053,7 +1155,7 @@ export function App() {
 							}
 							const bandsSuffix =
 								addedBandsCount > 0
-									? ` e ${plural(addedBandsCount, "banda", "bandas")}`
+									? ` e ${plural(addedBandsCount, "grupo", "grupos")}`
 									: "";
 							pushToast({
 								kind: "success",
@@ -1144,6 +1246,7 @@ export function App() {
 				)}
 			</ModalDialog>
 		</div>
+		</SavedPromptsProvider>
 	);
 }
 

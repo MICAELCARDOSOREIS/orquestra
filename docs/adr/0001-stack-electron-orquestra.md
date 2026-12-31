@@ -23,4 +23,4 @@ Adotar **Electron + Node 24 + React 19 + TypeScript + Vite + xterm.js + `node-pt
 ## Consequências
 
 - **Positivas:** caminho direto para `<webview>`/CDP na Fatia 4, ecossistema único em TypeScript/Node 24, reconstrução simples do `node-pty` via `@electron/rebuild`.
-- **Trade-offs:** consumo base de RAM maior que Tauri; exige atenção a flags Wayland (`--ozone-platform-hint=auto`) no Niri e a `install-scripts` no `npm 12` ao instalar `electron` e `node-pty`.
+- **Trade-offs:** consumo base de RAM maior que Tauri; desde o Electron 38 o Wayland é detectado sozinho, sem flags; exige atenção a `install-scripts` no `npm 12` ao instalar `electron` e `node-pty`.

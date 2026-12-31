@@ -15,7 +15,6 @@ import {
 import {
 	arrangeColumns,
 	arrangeTwoByTwo,
-	snapshot,
 	splitBox,
 	tile,
 	type Edge,
@@ -47,6 +46,7 @@ interface UseCanvasLayoutParams {
 	onLayout: (changes: Layout) => void;
 	onUpdateNode: (nodeId: string, patch: Partial<CanvasNode>) => void;
 	onChangeViewport: (viewport: Viewport) => void;
+	onTravel: (redo: boolean) => void;
 	onSelectNode: (nodeId: string | null) => void;
 	onSetFocusId: (id: string | null) => void;
 	onSetControls: (open: boolean) => void;
@@ -72,6 +72,7 @@ export function useCanvasLayout({
 	onLayout,
 	onUpdateNode,
 	onChangeViewport,
+	onTravel,
 	onSelectNode,
 	onSetFocusId,
 	onSetControls,
@@ -86,7 +87,6 @@ export function useCanvasLayout({
 
 	const edgeRef = useRef<Edge | null>(null);
 	const movingTerminal = useRef(false);
-	const history = useRef<{ past: Layout[]; future: Layout[] }>({ past: [], future: [] });
 	const moved = useRef(false);
 	const dragEnd = useRef<(() => void) | null>(null);
 	const pointerDown = useRef(false);
@@ -139,24 +139,15 @@ export function useCanvasLayout({
 		};
 	}, [workspace.id, workspace.activeFloorId]);
 
-	const rememberMove = () => {
-		history.current.past = [...history.current.past.slice(-39), snapshot(visibleNodes)];
-		history.current.future = [];
-	};
-
 	const travel = (redo: boolean) => {
-		const { past, future } = history.current;
-		const target = (redo ? future : past).pop();
-		if (!target) return;
-		(redo ? past : future).push(snapshot(visibleNodes));
+		// No modo grade o próximo arranjo automático refaria o que acabou de ser desfeito.
 		if (prefs.mode === "grid") updatePrefs({ mode: "assist" });
-		onLayout(target);
+		onTravel(redo);
 	};
 
 	const applyGrid = () => {
 		const boxes = tile(navigationCards, stageSize, workspace.viewport, prefs.gridGap ?? 28);
 		if (!boxes.size) return;
-		rememberMove();
 		onLayout(boxes);
 	};
 
@@ -167,7 +158,6 @@ export function useCanvasLayout({
 				? arrangeColumns(navigationCards, stageSize, viewport, gap)
 				: arrangeTwoByTwo(navigationCards, stageSize, viewport, gap);
 		if (!boxes.size) return;
-		rememberMove();
 		onSetFocusId(null);
 		onLayout(boxes);
 		const arrangedCards = navigationCards.map((card) => {
@@ -181,8 +171,8 @@ export function useCanvasLayout({
 			kind: "info",
 			message:
 				mode === "columns"
-					? "Cartões alinhados em colunas."
-					: "Cartões organizados em grade 2×2.",
+					? "Cards alinhados em colunas."
+					: "Cards organizados em grade 2×2.",
 			action: { label: "Desfazer", onAction: () => travel(false) },
 		});
 	};
@@ -414,7 +404,6 @@ export function useCanvasLayout({
 
 	const separateCards = () => {
 		onCloseCanvasMenu();
-		rememberMove();
 		const placed: CanvasNode[] = navigationCards.filter((n) => n.positionLocked);
 		const movedCards: CanvasNode[] = [];
 		for (const card of navigationCards) {
@@ -430,8 +419,8 @@ export function useCanvasLayout({
 		onNotify?.({
 			kind: "info",
 			message: movedCards.length
-				? "Cartões separados sem alterar os tamanhos."
-				: "Os cartões já estão separados.",
+				? "Cards separados sem alterar os tamanhos."
+				: "Os cards já estão separados.",
 			action: movedCards.length
 				? {
 						label: "Desfazer",
@@ -451,11 +440,9 @@ export function useCanvasLayout({
 		edge,
 		edgeRef,
 		movingTerminal,
-		history,
 		moved,
 		dragEnd,
 		pointerDown,
-		rememberMove,
 		travel,
 		changeMode,
 		focus,

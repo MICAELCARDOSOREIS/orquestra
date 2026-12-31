@@ -16,7 +16,7 @@
 }
 
 .color-dot-btn.active {
-	border-color: #ffffff;
+	border-color: var(--white);
 	transform: scale(1.18);
 }
 
@@ -25,7 +25,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: 4px;
-	font-size: 10.5px;
+	font-size: var(--fs-xs);
 	color: var(--text-muted);
 	margin-top: 1px;
 }
@@ -41,10 +41,10 @@
 	width: 100%;
 	padding: 5px 8px;
 	border: none;
-	border-radius: 7px;
+	border-radius: var(--r-md);
 	background: transparent;
 	color: var(--text-secondary);
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
@@ -58,7 +58,7 @@
 
 .sidebar-group-count {
 	margin-left: auto;
-	font-size: 10.5px;
+	font-size: var(--fs-xs);
 	color: var(--text-muted);
 }
 
@@ -69,8 +69,8 @@
 .space-edit-popover {
 	margin: 4px 10px 8px;
 	padding: 8px;
-	border-radius: 10px;
-	background: #232323;
+	border-radius: var(--r-lg);
+	background: var(--gray-26);
 	border: 1px solid var(--border-strong);
 	display: flex;
 	flex-direction: column;
@@ -88,7 +88,7 @@
 .text-card {
 	position: absolute;
 	padding: 8px 12px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	border: 1.5px solid transparent;
 	background: transparent;
 	cursor: grab;
@@ -109,7 +109,7 @@
 	gap: 6px;
 	padding: 3px 8px;
 	border-radius: 999px;
-	background: #222222;
+	background: var(--gray-26);
 	border: 1px solid var(--border-strong);
 	box-shadow: var(--shadow-float);
 	white-space: nowrap;
@@ -149,30 +149,30 @@
 	flex: 1;
 	overflow: auto;
 	padding: 12px;
-	color: #f3f0e2;
-	font-size: 13px;
+	color: var(--gray-97);
+	font-size: var(--fs-md);
 	line-height: 1.55;
 }
 
 .md-empty {
-	color: #8c8671;
+	color: var(--yellow-62);
 	font-style: italic;
 }
 
 .md-h1 {
-	font-size: 17px;
+	font-size: var(--fs-2xl);
 	font-weight: 700;
 	margin: 6px 0;
 }
 
 .md-h2 {
-	font-size: 15px;
+	font-size: var(--fs-xl);
 	font-weight: 700;
 	margin: 5px 0;
 }
 
 .md-h3 {
-	font-size: 13.5px;
+	font-size: var(--fs-md);
 	font-weight: 600;
 	margin: 4px 0;
 }
@@ -210,19 +210,19 @@
 .md-code-block {
 	margin: 6px 0;
 	padding: 8px 10px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	background: rgba(0, 0, 0, 0.42);
 	font-family: var(--font-mono);
-	font-size: 12px;
+	font-size: var(--fs-sm);
 	overflow-x: auto;
 }
 
 .md-inline-code {
 	padding: 1px 5px;
-	border-radius: 4px;
+	border-radius: var(--r-xs);
 	background: rgba(255, 255, 255, 0.1);
 	font-family: var(--font-mono);
-	font-size: 12px;
+	font-size: var(--fs-sm);
 }
 
 /* Fichários / Stacks */
@@ -231,9 +231,9 @@
 	align-items: center;
 	gap: 6px;
 	padding: 4px 8px;
-	background: #1a1a1a;
+	background: var(--gray-22);
 	border-bottom: 1px solid var(--border-subtle);
-	font-size: 11px;
+	font-size: var(--fs-xs);
 }
 
 .fichario-name {
@@ -252,11 +252,11 @@
 
 .fichario-tab {
 	border: 1px solid transparent;
-	border-radius: 5px;
+	border-radius: var(--r-xs);
 	padding: 2px 7px;
 	background: rgba(255, 255, 255, 0.05);
 	color: var(--text-secondary);
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	white-space: nowrap;
 	cursor: pointer;
 }
@@ -270,7 +270,7 @@
 /* Bands (Esquadrões) */
 .band-container {
 	position: absolute;
-	border-radius: 16px;
+	border-radius: var(--r-2xl);
 	border: 2px dashed rgba(96, 165, 250, 0.55);
 	background: rgba(59, 130, 246, 0.05);
 	pointer-events: none;
@@ -285,9 +285,9 @@
 	gap: 7px;
 	padding: 3px 10px;
 	border-radius: 999px;
-	background: #1b1b1b;
+	background: var(--gray-22);
 	border: 1px solid rgba(255, 255, 255, 0.16);
-	font-size: 11.5px;
+	font-size: var(--fs-sm);
 	font-weight: 600;
 	color: var(--text-primary);
 	pointer-events: auto;
@@ -363,7 +363,7 @@
 	border: 1px solid rgba(255, 255, 255, 0.12);
 	background: transparent;
 	color: var(--text-muted);
-	font-size: 10.5px;
+	font-size: var(--fs-xs);
 	font-weight: 600;
 	cursor: pointer;
 }
@@ -371,7 +371,7 @@
 .maestro-badge-btn.active {
 	border-color: rgba(250, 204, 21, 0.55);
 	background: rgba(250, 204, 21, 0.16);
-	color: #fde047;
+	color: var(--yellow-91);
 }
 
 .role-pill-select {
@@ -380,9 +380,9 @@
 	padding: 0 7px;
 	border-radius: 999px;
 	border: 1px solid rgba(255, 255, 255, 0.14);
-	background: #141414;
+	background: var(--gray-18);
 	color: var(--text-secondary);
-	font-size: 11px;
+	font-size: var(--fs-xs);
 }
 
 /* Chat Mode & 7 Threads */
@@ -390,7 +390,7 @@
 	display: flex;
 	flex-direction: column;
 	height: 100%;
-	background: #101012;
+	background: var(--gray-18);
 }
 
 .chat-threads-bar {
@@ -399,7 +399,7 @@
 	gap: 6px;
 	padding: 6px 10px;
 	border-bottom: 1px solid var(--border-subtle);
-	background: #161619;
+	background: var(--gray-20);
 }
 
 .thread-pill-btn {
@@ -411,7 +411,7 @@
 	border: 1px solid transparent;
 	background: rgba(255, 255, 255, 0.04);
 	color: var(--text-secondary);
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	cursor: pointer;
 }
 
@@ -432,8 +432,8 @@
 .chat-bubble {
 	max-width: 88%;
 	padding: 9px 12px;
-	border-radius: 12px;
-	font-size: 13px;
+	border-radius: var(--r-xl);
+	font-size: var(--fs-md);
 	line-height: 1.5;
 	white-space: pre-wrap;
 	word-break: break-word;
@@ -443,14 +443,14 @@
 	align-self: flex-end;
 	background: rgba(59, 130, 246, 0.22);
 	border: 1px solid rgba(59, 130, 246, 0.42);
-	color: #f8fafc;
+	color: var(--white);
 }
 
 .chat-bubble.agent {
 	align-self: flex-start;
-	background: #1c1c20;
+	background: var(--gray-23);
 	border: 1px solid var(--border-subtle);
-	color: #e5e5e5;
+	color: var(--gray-92);
 }
 
 .chat-bubble.progress {
@@ -472,9 +472,9 @@
 	align-items: flex-start;
 	gap: 2px;
 	padding: 7px 10px;
-	border-radius: 8px;
+	border-radius: var(--r-md);
 	border: 1px solid var(--border-strong);
-	background: #141418;
+	background: var(--gray-19);
 	color: var(--text-primary);
 	text-align: left;
 	cursor: pointer;
@@ -485,7 +485,7 @@
 }
 
 .chat-question-option.selected {
-	border-color: #34d399;
+	border-color: var(--green-77);
 	background: rgba(52, 211, 153, 0.14);
 }
 
@@ -501,9 +501,9 @@
 	align-items: center;
 	gap: 4px;
 	padding: 2px 7px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	background: rgba(255, 255, 255, 0.08);
-	font-size: 11px;
+	font-size: var(--fs-xs);
 	font-family: var(--font-mono);
 }
 
@@ -512,7 +512,7 @@
 	height: auto;
 	min-height: 44px;
 	padding: 6px 8px 6px 10px;
-	border-radius: 18px;
+	border-radius: var(--r-2xl);
 	align-items: flex-end;
 }
 
@@ -524,7 +524,7 @@
 	background: transparent;
 	border: none;
 	color: var(--text-primary);
-	font-size: 13px;
+	font-size: var(--fs-md);
 	line-height: 1.4;
 	padding: 5px 0;
 	font-family: inherit;

@@ -10,11 +10,8 @@ import {
 	Minus,
 	Plus,
 	SlidersHorizontal,
-	X,
 } from "lucide-react";
 import {
-	DEFAULT_NODE_HEIGHT,
-	DEFAULT_NODE_WIDTH,
 	zoomAtPoint,
 } from "../../../../shared/canvas-math.ts";
 import type {
@@ -27,13 +24,16 @@ import type {
 } from "../../../../shared/types.ts";
 import { handleRovingKeyDown, plural } from "../../shared/ui-format.ts";
 import { FLOOR_STATUS_DOT, renderPresetIcon } from "./canvas-helpers.tsx";
-import type { MinimapBounds } from "./canvas-types.ts";
+import { CanvasMinimap } from "./CanvasMinimap.tsx";
+import type { LiveCamera } from "./useLiveCamera.ts";
 
 interface CanvasHudBottomProps {
 	bottomX: number;
 	bottomY: number;
 	showMinimap: boolean;
-	minimapBounds: MinimapBounds;
+	camera: LiveCamera;
+	zoomLabelRef: RefObject<HTMLButtonElement | null>;
+	visibleNodes: readonly CanvasNode[];
 	navigationCards: readonly CanvasNode[];
 	selectedNodeId: string | null;
 	overview: boolean;
@@ -50,7 +50,6 @@ interface CanvasHudBottomProps {
 	floorOptionsRef: RefObject<HTMLDivElement | null>;
 	floorTriggerRef: RefObject<HTMLButtonElement | null>;
 	onMoveBar: (event: ReactPointerEvent, top: boolean) => void;
-	onMinimapClick: (e: React.MouseEvent<HTMLDivElement>) => void;
 	onCloseMinimap: () => void;
 	onToggleMinimap: () => void;
 	onSelectNode: (nodeId: string | null) => void;
@@ -70,7 +69,9 @@ export function CanvasHudBottom({
 	bottomX,
 	bottomY,
 	showMinimap,
-	minimapBounds,
+	camera,
+	zoomLabelRef,
+	visibleNodes,
 	navigationCards,
 	selectedNodeId,
 	overview,
@@ -87,7 +88,6 @@ export function CanvasHudBottom({
 	floorOptionsRef,
 	floorTriggerRef,
 	onMoveBar,
-	onMinimapClick,
 	onCloseMinimap,
 	onToggleMinimap,
 	onSelectNode,
@@ -105,56 +105,17 @@ export function CanvasHudBottom({
 	return (
 		<div className="hud-bottom-right" style={{ translate: bottomX + "px " + bottomY + "px" }}>
 			{showMinimap && (
-				<div
-					className="minimap"
-					title="Clique para navegar pelo canvas"
-					onClick={onMinimapClick}
-				>
-					<button
-						type="button"
-						className="icon-btn map-close"
-						aria-label="Fechar minimapa"
-						onClick={(e) => {
-							e.stopPropagation();
-							onCloseMinimap();
-						}}
-					>
-						<X size={12} />
-					</button>
-					{navigationCards.map((n) => (
-						<button
-							type="button"
-							title={n.name}
-							aria-label={"Ir para " + n.name}
-							onClick={(e) => {
-								e.stopPropagation();
-								onSelectNode(n.id);
-								onCenterCard(n);
-							}}
-							key={n.id}
-							className={`minimap-node ${n.id === selectedNodeId ? "selected" : ""}`}
-							style={{
-								background:
-									n.kind === "note" ? "#f4d46f" : n.kind === "terminal" ? "#1285fb" : n.accent,
-								left: `${((n.x - minimapBounds.minX) / minimapBounds.width) * 100}%`,
-								top: `${((n.y - minimapBounds.minY) / minimapBounds.height) * 100}%`,
-								width: `${Math.max(3, ((n.width || DEFAULT_NODE_WIDTH) / minimapBounds.width) * 100)}%`,
-								height: `${Math.max(3, ((n.height || DEFAULT_NODE_HEIGHT) / minimapBounds.height) * 100)}%`,
-							}}
-						>
-							{n.name}
-						</button>
-					))}
-					<div
-						className="minimap-viewport"
-						style={{
-							left: `${((minimapBounds.viewLeft - minimapBounds.minX) / minimapBounds.width) * 100}%`,
-							top: `${((minimapBounds.viewTop - minimapBounds.minY) / minimapBounds.height) * 100}%`,
-							width: `${(minimapBounds.viewW / minimapBounds.width) * 100}%`,
-							height: `${(minimapBounds.viewH / minimapBounds.height) * 100}%`,
-						}}
-					/>
-				</div>
+				<CanvasMinimap
+					camera={camera}
+					stageSize={stageSize}
+					visibleNodes={visibleNodes}
+					navigationCards={navigationCards}
+					selectedNodeId={selectedNodeId}
+					onChangeViewport={onChangeViewport}
+					onClose={onCloseMinimap}
+					onSelectNode={onSelectNode}
+					onCenterCard={onCenterCard}
+				/>
 			)}
 
 			<div className="hud-bottom-row">
@@ -247,7 +208,7 @@ export function CanvasHudBottom({
 						type="button"
 						className={overview || floorsOpen ? "round-hud-btn active" : "round-hud-btn"}
 						title="Andares · Esc para voltar"
-						aria-label="Floors e Git Worktrees"
+						aria-label="Andares e Git Worktrees"
 						aria-expanded={overview}
 						onClick={onToggleOverview}
 					>
@@ -284,12 +245,12 @@ export function CanvasHudBottom({
 				</button>
 
 				{navigationCards.length > 0 && !overview && (
-					<div className="hud-pill card-navigator" aria-label="Navegar pelos cartões">
+					<div className="hud-pill card-navigator" aria-label="Navegar pelos cards">
 						<button
 							type="button"
 							className="icon-btn"
-							aria-label="Cartão anterior"
-							title="Cartão anterior"
+							aria-label="Card anterior"
+							title="Card anterior"
 							onClick={() => onVisitCard(-1)}
 						>
 							<ChevronLeft size={18} />
@@ -297,8 +258,8 @@ export function CanvasHudBottom({
 						<button
 							type="button"
 							className="card-location"
-							aria-label="Localizar cartão"
-							title="Localizar cartão"
+							aria-label="Localizar card"
+							title="Localizar card"
 							onClick={() => onVisitCard(cardIndex < 0 ? 1 : 0)}
 						>
 							{cardIndex < 0 ? <Maximize2 size={16} /> : cardIndex + 1} / {navigationCards.length}
@@ -306,8 +267,8 @@ export function CanvasHudBottom({
 						<button
 							type="button"
 							className="icon-btn"
-							aria-label="Próximo cartão"
-							title="Próximo cartão"
+							aria-label="Próximo card"
+							title="Próximo card"
 							onClick={() => onVisitCard(1)}
 						>
 							<ChevronRight size={18} />
@@ -326,6 +287,7 @@ export function CanvasHudBottom({
 						<Minus size={14} />
 					</button>
 					<button
+						ref={zoomLabelRef}
 						type="button"
 						className="zoom-label"
 						title="Restaurar zoom 100% (Ctrl+0)"
@@ -334,9 +296,7 @@ export function CanvasHudBottom({
 								zoomAtPoint(viewport, 1, { x: stageSize.width / 2, y: stageSize.height / 2 }),
 							)
 						}
-					>
-						{Math.round(viewport.zoom * 100)}%
-					</button>
+					/>
 					<button
 						type="button"
 						className="icon-btn"

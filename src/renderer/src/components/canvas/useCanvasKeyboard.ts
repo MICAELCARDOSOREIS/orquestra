@@ -52,8 +52,6 @@ interface UseCanvasKeyboardParams {
 	onRenameNode: (nodeId: string) => void;
 	onRequestCloseNode: (nodeId: string) => void;
 	onTravel: (redo: boolean) => void;
-	onDrawUndo: () => void;
-	onDrawRedo: () => void;
 	onChangeViewport: (viewport: Viewport) => void;
 	onFrameCards: () => void;
 	prefs: unknown;
@@ -78,8 +76,6 @@ export function useCanvasKeyboard(params: UseCanvasKeyboardParams) {
 		confirmCloseId,
 		confirmBatchDelete,
 		drawMode,
-		onDrawUndo,
-		onDrawRedo,
 		onSetDrawMode,
 		visibleNodes,
 		onChangeViewport,
@@ -231,7 +227,6 @@ export function useCanvasKeyboard(params: UseCanvasKeyboardParams) {
 				}
 			}
 			if (
-				!drawMode &&
 				!inInput &&
 				(e.ctrlKey || e.metaKey) &&
 				!e.altKey &&
@@ -240,19 +235,6 @@ export function useCanvasKeyboard(params: UseCanvasKeyboardParams) {
 				e.preventDefault();
 				params.onTravel(e.shiftKey || e.key.toLowerCase() === "y");
 				return;
-			}
-			if (drawMode && !inInput && (e.ctrlKey || e.metaKey) && !e.altKey) {
-				const k = e.key.toLowerCase();
-				if (k === "z" && !e.shiftKey) {
-					e.preventDefault();
-					onDrawUndo();
-					return;
-				}
-				if ((k === "z" && e.shiftKey) || k === "y") {
-					e.preventDefault();
-					onDrawRedo();
-					return;
-				}
 			}
 			if (
 				e.altKey &&
@@ -314,8 +296,6 @@ export function useCanvasKeyboard(params: UseCanvasKeyboardParams) {
 		confirmCloseId,
 		confirmBatchDelete,
 		drawMode,
-		onDrawUndo,
-		onDrawRedo,
 		onSetDrawMode,
 		visibleNodes,
 		onChangeViewport,

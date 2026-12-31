@@ -151,6 +151,7 @@ export const defaults = {
 	confirmExit: false,
 	tray: false,
 	restore: true,
+	persist: false,
 	updates: false,
 	flash: false,
 	badge: false,
@@ -183,14 +184,14 @@ export function changes(before: AppState, after: AppState) {
 					events.push({ key: "floors", body: floor.name + " precisa de atenção." });
 				}
 				if (floor.prNumber) {
-					events.push({ key: "pullRequests", body: "Mudança no floor do PR #" + floor.prNumber });
+					events.push({ key: "pullRequests", body: "Mudança no andar do PR #" + floor.prNumber });
 				}
 				continue;
 			}
 			if (old.statusState !== floor.statusState && ["blocked", "review"].includes(floor.statusState))
 				events.push({ key: "floors", body: floor.name + " precisa de atenção." });
 			if (floor.prNumber && (floor.prNumber !== old.prNumber || floor.statusState !== old.statusState))
-				events.push({ key: "pullRequests", body: "Mudança no floor do PR #" + floor.prNumber });
+				events.push({ key: "pullRequests", body: "Mudança no andar do PR #" + floor.prNumber });
 		}
 		for (const node of ws.nodes) {
 			if (node.kind !== "terminal" || !node.threads) continue;

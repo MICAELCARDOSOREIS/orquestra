@@ -41,7 +41,7 @@ async function waitForServer(url, timeoutMs = 15_000) {
 const url = "http://127.0.0.1:5178";
 await waitForServer(url);
 
-const electron = spawn(electronBin, [".", "--ozone-platform-hint=auto"], {
+const electron = spawn(electronBin, ["."], {
 	cwd: root,
 	stdio: "inherit",
 	env: { ...process.env, ORQUESTRA_DEV_URL: url },

@@ -44,6 +44,11 @@ export interface CanvasProps {
 	cliInfo?: { socketPath: string; cliPath: string } | null;
 	onSelectNode: (nodeId: string | null) => void;
 	onChangeViewport: (viewport: Viewport) => void;
+	canUndo: boolean;
+	canRedo: boolean;
+	onTravel: (redo: boolean) => void;
+	/** Aplica limites de zoom e mantém os cards alcançáveis, sem gravar. */
+	resolveViewport: (viewport: Viewport) => Viewport;
 	onAddTerminal: (
 		preset: TerminalPresetId,
 		container: { width: number; height: number },

@@ -2,6 +2,8 @@
  * Tipos compartilhados do servidor IPC sobre Unix Domain Socket.
  */
 
+import type { FloorScriptRunner } from "../floor-scripts.ts";
+import type { AgentKind } from "../../shared/agent-activity.ts";
 import type { AgentRole, AppState } from "../../shared/types.ts";
 import type { AndroidPortalOptions } from "../android-portal.ts";
 import type {
@@ -54,6 +56,7 @@ export interface IpcSocketServerDeps {
 		getOffset?: (nodeId: string) => number;
 		validateToken?: (nodeId: string, token?: string) => boolean;
 		getToken?: (nodeId: string) => string | undefined;
+		setAgentSignal?: PtyManager["setAgentSignal"];
 	};
 	ensurePtyStarted?: (nodeId: string) => Promise<boolean>;
 	executePortalCommand?: (
@@ -64,6 +67,15 @@ export interface IpcSocketServerDeps {
 	syncRoleFiles?: (workspaceRoot: string, role: AgentRole) => Promise<string>;
 	setProxyAuth?: (partition: string, username: string, password: string) => void;
 	clearProxyAuth?: (partition: string) => void;
+	/** Chamado após um agente informar o próprio estado. */
+	onAgentSignal?: (nodeId: string) => void;
+	/** Aviso de um hook; em pedidos de permissão só resolve com a decisão do usuário. */
+	onAgentHook?: (
+		nodeId: string,
+		agent: AgentKind,
+		event: Record<string, unknown>,
+		signal?: AbortSignal,
+	) => Promise<Record<string, unknown> | null>;
 	routineScheduler?: Pick<RoutineScheduler, "runNow">;
 	linuxAppManager?: Pick<
 		LinuxAppPortalManager,
@@ -88,6 +100,7 @@ export interface IpcSocketServerDeps {
 	notify?: (title: string, body: string) => void | Promise<void>;
 	floorNotifyHandledByPreferences?: () => boolean;
 	androidOptions?: AndroidPortalOptions;
+	floorScripts?: Pick<FloorScriptRunner, "afterCreate" | "teardown">;
 	floorOps?: {
 		create: typeof createFloorWorktree;
 		land: typeof landFloorWorktree;

@@ -143,7 +143,7 @@ export class PartituraUseCases implements IPartituraUseCases {
 		});
 		if (template.nodes.length === 0) {
 			throw new DomainError(
-				"Adicione ao menos um card no floor ativo antes de salvar uma partitura.",
+				"Adicione ao menos um card no andar ativo antes de salvar uma partitura.",
 				"EMPTY_WORKSPACE",
 			);
 		}
@@ -213,7 +213,7 @@ export class PartituraUseCases implements IPartituraUseCases {
 			});
 			if (template.nodes.length === 0) {
 				throw new DomainError(
-					"Adicione ao menos um card no floor ativo antes de atualizar a partitura.",
+					"Adicione ao menos um card no andar ativo antes de atualizar a partitura.",
 					"EMPTY_WORKSPACE",
 				);
 			}

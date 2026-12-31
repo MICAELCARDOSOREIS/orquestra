@@ -27,7 +27,7 @@ import {
 	cleanDesktopExec,
 	parseDesktopEntry,
 } from "../src/main/linux-app-desktop.ts";
-import { parseStatmRssBytes } from "../src/main/linux-app-metrics.ts";
+import { parsePssBytes, parseStatmRssBytes, readProcessMemoryBytes } from "../src/main/linux-app-metrics.ts";
 import { matchNiriWindow, parseNiriWindowsJson } from "../src/main/niri-ipc.ts";
 import {
 	compactMacroEvents,
@@ -679,4 +679,11 @@ test("linux-app-desktop limpa códigos %u/%F e filtra apps ocultos ou de termina
 		parseDesktopEntry("[Desktop Entry]\nType=Application\nName=CLI\nExec=htop\nTerminal=true\n", "t"),
 		null,
 	);
+});
+
+test("a memória usa PSS e trata processo encerrado", () => {
+	assert.equal(parsePssBytes("Rss:  2048 kB\nPss:  1024 kB\nPss_Anon: 1 kB\n"), 1024 * 1024);
+	assert.equal(parsePssBytes("Rss: 1 kB"), null);
+	assert.ok((readProcessMemoryBytes(process.pid) ?? 0) > 1024 * 1024);
+	assert.equal(readProcessMemoryBytes(2 ** 30), null);
 });

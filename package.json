@@ -1,43 +1,57 @@
 {
   "name": "orquestra",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Workspace espacial em canvas infinito para agentes de IA, terminais PTY reais, notas e portais.",
+  "license": "MIT",
   "main": "dist-electron/main.cjs",
   "scripts": {
+    "postinstall": "install-electron",
     "build:main": "node scripts/build-main.mjs",
     "build:renderer": "vite build",
     "build": "npm run build:main && npm run build:renderer",
-    "start": "electron . --ozone-platform-hint=auto",
+    "start": "electron .",
     "dev": "node scripts/dev.mjs",
-    "rebuild:pty": "electron-rebuild -f -w node-pty",
+    "rebuild:pty": "npm rebuild node-pty --foreground-scripts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.main.json --noEmit",
     "check:architecture": "node scripts/check-architecture.mjs",
     "test": "node --disable-warning=ExperimentalWarning --experimental-strip-types --test \"test/*.test.ts\" \"src/renderer/src/features/**/tests/*.test.ts\"",
     "smoke:e2e": "node scripts/smoke-e2e.mjs",
     "test:ui": "node scripts/test-ui.cjs",
-    "package:portable": "node scripts/package-portable.mjs",
-    "check": "npm run check:architecture && npm run typecheck && npm run test && npm run build"
+    "test:ui:todos": "node scripts/ui-todos.mjs",
+    "check": "npm run check:architecture && npm run typecheck && npm run test && npm run build",
+    "package": "npm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
-    "@novnc/novnc": "^1.7.0",
-    "@xterm/addon-fit": "^0.10.0",
-    "@xterm/xterm": "^5.5.0",
-    "lucide-react": "^0.511.0",
-    "node-pty": "^1.1.0",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "node-pty": "^1.1.0"
   },
   "devDependencies": {
-    "@electron/rebuild": "^4.2.1",
+    "@novnc/novnc": "^1.7.0",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.1",
-    "electron": "^35.2.0",
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-search": "^0.15.0",
+    "@xterm/addon-webgl": "^0.18.0",
+    "@xterm/xterm": "^5.5.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.25.4",
+    "lucide-react": "^0.511.0",
+    "mermaid": "^11.17.2",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
     "typescript": "^5.8.3",
+    "uqr": "^0.1.3",
     "vite": "^6.3.5"
-  }
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true,
+    "esbuild@0.25.12": true
+  },
+  "homepage": "https://github.com/MICAELCARDOSOREIS/orquestra",
+  "desktopName": "orquestra.desktop"
 }

@@ -1,3 +1,4 @@
+import { TerminalPrefsSettings } from "../terminal/TerminalPrefsSettings.tsx";
 import { lazy, Suspense, type RefObject } from "react";
 import {
 	Copy,
@@ -24,6 +25,16 @@ const Desktop = lazy(() => import("../Desktop.tsx").then((m) => ({ default: m.De
 const Shortcuts = lazy(() => import("../Shortcuts.tsx").then((m) => ({ default: m.Shortcuts })));
 const Storage = lazy(() => import("../Storage.tsx").then((m) => ({ default: m.Storage })));
 const Providers = lazy(() => import("../Providers.tsx").then((m) => ({ default: m.Providers })));
+const AgentIntegrationSettings = lazy(() =>
+	import("../../features/agents/view/AgentIntegrationSettings.tsx").then((m) => ({
+		default: m.AgentIntegrationSettings,
+	})),
+);
+const MobileAccessSettings = lazy(() =>
+	import("../../features/agents/view/MobileAccessSettings.tsx").then((m) => ({
+		default: m.MobileAccessSettings,
+	})),
+);
 const Agents = lazy(() => import("../Agents.tsx").then((m) => ({ default: m.Agents })));
 const Devices = lazy(() => import("../Devices.tsx").then((m) => ({ default: m.Devices })));
 const Backups = lazy(() => import("../Backups.tsx").then((m) => ({ default: m.Backups })));
@@ -331,6 +342,7 @@ export function CanvasSettingsDialog({
 									<input type="checkbox" checked={cursorBlink} onChange={onToggleCursorBlink} />{" "}
 									Cursor piscante
 								</label>
+								<TerminalPrefsSettings />
 							</>
 						)}
 						<Suspense
@@ -373,6 +385,8 @@ export function CanvasSettingsDialog({
 											))}
 										</ChoiceField>
 									</label>
+									<AgentIntegrationSettings />
+									<MobileAccessSettings />
 									<Agents
 										workspace={workspace}
 										onOpenPresets={() => {

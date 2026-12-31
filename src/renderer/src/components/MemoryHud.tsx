@@ -9,6 +9,9 @@ function formatMb(mb: number): string {
 	return `${Math.round(mb)} MiB`;
 }
 
+/** Abaixo disso é só o shell: encerrar não libera nada que se note. */
+const HEAVY_TERMINAL_MB = 40;
+
 interface MemoryHudProps {
 	onNotify?: (toast: Omit<ToastItem, "id">) => void;
 	onSnapshot?: (snapshot: MemorySnapshot) => void;
@@ -63,16 +66,17 @@ export function MemoryHud({ onNotify, onSnapshot }: MemoryHudProps) {
 			const res = await window.orquestra.memoryReclaim(options);
 			await refresh();
 			const parts: string[] = [];
-			if (res.unloadedPtys > 0) parts.push(`${res.unloadedPtys} PTY(s)`);
+			if (res.unloadedPtys > 0) parts.push(`${res.unloadedPtys} terminal(is)`);
 			if (res.stoppedLinuxApps > 0) parts.push(`${res.stoppedLinuxApps} app(s) Linux`);
 			if (res.unloadedPortals > 0) parts.push(`${res.unloadedPortals} portal(is)`);
 			if (res.clearedReplays > 0) parts.push(`${res.clearedReplays} replay(s)`);
 			if (res.clearedCaches > 0) parts.push(`${res.clearedCaches} cache(s)`);
+			const kept = res.keptBusyPtys > 0 ? ` ${res.keptBusyPtys} terminal(is) ocupado(s) mantido(s).` : "";
 			onNotify?.({
 				kind: "info",
-				message: parts.length
+				message: (parts.length
 					? `${label}: ${parts.join(", ")}${res.reclaimedMb > 0 ? ` (~${res.reclaimedMb} MiB liberados)` : ""}.`
-					: `${label}: nada pendente para liberar.`,
+					: `${label}: nada pendente para liberar.`) + kept,
 			});
 		} catch (err) {
 			onNotify?.({
@@ -95,6 +99,23 @@ export function MemoryHud({ onNotify, onSnapshot }: MemoryHudProps) {
 		}
 	};
 
+	const stopTerminal = async (nodeId: string, name: string) => {
+		setStoppingId(nodeId);
+		try {
+			// A lista pode ter alguns segundos: confere de novo antes de encerrar.
+			const current = await window.orquestra.memorySnapshot();
+			if (current.terminals.find((item) => item.nodeId === nodeId)?.busy) {
+				onNotify?.({ kind: "info", message: `"${name}" voltou a trabalhar e não foi encerrado.` });
+			} else {
+				await window.orquestra.ptyStop(nodeId);
+				onNotify?.({ kind: "info", message: `Terminal "${name}" encerrado.` });
+			}
+			await refresh();
+		} finally {
+			setStoppingId(null);
+		}
+	};
+
 	const chipLabel = snap ? formatMb(snap.totalMb) : "RAM";
 	const isLow = Boolean(snap?.lowMemory);
 
@@ -108,7 +129,7 @@ export function MemoryHud({ onNotify, onSnapshot }: MemoryHudProps) {
 				aria-label={isLow ? `Alerta de memória baixa: ${chipLabel} usados pelo Orquestra` : `Uso de memória: ${chipLabel}`}
 				title={
 					snap
-						? `Orquestra + apps: ${formatMb(snap.totalMb)} · Livre no sistema: ${formatMb(snap.systemAvailableMb)}`
+						? `Orquestra, apps e terminais: ${formatMb(snap.totalMb)} · Livre no sistema: ${formatMb(snap.systemAvailableMb)}`
 						: "Monitor de memória"
 				}
 				onClick={() => {
@@ -162,8 +183,8 @@ export function MemoryHud({ onNotify, onSnapshot }: MemoryHudProps) {
 							<dd>{snap ? `${formatMb(snap.linuxAppsMb)} · ${snap.linuxApps.length}` : "—"}</dd>
 						</div>
 						<div>
-							<dt>Terminais ativos</dt>
-							<dd>{snap ? `${snap.activePtys}` : "—"}</dd>
+							<dt>Terminais e agentes</dt>
+							<dd>{snap ? `${formatMb(snap.terminalsMb)} · ${snap.activePtys}` : "—"}</dd>
 						</div>
 						<div>
 							<dt>Portais web carregados</dt>
@@ -174,6 +195,39 @@ export function MemoryHud({ onNotify, onSnapshot }: MemoryHudProps) {
 							<dd>{snap ? `${snap.exitedReplays} (${snap.exitedReplayMb} MiB)` : "—"}</dd>
 						</div>
 					</dl>
+
+					{snap && snap.terminals.some((item) => item.memoryMb >= HEAVY_TERMINAL_MB) && (
+						<div className="memory-apps-list">
+							<span className="memory-subhead">Terminais que mais usam</span>
+							{snap.terminals
+								.filter((item) => item.memoryMb >= HEAVY_TERMINAL_MB)
+								.slice(0, 5)
+								.map((item) => (
+									<div key={item.nodeId} className="memory-app-row">
+										<div className="memory-app-info">
+											<strong>{item.name}</strong>
+											<small>
+												{formatMb(item.memoryMb)} · {item.pids} proc.
+											</small>
+										</div>
+										<button
+											type="button"
+											className="memory-stop-btn"
+											disabled={item.busy || stoppingId === item.nodeId || busy}
+											title={
+												item.busy
+													? "Em uso: encerre pelo próprio card"
+													: "Encerra o terminal; o card continua no canvas"
+											}
+											aria-label={`Encerrar ${item.name}`}
+											onClick={() => void stopTerminal(item.nodeId, item.name)}
+										>
+											<Square size={11} aria-hidden="true" /> Encerrar
+										</button>
+									</div>
+								))}
+						</div>
+					)}
 
 					{snap && snap.linuxApps.length > 0 && (
 						<div className="memory-apps-list">

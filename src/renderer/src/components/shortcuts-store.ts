@@ -2,6 +2,7 @@ export type ShortcutId =
 	| "settings"
 	| "palette"
 	| "sidebar"
+	| "nextAgent"
 	| "workspaceBack"
 	| "workspaceForward"
 	| "workspaceNext"
@@ -52,6 +53,14 @@ export const SHORTCUT_DEFINITIONS: readonly ShortcutDefinition[] = [
 		group: "Geral",
 		defaultCombo: "Ctrl+B",
 		allowInInput: true,
+	},
+	{
+		id: "nextAgent",
+		label: "Próximo agente que precisa de você",
+		group: "Navegação",
+		defaultCombo: "Ctrl+Shift+A",
+		allowInInput: true,
+		requireNoModal: true,
 	},
 	{
 		id: "workspaceBack",

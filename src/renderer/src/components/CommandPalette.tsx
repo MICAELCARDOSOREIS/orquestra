@@ -1,6 +1,7 @@
 import {
 	Accessibility,
 	BookOpen,
+	Bot,
 	Clock,
 	Folder,
 	FolderPlus,
@@ -22,16 +23,17 @@ import {
 	Type,
 } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import {
+	findLastMatchingLine,
+	foldText,
+	type TerminalMatch,
+} from "../../../shared/agent-activity.ts";
 import type { CanvasNode, TerminalPreset, Workspace } from "../../../shared/types.ts";
+import { searchTerminals } from "../features/agents/viewmodel/useAgentActivity.ts";
 import { plural } from "../shared/ui-format.ts";
 
-function normalizeSearch(text: string): string {
-	return text
-		.normalize("NFD")
-		.replace(/\p{M}/gu, "")
-		.toLowerCase()
-		.trim();
-}
+const MIN_CONTENT_QUERY = 3;
+const MAX_CONTENT_RESULTS = 20;
 
 export interface CommandPaletteAction {
 	id: string;
@@ -69,6 +71,8 @@ interface CommandPaletteProps {
 	onToggleReducedMotion?: () => void;
 	onToggleGrid?: () => void;
 	onToggleMinimap?: () => void;
+	onGoToNode: (workspaceId: string, nodeId: string) => void;
+	onNextAgent: () => void;
 	onOpenRoutines: () => void;
 	onOpenPartituras: () => void;
 	onOpenPresets: () => void;
@@ -100,6 +104,8 @@ export function CommandPalette({
 	onToggleReducedMotion,
 	onToggleGrid,
 	onToggleMinimap,
+	onGoToNode,
+	onNextAgent,
 	onOpenRoutines,
 	onOpenPartituras,
 	onOpenPresets,
@@ -213,6 +219,16 @@ export function CommandPalette({
 			},
 		);
 
+		list.push({
+			id: "agents:next",
+			category: "Agentes",
+			label: "Ir para o próximo agente que precisa de você",
+			detail: "Ctrl+Shift+A",
+			keywords: "central esperando terminou aprovacao",
+			icon: <Bot size={14} aria-hidden="true" />,
+			run: onNextAgent,
+		});
+
 		if (onOpenSettings) {
 			list.push({
 				id: "ui:settings",
@@ -278,7 +294,7 @@ export function CommandPalette({
 			list.push({
 				id: "modal:new-floor",
 				category: "Painéis",
-				label: "Criar Novo Floor (Git Worktree)",
+				label: "Criar Novo Andar (Git Worktree)",
 				keywords: "andar branch isolado",
 				icon: <Plus size={14} aria-hidden="true" />,
 				run: onNewFloor,
@@ -298,7 +314,7 @@ export function CommandPalette({
 			{
 				id: "modal:floors",
 				category: "Painéis",
-				label: "Abrir Painel de Floors (Git Worktree)",
+				label: "Abrir Painel de Andares (Git Worktree)",
 				keywords: "andares worktree land",
 				icon: <Layers size={14} aria-hidden="true" />,
 				run: onOpenFloors,
@@ -332,7 +348,7 @@ export function CommandPalette({
 		for (const node of visibleNodes) {
 			list.push({
 				id: `node:${node.id}`,
-				category: "Cards neste Floor",
+				category: "Cards neste Andar",
 				label: node.name,
 				detail: node.kind,
 				icon: <Terminal size={14} style={{ color: node.accent }} aria-hidden="true" />,
@@ -343,8 +359,8 @@ export function CommandPalette({
 		for (const floor of activeWorkspace.floors) {
 			list.push({
 				id: `floor:${floor.id}`,
-				category: "Floors",
-				label: `Ir para floor ${floor.name}`,
+				category: "Andares",
+				label: `Ir para andar ${floor.name}`,
 				detail: floor.branch || floor.statusState,
 				keywords: "andar",
 				icon: <GitBranch size={14} aria-hidden="true" />,
@@ -386,6 +402,7 @@ export function CommandPalette({
 		onToggleReducedMotion,
 		onToggleGrid,
 		onToggleMinimap,
+		onNextAgent,
 		onOpenRoutines,
 		onOpenPartituras,
 		onOpenPresets,
@@ -396,20 +413,71 @@ export function CommandPalette({
 
 	const MAX_PALETTE_RESULTS = 32;
 
+	const contentQuery = foldText(query).length >= MIN_CONTENT_QUERY ? query : "";
+	const [terminalMatches, setTerminalMatches] = useState<readonly TerminalMatch[]>([]);
+	useEffect(() => {
+		setTerminalMatches([]);
+		if (!open || !contentQuery) return;
+		let current = true;
+		const timer = window.setTimeout(() => {
+			void searchTerminals(contentQuery)
+				.then((matches) => {
+					if (current) setTerminalMatches(matches);
+				})
+				.catch(() => {});
+		}, 150);
+		return () => {
+			current = false;
+			window.clearTimeout(timer);
+		};
+	}, [open, contentQuery]);
+
+	const contentResults = useMemo<CommandPaletteAction[]>(() => {
+		if (!contentQuery) return [];
+		const results: CommandPaletteAction[] = [];
+		for (const ws of workspaces) {
+			for (const node of ws.nodes) {
+				const line =
+					node.kind === "note"
+						? findLastMatchingLine(node.content, contentQuery)
+						: node.kind === "terminal"
+							? terminalMatches.find((m) => m.nodeId === node.id)?.line
+							: null;
+				if (!line) continue;
+				results.push({
+					id: `content:${node.id}`,
+					category: "No conteúdo de notas e terminais",
+					label: line,
+					detail: ws.id === activeWorkspace.id ? node.name : `${node.name} · ${ws.name}`,
+					icon:
+						node.kind === "note" ? (
+							<StickyNote size={14} aria-hidden="true" />
+						) : (
+							<Terminal size={14} aria-hidden="true" />
+						),
+					run: () => onGoToNode(ws.id, node.id),
+				});
+				if (results.length >= MAX_CONTENT_RESULTS) return results;
+			}
+		}
+		return results;
+	}, [contentQuery, workspaces, activeWorkspace.id, terminalMatches, onGoToNode]);
+
 	const allFiltered = useMemo(() => {
-		const q = normalizeSearch(query);
+		const q = foldText(query);
 		if (!q) return actions;
-		return actions.filter(
+		const commands = actions.filter(
 			(a) =>
-				normalizeSearch(a.label).includes(q) ||
-				normalizeSearch(a.category).includes(q) ||
-				normalizeSearch(a.detail ?? "").includes(q) ||
-				normalizeSearch(a.keywords ?? "").includes(q),
+				foldText(a.label).includes(q) ||
+				foldText(a.category).includes(q) ||
+				foldText(a.detail ?? "").includes(q) ||
+				foldText(a.keywords ?? "").includes(q),
 		);
-	}, [actions, query]);
+		return [...commands.slice(0, MAX_PALETTE_RESULTS), ...contentResults];
+	}, [actions, query, contentResults]);
 
 	const filtered = useMemo(
-		() => allFiltered.slice(0, MAX_PALETTE_RESULTS),
+		() => allFiltered.slice(0, MAX_PALETTE_RESULTS + MAX_CONTENT_RESULTS),
 		[allFiltered],
 	);
 	const truncatedCount = Math.max(0, allFiltered.length - filtered.length);
@@ -485,7 +553,7 @@ export function CommandPalette({
 						aria-activedescendant={filtered[selectedIdx] ? "command-result-" + selectedIdx : undefined}
 						type="text"
 						className="command-palette-input"
-						placeholder="Digite um comando, agente, configuração, floor ou workspace…"
+						placeholder="Busque comandos, cards ou texto em notas e terminais…"
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 					/>
@@ -495,15 +563,15 @@ export function CommandPalette({
 				<div className="orq-sr-only" role="status" aria-live="polite" aria-atomic="true">
 					{query.trim()
 						? filtered.length === 0
-							? "Nenhum comando correspondente."
-							: `${plural(filtered.length, "comando encontrado", "comandos encontrados")}.`
+							? "Nada encontrado."
+							: `${plural(filtered.length, "resultado encontrado", "resultados encontrados")}.`
 						: ""}
 				</div>
 
 				<div className="command-palette-list" role="listbox" id="command-results" aria-label="Comandos">
 					{filtered.length === 0 ? (
 						<div className="command-palette-empty" role="status">
-							Nenhum comando correspondente.
+							Nada encontrado em comandos, notas ou terminais.
 						</div>
 					) : (
 						<>

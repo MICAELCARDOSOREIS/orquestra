@@ -34,7 +34,7 @@ export const SETTINGS_CATEGORIES = [
 	["Notificações", Bell, "avisos alertas"],
 	["Atalhos", Keyboard, "teclado comandos"],
 	["Terminal", TerminalIcon, "fonte cursor"],
-	["Agentes", Bot, "skills presets prompts contas"],
+	["Agentes", Bot, "skills presets prompts contas codex opencode integração central"],
 	["Ambientes", Boxes, "tmux docker podman"],
 	["Git", GitBranch, "github gitlab provedores"],
 	["Dispositivos", Network, "ssh rede"],

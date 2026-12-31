@@ -1,32 +1,27 @@
 import {
-	BarChart2,
 	Box,
 	Command,
 	Folder,
 	Pencil,
 	Plus,
-	PowerOff,
 	Server,
 	Terminal,
 } from "lucide-react";
 import type { RefObject } from "react";
 import type {
-	ActivePtyInfo,
 	RemoteSpaceKind,
 	Space,
 	Workspace,
 } from "../../../../shared/types.ts";
 import { handleRovingKeyDown, plural } from "../../shared/ui-format.ts";
-import { countLivePtys, countWorkspacesInSpace } from "./sidebar-helpers.ts";
+import { AgentHub } from "../../features/agents/view/AgentHub.tsx";
+import { countWorkspacesInSpace } from "./sidebar-helpers.ts";
 
 interface SidebarSpaceRailProps {
 	spaces: readonly Space[];
 	activeSpaceId: string;
 	activeSpace: Space | undefined;
 	workspaces: readonly Workspace[];
-	activeWorkspaceId: string;
-	activePtys: Readonly<Record<string, ActivePtyInfo>>;
-	totalLivePtys: number;
 	editingSpaceId: string | null;
 	hasSpaceEditor: boolean;
 	telemetryOpen: boolean;
@@ -38,7 +33,8 @@ interface SidebarSpaceRailProps {
 	onCommands: () => void;
 	onToggleTelemetry: () => void;
 	onCloseTelemetry: () => void;
-	onUnloadWorkspace: (workspaceId: string) => void;
+	onGoToNode: (workspaceId: string, nodeId: string) => void;
+	onReleaseInactive: () => void;
 	onToggleSpaceMenu: () => void;
 	onCloseSpaceMenu: () => void;
 	onCreateSpace: (remoteKind?: RemoteSpaceKind) => void;
@@ -50,9 +46,6 @@ export function SidebarSpaceRail({
 	activeSpaceId,
 	activeSpace,
 	workspaces,
-	activeWorkspaceId,
-	activePtys,
-	totalLivePtys,
 	editingSpaceId,
 	hasSpaceEditor,
 	telemetryOpen,
@@ -64,7 +57,8 @@ export function SidebarSpaceRail({
 	onCommands,
 	onToggleTelemetry,
 	onCloseTelemetry,
-	onUnloadWorkspace,
+	onGoToNode,
+	onReleaseInactive,
 	onToggleSpaceMenu,
 	onCloseSpaceMenu,
 	onCreateSpace,
@@ -151,47 +145,14 @@ export function SidebarSpaceRail({
 				>
 					<Command size={15} />
 				</button>
-				<div className="hud-menu-anchor sidebar-sessions-anchor">
-					<button
-						type="button"
-						className={`icon-btn sidebar-sessions-btn ${totalLivePtys > 0 ? "has-live" : ""} ${telemetryOpen ? "active" : ""}`}
-						title={`${plural(totalLivePtys, "PTY ativo", "PTYs ativos")} em memória`}
-						aria-label="Uso de recursos e terminais"
-						aria-expanded={telemetryOpen}
-						onClick={onToggleTelemetry}
-					>
-						<BarChart2 size={14} aria-hidden="true" />
-						<span>
-							{totalLivePtys} {totalLivePtys === 1 ? "sessão ativa" : "sessões ativas"}
-						</span>
-					</button>
-					{telemetryOpen && (
-						<div className="hud-submenu drop-up" role="dialog" aria-label="Status dos recursos">
-							<div className="hud-submenu-header">Sessões ativas</div>
-							<div className="hud-submenu-meta">
-								PTYs ativos: {totalLivePtys}
-								<br />
-								Workspaces: {workspaces.length} · Espaços: {spaces.length}
-							</div>
-							<div className="hud-submenu-divider" />
-							<button
-								type="button"
-								className="hud-submenu-item"
-								onClick={() => {
-									onCloseTelemetry();
-									for (const ws of workspaces) {
-										if (ws.id !== activeWorkspaceId && countLivePtys(activePtys, ws.id) > 0) {
-											onUnloadWorkspace(ws.id);
-										}
-									}
-								}}
-							>
-								<PowerOff size={13} />
-								<span>Descarregar inativos</span>
-							</button>
-						</div>
-					)}
-				</div>
+				<AgentHub
+					workspaces={workspaces}
+					open={telemetryOpen}
+					onToggle={onToggleTelemetry}
+					onClose={onCloseTelemetry}
+					onGoToNode={onGoToNode}
+					onReleaseInactive={onReleaseInactive}
+				/>
 
 				<div className="hud-menu-anchor">
 					<button

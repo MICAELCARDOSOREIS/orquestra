@@ -27,7 +27,18 @@ Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP 
 - `npm run build` — build completo (renderer Vite + main/preload esbuild)
 - `npm run dev` — inicia Electron em modo desenvolvimento
 - `npm run test:ui` — suíte Playwright E2E (Modo Foco, navegação, composer, Portal Linux e CLI `app`)
-- `npm run package:portable` — gera pacote `.tar.gz` portável em `release/`
+- `npm run package` — gera AppImage e `.deb` em `release/` (`electron-builder.yml`). O renderer e o main já saem empacotados: só módulos nativos vão em `dependencies`
+
+## Estado do Agente (`orquestra status`)
+
+- `orquestra status <working|waiting|done|idle>` — informa à Central de agentes o estado do próprio terminal.
+- O Claude Code informa sozinho, por hooks. Codex e OpenCode também, se o usuário ativar a integração em Configurações → Agentes. Os demais usam estimativa pela saída, ou este comando.
+- `orquestra hook <agente>` é de uso interno dos hooks. A aprovação de pedidos existe só na interface (`agents:decide`) e em aparelhos pareados (`src/main/mobile-access.ts`, ADR 0004); nunca a exponha no socket ou na CLI.
+
+## Vocabulário e Estilo
+
+- Na interface: **card**, **andar**, **campo de mensagem** e **grupo**. Na CLI e no código, `floor` e `band` continuam.
+- Cores, fontes e raios vêm de `src/renderer/src/tokens.css`; não use valores soltos no CSS.
 
 ## CLI para Agentes (`orquestra app`)
 

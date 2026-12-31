@@ -28,6 +28,8 @@ export interface CreateFloorWorktreeOptions {
 }
 
 export interface LandFloorWorktreeOptions {
+	/** Chamado quando a remoção já é certa, antes de a pasta sumir. */
+	beforeRemove?: () => Promise<void>;
 	rootDir: string;
 	floor: Floor;
 	intoBranch?: string;
@@ -38,6 +40,8 @@ export interface LandFloorWorktreeOptions {
 }
 
 export interface DeleteFloorWorktreeOptions {
+	/** Chamado quando a remoção já é certa, antes de a pasta sumir. */
+	beforeRemove?: () => Promise<void>;
 	rootDir: string;
 	floor: Floor;
 	keepBranch?: boolean;
@@ -191,7 +195,7 @@ export async function createFloorWorktree(
 	const name = opts.name.trim();
 	const slug = slugifyFloorName(name);
 	if (!name || !slug) {
-		return { ok: false, error: "Nome do floor inválido." };
+		return { ok: false, error: "Nome do andar inválido." };
 	}
 
 	const rootDir = path.resolve(opts.rootDir);
@@ -223,7 +227,7 @@ export async function createFloorWorktree(
 			return {
 				ok: true,
 				floor,
-				message: `Floor '${name}' conectado à pasta existente ${customDir}.`,
+				message: `Andar '${name}' conectado à pasta existente ${customDir}.`,
 			};
 		}
 	}
@@ -275,7 +279,7 @@ export async function createFloorWorktree(
 		return {
 			ok: true,
 			floor,
-			message: `Floor '${name}' criado em cópia isolada em ${dirPath}.`,
+			message: `Andar '${name}' criado em cópia isolada em ${dirPath}.`,
 		};
 	}
 
@@ -298,7 +302,7 @@ export async function createFloorWorktree(
 		return {
 			ok: true,
 			floor,
-			message: `Floor '${name}' criado como pasta local em ${dirPath}.`,
+			message: `Andar '${name}' criado como pasta local em ${dirPath}.`,
 		};
 	}
 
@@ -346,7 +350,7 @@ export async function createFloorWorktree(
 	return {
 		ok: true,
 		floor,
-		message: `Floor '${name}' criado no worktree '${branch}'.`,
+		message: `Andar '${name}' criado no worktree '${branch}'.`,
 	};
 }
 
@@ -355,27 +359,27 @@ export async function landFloorWorktree(
 ): Promise<FloorActionResult> {
 	const { floor } = opts;
 	if (isCallerBlockedOutsideGround(opts.callerFloorId, opts.groundFloorId)) {
-		return { ok: false, error: "Operação bloqueada: apenas agentes no Ground podem fazer land de floors." };
+		return { ok: false, error: "Operação bloqueada: apenas agentes no Ground podem fazer land de andares." };
 	}
 	if (floor.isGround) {
-		return { ok: false, error: "Não é possível fazer land do floor principal (Ground)." };
+		return { ok: false, error: "Não é possível fazer land do andar principal (Ground)." };
 	}
 
 	if (!floor.isWorktree || !floor.branch) {
 		const updated: Floor = {
 			...floor,
 			statusState: "done",
-			statusText: "Floor sem Git finalizado",
+			statusText: "Andar sem Git finalizado",
 		};
 		return {
 			ok: true,
 			floor: updated,
-			message: `Floor '${floor.name}' marcado como concluído (sem repositório Git).`,
+			message: `Andar '${floor.name}' marcado como concluído (sem repositório Git).`,
 		};
 	}
 
 	if (!isValidBranchName(floor.branch)) {
-		return { ok: false, error: `Branch do floor inválida: '${floor.branch}'.` };
+		return { ok: false, error: `Branch do andar inválida: '${floor.branch}'.` };
 	}
 
 	const rootDir = path.resolve(opts.rootDir);
@@ -388,7 +392,7 @@ export async function landFloorWorktree(
 	if (floorStatus.stdout.trim()) {
 		return {
 			ok: false,
-			error: "Existem alterações não commitadas no floor. Faça commit antes do land.",
+			error: "Existem alterações não commitadas no andar. Faça commit antes do land.",
 		};
 	}
 
@@ -435,6 +439,7 @@ export async function landFloorWorktree(
 
 	let worktreeRemoved = false;
 	if (!opts.keepFloor) {
+		await opts.beforeRemove?.();
 		const removeRes = await runGit(rootDir, ["worktree", "remove", floorDir]);
 		if (!removeRes.ok) {
 			await runGit(rootDir, ["worktree", "remove", "--force", floorDir]);
@@ -457,7 +462,7 @@ export async function landFloorWorktree(
 		ok: true,
 		floor: updated,
 		worktreeRemoved,
-		message: `Floor '${floor.name}' mesclado em '${targetBranch}'.`,
+		message: `Andar '${floor.name}' mesclado em '${targetBranch}'.`,
 	};
 }
 
@@ -466,16 +471,16 @@ export async function deleteFloorWorktree(
 ): Promise<FloorActionResult> {
 	const { floor } = opts;
 	if (isCallerBlockedOutsideGround(opts.callerFloorId, opts.groundFloorId)) {
-		return { ok: false, error: "Operação bloqueada: apenas agentes no Ground podem remover floors." };
+		return { ok: false, error: "Operação bloqueada: apenas agentes no Ground podem remover andares." };
 	}
 	if (floor.isGround) {
-		return { ok: false, error: "Não é possível remover o floor principal (Ground)." };
+		return { ok: false, error: "Não é possível remover o andar principal (Ground)." };
 	}
 
 	const rootDir = path.resolve(opts.rootDir);
 	const floorDir = path.resolve(floor.dirPath);
 	if (floorDir === rootDir) {
-		return { ok: false, error: "Operação bloqueada: diretório do floor coincide com a raiz do workspace." };
+		return { ok: false, error: "Operação bloqueada: diretório do andar coincide com a raiz do workspace." };
 	}
 
 	let worktreeRemoved = false;
@@ -484,7 +489,7 @@ export async function deleteFloorWorktree(
 			ok: true,
 			floor,
 			worktreeRemoved: false,
-			message: `Floor '${floor.name}' removido do estado mantendo a pasta ${floorDir}.`,
+			message: `Andar '${floor.name}' removido do estado mantendo a pasta ${floorDir}.`,
 		};
 	}
 
@@ -503,10 +508,11 @@ export async function deleteFloorWorktree(
 			if (status.ok && status.stdout.trim()) {
 				return {
 					ok: false,
-					error: "O floor possui alterações não commitadas. Faça commit ou passe --force para excluir.",
+					error: "O andar possui alterações não commitadas. Faça commit ou passe --force para excluir.",
 				};
 			}
 		}
+		await opts.beforeRemove?.();
 		const rmArgs = opts.force
 			? ["worktree", "remove", "--force", floorDir]
 			: ["worktree", "remove", floorDir];
@@ -535,6 +541,7 @@ export async function deleteFloorWorktree(
 				error: `Operação bloqueada: recusando apagar pasta externa não gerenciada (${floorDir}). Use --keep-folder.`,
 			};
 		}
+		await opts.beforeRemove?.();
 		await fs.rm(floorDir, { recursive: true, force: true });
 		worktreeRemoved = true;
 	}
@@ -543,7 +550,7 @@ export async function deleteFloorWorktree(
 		ok: true,
 		floor,
 		worktreeRemoved,
-		message: `Floor '${floor.name}' removido.`,
+		message: `Andar '${floor.name}' removido.`,
 	};
 }
 
@@ -651,7 +658,7 @@ export async function createPullRequestFloor(
 	return {
 		ok: true,
 		floor,
-		message: `Floor '${floor.name}' criado para o PR #${prNumber ?? prRef}.`,
+		message: `Andar '${floor.name}' criado para o PR #${prNumber ?? prRef}.`,
 	};
 }
 
@@ -663,7 +670,7 @@ export async function getFloorPrChecks(
 		? String(opts.floor.prNumber)
 		: opts.floor.prUrl || opts.floor.branch;
 	if (!prRef || prRef.startsWith("-")) {
-		return { ok: false, error: "Este floor não está associado a um PR ou branch válida." };
+		return { ok: false, error: "Este andar não está associado a um PR ou branch válida." };
 	}
 
 	const cwd = opts.floor.dirPath || opts.rootDir;

@@ -12,6 +12,7 @@ import {
 	parseRichChatSegments,
 } from "../../features/terminals/model/chat-rich-format.ts";
 import { handleRovingKeyDown, plural } from "../../shared/ui-format.ts";
+import { MermaidDiagram } from "./MermaidDiagram.tsx";
 import { isReducedMotionPreferred } from "./terminal-helpers.ts";
 
 function renderChatInline(text: string): ReactNode[] {
@@ -31,6 +32,7 @@ function renderChatInline(text: string): ReactNode[] {
 					</span>
 				);
 			case "code-block":
+				if (seg.label === "mermaid") return <MermaidDiagram key={idx} source={seg.content} />;
 				return (
 					<pre key={idx} className="md-code-block">
 						<code>{seg.content}</code>

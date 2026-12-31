@@ -3,7 +3,6 @@ import type { DirEntry } from "../../../../../shared/types.ts";
 import { InfrastructureError } from "../../../shared/errors/domain-errors.ts";
 import {
 	type FileExplorerTab,
-	type GitDiffResult,
 	type WriteLinkedNoteResult,
 	getParentPath,
 } from "../model/IFileExplorerDataSource.ts";
@@ -26,6 +25,12 @@ const unconfiguredFileExplorerUseCases: IFileExplorerUseCases = {
 		throw new InfrastructureError(
 			"FileExplorerUseCases não configurado. Injete via parâmetro ou registre no container DI.",
 		);
+	},
+	readText: async () => ({ ok: false, error: "FileExplorerUseCases não configurado." }),
+	writeText: async () => ({ ok: false, error: "FileExplorerUseCases não configurado." }),
+	git: async () => ({ ok: false, error: "FileExplorerUseCases não configurado." }),
+	askAgent: async () => {
+		throw new InfrastructureError("FileExplorerUseCases não configurado.");
 	},
 	loadGitDiff: async () => {
 		throw new InfrastructureError(
@@ -57,10 +62,8 @@ export interface FileExplorerViewModel {
 	readonly selectedFile: string | null;
 	readonly snippet: string | null;
 	readonly snippetTruncated: boolean;
-	readonly gitDiff: GitDiffResult | null;
 	readonly loadingDir: boolean;
 	readonly loadingFile: boolean;
-	readonly loadingDiff: boolean;
 	readonly error: string | null;
 	readonly openDirectory: (dirPath: string) => Promise<void>;
 	readonly goUp: () => Promise<void>;
@@ -82,10 +85,8 @@ export function useFileExplorerViewModel(
 	const [selectedFile, setSelectedFile] = useState<string | null>(initialSelectedFile ?? null);
 	const [snippet, setSnippet] = useState<string | null>(null);
 	const [snippetTruncated, setSnippetTruncated] = useState(false);
-	const [gitDiff, setGitDiff] = useState<GitDiffResult | null>(null);
 	const [loadingDir, setLoadingDir] = useState(false);
 	const [loadingFile, setLoadingFile] = useState(false);
-	const [loadingDiff, setLoadingDiff] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
 	const loadDir = useCallback(
@@ -145,22 +146,6 @@ export function useFileExplorerViewModel(
 		[useCases],
 	);
 
-	const loadDiff = useCallback(
-		async (dirPath: string) => {
-			setLoadingDiff(true);
-			setError(null);
-			try {
-				const res = await useCases.loadGitDiff(dirPath);
-				setGitDiff(res);
-			} catch (err) {
-				setError(err instanceof Error ? err.message : "Erro ao carregar Git Diff.");
-			} finally {
-				setLoadingDiff(false);
-			}
-		},
-		[useCases],
-	);
-
 	useEffect(() => {
 		setCurrentDir(rootDir);
 		void loadDir(rootDir);
@@ -172,12 +157,6 @@ export function useFileExplorerViewModel(
 		}
 	}, [initialSelectedFile, selectFile]);
 
-	useEffect(() => {
-		if (activeTab === "diff") {
-			void loadDiff(rootDir);
-		}
-	}, [activeTab, loadDiff, rootDir]);
-
 	const canGoUp = getParentPath(currentDir, rootDir) !== null;
 
 	const goUp = useCallback(async () => {
@@ -188,15 +167,12 @@ export function useFileExplorerViewModel(
 	}, [currentDir, loadDir, rootDir]);
 
 	const refresh = useCallback(async () => {
-		if (activeTab === "diff") {
-			await loadDiff(rootDir);
-			return;
-		}
+		if (activeTab === "diff") return; // a revisão se atualiza sozinha
 		await loadDir(currentDir);
 		if (selectedFile) {
 			await selectFile(selectedFile);
 		}
-	}, [activeTab, currentDir, loadDiff, loadDir, rootDir, selectFile, selectedFile]);
+	}, [activeTab, currentDir, loadDir, selectFile, selectedFile]);
 
 	return {
 		activeTab,
@@ -207,10 +183,8 @@ export function useFileExplorerViewModel(
 		selectedFile,
 		snippet,
 		snippetTruncated,
-		gitDiff,
 		loadingDir,
 		loadingFile,
-		loadingDiff,
 		error,
 		openDirectory: loadDir,
 		goUp,

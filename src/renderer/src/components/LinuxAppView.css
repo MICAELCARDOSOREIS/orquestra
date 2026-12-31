@@ -4,8 +4,8 @@
 	width: 100%;
 	height: 100%;
 	min-height: 0;
-	background: #0b0b0e;
-	color: #e4e4e7;
+	background: var(--gray-15);
+	color: var(--gray-92);
 }
 
 .linux-app-toolbar {
@@ -14,9 +14,9 @@
 	gap: 8px;
 	height: 32px;
 	padding: 0 8px 0 10px;
-	background: #141418;
+	background: var(--gray-19);
 	border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-	font-size: 12.5px;
+	font-size: var(--fs-md);
 	flex-shrink: 0;
 }
 
@@ -24,38 +24,38 @@
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
-	background: #71717a;
+	background: var(--gray-55);
 	flex-shrink: 0;
 }
 
 .linux-app-dot.running {
-	background: #34d399;
+	background: var(--green-77);
 }
 
 .linux-app-dot.starting,
 .linux-app-dot.connecting {
-	background: #60a5fa;
+	background: var(--blue-71);
 }
 
 .linux-app-dot.paused {
-	background: #fbbf24;
+	background: var(--yellow-84);
 }
 
 .linux-app-dot.error,
 .linux-app-dot.missing-deps {
-	background: #f87171;
+	background: var(--red-71);
 }
 
 .linux-app-status {
 	font-weight: 500;
-	color: #f4f4f5;
+	color: var(--gray-97);
 	white-space: nowrap;
 }
 
 .linux-app-cmd {
 	font-family: var(--font-mono);
-	font-size: 11.5px;
-	color: #9ca3af;
+	font-size: var(--fs-sm);
+	color: var(--gray-71);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -77,11 +77,11 @@
 	gap: 5px;
 	height: 22px;
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: var(--r-sm);
 	border: 1px solid rgba(255, 255, 255, 0.12);
 	background: rgba(255, 255, 255, 0.05);
-	color: #e4e4e7;
-	font-size: 12px;
+	color: var(--gray-92);
+	font-size: var(--fs-sm);
 	cursor: pointer;
 	transition: background-color 120ms ease, border-color 120ms ease;
 }
@@ -94,7 +94,7 @@
 .linux-app-btn.primary {
 	background: rgba(59, 130, 246, 0.22);
 	border-color: rgba(96, 165, 250, 0.45);
-	color: #dbeafe;
+	color: var(--blue-93);
 }
 
 .linux-app-btn:hover:not(:disabled) {
@@ -104,7 +104,7 @@
 .linux-app-btn.danger:hover:not(:disabled) {
 	background: rgba(248, 113, 113, 0.18);
 	border-color: rgba(248, 113, 113, 0.45);
-	color: #fecaca;
+	color: var(--red-88);
 }
 
 .linux-app-btn:focus-visible {
@@ -126,7 +126,7 @@
 	align-items: center;
 	justify-content: center;
 	overflow: hidden;
-	background: #0b0b0e;
+	background: var(--gray-15);
 	contain: strict;
 }
 
@@ -166,30 +166,30 @@
 	gap: 10px;
 	padding: 20px;
 	text-align: center;
-	color: #d4d4d8;
-	font-size: 13px;
+	color: var(--gray-87);
+	font-size: var(--fs-md);
 }
 
 .linux-app-overlay strong {
-	font-size: 15px;
-	color: #fafafa;
+	font-size: var(--fs-xl);
+	color: var(--white);
 }
 
 .linux-app-overlay p,
 .linux-app-overlay span {
 	max-width: 460px;
 	margin: 0;
-	color: #a1a1aa;
+	color: var(--gray-71);
 	line-height: 1.45;
 }
 
 .linux-app-overlay.error strong {
-	color: #fca5a5;
+	color: var(--red-81);
 }
 
 .linux-app-overlay .linux-app-hint {
-	font-size: 12px;
-	color: #9ca3af;
+	font-size: var(--fs-sm);
+	color: var(--gray-71);
 }
 
 .linux-app-stderr {
@@ -199,21 +199,21 @@
 	margin: 0;
 	padding: 8px 10px;
 	overflow: auto;
-	border-radius: 8px;
-	background: #111115;
+	border-radius: var(--r-md);
+	background: var(--gray-18);
 	border: 1px solid rgba(255, 255, 255, 0.1);
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: var(--fs-sm);
 	line-height: 1.4;
 	text-align: left;
-	color: #d4d4d8;
+	color: var(--gray-87);
 	white-space: pre-wrap;
 	word-break: break-word;
 	user-select: text;
 }
 
 .linux-app-overlay .btn.accent {
-	color: #0b1020;
+	color: var(--blue-18);
 	font-weight: 600;
 }
 
@@ -224,15 +224,15 @@
 	flex-wrap: wrap;
 	justify-content: center;
 	padding: 8px 10px;
-	border-radius: 8px;
-	background: #16161b;
+	border-radius: var(--r-md);
+	background: var(--gray-19);
 	border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .linux-app-install-row code {
 	font-family: var(--font-mono);
-	font-size: 12.5px;
-	color: #93c5fd;
+	font-size: var(--fs-md);
+	color: var(--blue-81);
 }
 
 .linux-app-footer {
@@ -242,12 +242,12 @@
 	gap: 12px;
 	height: 22px;
 	padding: 0 9px;
-	background: #141417;
+	background: var(--gray-18);
 	border-top: 1px solid rgba(255, 255, 255, 0.06);
 	font-family: var(--font-mono);
-	font-size: 11.5px;
+	font-size: var(--fs-sm);
 	font-variant-numeric: tabular-nums;
-	color: #8b929e;
+	color: var(--gray-66);
 	flex-shrink: 0;
 }
 
@@ -259,11 +259,11 @@
 
 .linux-app-res-select {
 	background: transparent;
-	color: #a1a1aa;
+	color: var(--gray-71);
 	border: 1px solid rgba(255, 255, 255, 0.1);
-	border-radius: 4px;
+	border-radius: var(--r-xs);
 	font-family: var(--font-mono);
-	font-size: 10.5px;
+	font-size: var(--fs-xs);
 	padding: 0 3px;
 	height: 16px;
 	cursor: pointer;
@@ -275,8 +275,8 @@
 }
 
 .linux-app-res-select option {
-	background: #141418;
-	color: #e4e4e7;
+	background: var(--gray-19);
+	color: var(--gray-92);
 }
 
 .linux-app-spin {
@@ -321,9 +321,9 @@
 	z-index: 900;
 	display: flex;
 	flex-direction: column;
-	background: #0b0b0e;
+	background: var(--gray-15);
 	border: 1px solid rgba(255, 255, 255, 0.16);
-	border-radius: 10px;
+	border-radius: var(--r-lg);
 	overflow: hidden;
 	box-shadow: 0 18px 42px rgba(0, 0, 0, 0.55);
 }
@@ -334,7 +334,7 @@
 	gap: 6px;
 	height: 28px;
 	padding: 0 8px;
-	background: #141418;
+	background: var(--gray-19);
 	border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 	cursor: move;
 	user-select: none;
@@ -342,9 +342,9 @@
 }
 
 .linux-app-pip-title {
-	font-size: 12px;
+	font-size: var(--fs-sm);
 	font-weight: 500;
-	color: #f4f4f5;
+	color: var(--gray-97);
 	flex: 1;
 	min-width: 0;
 	overflow: hidden;
@@ -358,7 +358,7 @@
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	background: #0b0b0e;
+	background: var(--gray-15);
 	overflow: hidden;
 }
 
@@ -393,13 +393,13 @@
 	align-items: center;
 	gap: 8px;
 	padding: 6px 10px;
-	border-radius: 8px;
-	background: #18181d;
+	border-radius: var(--r-md);
+	background: var(--gray-22);
 	border: 1px solid rgba(255, 255, 255, 0.14);
 	box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
 	font-family: var(--font-mono);
-	font-size: 11px;
-	color: #e4e4e7;
+	font-size: var(--fs-xs);
+	color: var(--gray-92);
 }
 
 .linux-app-audio-popover input[type="range"] {
