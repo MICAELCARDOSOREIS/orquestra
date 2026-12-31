@@ -55,21 +55,26 @@ async function run() {
 				canceled:false, filePaths:[args.at(-1).properties.includes("openDirectory") ? dir : source],
 			});
 		},{source,dir});
+		// `waitForFunction` não espera uma função assíncrona: a promessa já conta como verdadeira.
+		const ate = async (fn, arg) => {
+			for (const fim = Date.now() + 6000; Date.now() < fim; await p.waitForTimeout(50)) if (await p.evaluate(fn, arg)) return;
+			assert.fail(`tempo esgotado: ${fn}`);
+		};
+		// Sem esperar a gravação da tela: mover logo após importar precisa funcionar.
 		await button("Importar arquivo como Nota");
 		await p.locator(".note-card").first().waitFor();
-		await p.waitForFunction(async source => (await window.orquestra.loadState()).workspaces.some(w=>w.nodes.some(n=>n.linkedFilePath===source)),source);
 		await p.keyboard.press("Control+Shift+f");
 		await p.locator(".note-textarea").first().click();
 		await button("Editar card");
 		await snap("menu-nota");
 		await text("Mover arquivo para…");
 		await p.getByText("Vínculo do arquivo atualizado.", {exact:true}).first().waitFor();
-		await p.waitForFunction(async dest => (await window.orquestra.loadState()).workspaces.some(w=>w.nodes.some(n=>n.linkedFilePath===dest)),destination);
+		await ate(async dest => (await window.orquestra.loadState()).workspaces.some(w=>w.nodes.some(n=>n.linkedFilePath===dest)),destination);
 		assert.equal(fs.existsSync(source),false);
 		assert.equal(fs.readFileSync(destination,"utf8"),"Nota de teste");
 		await p.keyboard.press("Control+Shift+f");
 		await p.locator(".note-textarea").first().fill("ação");
-		await p.waitForFunction(async dest=>(await window.orquestra.readFileSnippet(dest)).content==="ação",destination);
+		await ate(async dest=>(await window.orquestra.readFileSnippet(dest)).content==="ação",destination);
 		console.log("Vincular, mover, sincronizar UTF-8 OK");
 		await button("Fonte da nota");
 		const search = p.getByLabel("Buscar fontes");

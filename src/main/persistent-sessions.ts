@@ -28,6 +28,8 @@ const TMUX_CONF = [
 	"set -g focus-events on",
 	"set -s extended-keys on",
 	"set -g allow-passthrough on",
+	// O Antigravity avisa por ele que espera uma permissão (`terminal-status.ts`).
+	'set -as terminal-features ",*:progressbar"',
 	"set -g set-clipboard on",
 	`set -g history-limit ${HISTORY_LINES}`,
 	'set -g default-terminal "tmux-256color"',
