@@ -11,7 +11,7 @@ import { PtyManager } from "../src/main/pty-manager.ts";
 const hasTmux = spawnSync("tmux", ["-V"]).status === 0;
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "orq-persist-"));
 const waitFor = async (check: () => boolean, what: string) => {
-	// Até 20 s: na máquina do GitHub, abrir o tmux e o shell já passou de 5 s.
+	// Até 20 s, com folga para uma máquina sobrecarregada.
 	for (let i = 0; i < 400; i++) {
 		if (check()) return;
 		await new Promise((resolve) => setTimeout(resolve, 50));
@@ -45,6 +45,32 @@ test("sem tmux ou com id fora do padrão, o terminal comum continua sendo usado"
 	assert.equal(ok.supports("a"), true);
 	assert.equal(ok.supports("a:b"), false);
 	assert.ok(!JSON.stringify(ok.spawnSpec("a", "/bin/sh", "x", "/")).includes(ok.env("a").ORQUESTRA_TOKEN!));
+});
+
+test("cada terminal recebe as próprias variáveis, e não as do primeiro que abriu o servidor", { skip: !hasTmux }, async () => {
+	const dir = tmpDir();
+	const backend = new PersistentSessions(dir, dir);
+	const manager = new PtyManager(
+		(file, args, options) => nodePty.spawn(file, args, options),
+		{ onData: () => {}, onStatus: () => {} },
+		{ ...process.env, SHELL: "/bin/sh" },
+		undefined,
+		undefined,
+		backend,
+	);
+	try {
+		for (const [nodeId, marca] of [["n1", "um"], ["n2", "dois"]] as const) {
+			const extraEnv = { MARCA: marca, ...backend.env(nodeId) };
+			manager.start({ nodeId, workspaceId: "w", cwd: dir, cols: 200, rows: 10, persistent: true, extraEnv });
+			await waitFor(() => backend.list().has(nodeId), `sessão ${nodeId}`);
+			manager.write(nodeId, "echo [$MARCA] [$ORQUESTRA_TOKEN]\r");
+			const esperado = `[${marca}] [${backend.env(nodeId).ORQUESTRA_TOKEN}]`;
+			await waitFor(() => manager.getReplay(nodeId).includes(esperado), `variáveis de ${nodeId}`);
+		}
+	} finally {
+		manager.killAll();
+		spawnSync("tmux", ["-L", backend.server, "kill-server"]);
+	}
 });
 
 test("sessão sobrevive ao fechamento, volta com histórico e termina de verdade ao ser encerrada", { skip: !hasTmux }, async () => {

@@ -16,8 +16,8 @@ import { missedTurnsFile } from "./missed-turns.ts";
 const NODE_ID_RE = /^[a-zA-Z0-9_-]{1,100}$/;
 const SESSION_PREFIX = "orq-";
 const HISTORY_LINES = 5000;
+// `-q` nas opções recentes: um tmux mais antigo mostraria o erro no lugar do terminal.
 const TMUX_CONF = [
-	'set -g update-environment "*"',
 	"set -g status off",
 	"set -g prefix None",
 	"set -g prefix2 None",
@@ -26,16 +26,16 @@ const TMUX_CONF = [
 	"set -g mouse off",
 	"set -sg escape-time 0",
 	"set -g focus-events on",
-	"set -s extended-keys on",
-	"set -g allow-passthrough on",
+	"set -sq extended-keys on",
+	"set -gq allow-passthrough on",
 	// O Antigravity avisa por ele que espera uma permissão (`terminal-status.ts`).
-	'set -as terminal-features ",*:progressbar"',
+	'set -asq terminal-features ",*:progressbar"',
 	"set -g set-clipboard on",
 	`set -g history-limit ${HISTORY_LINES}`,
 	'set -g default-terminal "tmux-256color"',
 	// Sem tela alternativa no cliente: a rolagem continua sendo a do xterm.js.
 	'set -as terminal-overrides ",*:Tc:smcup@:rmcup@"',
-	"set -g window-size latest",
+	"set -gq window-size latest",
 	"set -g destroy-unattached off",
 	"",
 ].join("\n");
@@ -48,7 +48,16 @@ const EXIT_WRAPPER = '"$@"; c=$?; printf %s "$c" > "$ORQUESTRA_EXIT_FILE"; exit 
  * (GPU, caches, sockets) abertos depois de o app fechar.
  */
 const CLOSE_INHERITED =
-	'for f in /proc/$$/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] && eval "exec $n>&-"; done 2>/dev/null; exec "$@"';
+	'for f in /proc/$$/fd/*; do n=${f##*/}; [ "$n" -gt 2 ] && eval "exec $n>&-"; done 2>/dev/null; ';
+
+/**
+ * Cada terminal recebe as próprias variáveis (card, token, porta), e não as do primeiro que abriu o
+ * servidor. Vão só os nomes, porque os argumentos aparecem na lista de processos; o tmux busca os
+ * valores no cliente. O `*` faria o mesmo, mas só existe em versões recentes.
+ */
+const OPEN_SESSION =
+	`${CLOSE_INHERITED}names=$(compgen -e); ` +
+	'exec tmux -L "$1" -f "$2" set -g update-environment "${names//$\'\\n\'/ }" \\; "${@:3}"';
 
 export interface PersistentBackend {
 	supports(nodeId: string): boolean;
@@ -130,8 +139,7 @@ export class PersistentSessions implements PersistentBackend {
 		return {
 			file: "bash",
 			args: [
-				"-c", CLOSE_INHERITED, "bash", "tmux",
-				"-L", this.server, "-f", this.#conf,
+				"-c", OPEN_SESSION, "bash", this.server, this.#conf,
 				"new-session", "-A", "-s", SESSION_PREFIX + nodeId, "-c", cwd,
 				"sh", "-c", EXIT_WRAPPER, "sh", shell, ...(command ? ["-lc", command] : []),
 			],
