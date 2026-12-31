@@ -4,7 +4,9 @@
 
 import type { FloorScriptRunner } from "../floor-scripts.ts";
 import type { AgentKind } from "../../shared/agent-activity.ts";
+import type { TeamSnapshot } from "../../shared/agent-tasks.ts";
 import type { AgentRole, AppState } from "../../shared/types.ts";
+import type { AgentTasks } from "../agent-tasks.ts";
 import type { AndroidPortalOptions } from "../android-portal.ts";
 import type {
 	createFloorWorktree,
@@ -15,6 +17,8 @@ import type {
 } from "../git-floors.ts";
 import type { LinuxAppPortalManager } from "../linux-app-portal.ts";
 import type { PtyManager } from "../pty-manager.ts";
+import type { TeamGuard } from "../team-guard.ts";
+import type { AgentMemory } from "../team-memory.ts";
 import type { RoutineScheduler } from "../routines.ts";
 
 export interface IpcRequest {
@@ -52,8 +56,9 @@ export interface IpcSocketServerDeps {
 		| "listActive"
 		| "getReplay"
 		| "isBusy"
+		| "getOffset"
+		| "listActivity"
 	> & {
-		getOffset?: (nodeId: string) => number;
 		validateToken?: (nodeId: string, token?: string) => boolean;
 		getToken?: (nodeId: string) => string | undefined;
 		setAgentSignal?: PtyManager["setAgentSignal"];
@@ -67,6 +72,18 @@ export interface IpcSocketServerDeps {
 	syncRoleFiles?: (workspaceRoot: string, role: AgentRole) => Promise<string>;
 	setProxyAuth?: (partition: string, username: string, password: string) => void;
 	clearProxyAuth?: (partition: string) => void;
+	/** Há texto digitado e não enviado no terminal. */
+	hasDraft?: (nodeId: string) => boolean;
+	/** Arquivos alterados no último turno do agente. */
+	turnFiles?: (nodeId: string) => string[];
+	/** Onde os pedidos entre agentes ficam guardados. */
+	tasksFile?: string;
+	/** Barra agentes novos quando a memória livre não comporta. */
+	agentMemory?: Pick<AgentMemory, "refusal">;
+	/** Pedidos, reservas ou esperas das equipes mudaram. */
+	onTeamChanged?: (snapshot: TeamSnapshot) => void;
+	/** O terminal avisa quando a sessão do agente começa. */
+	reportsSessionStart?: (nodeId: string) => boolean;
 	/** Chamado após um agente informar o próprio estado. */
 	onAgentSignal?: (nodeId: string) => void;
 	/** Aviso de um hook; em pedidos de permissão só resolve com a decisão do usuário. */
@@ -110,13 +127,6 @@ export interface IpcSocketServerDeps {
 	};
 }
 
-export interface PendingAskEntry {
-	callerId: string;
-	targetId: string;
-	abort: AbortController;
-	resolve: (reply: string) => void;
-}
-
 export interface FloorOps {
 	create: typeof createFloorWorktree;
 	land: typeof landFloorWorktree;
@@ -128,7 +138,8 @@ export interface FloorOps {
 export interface IpcHandlerContext {
 	deps: IpcSocketServerDeps;
 	floorOps: FloorOps;
-	pendingAsks: Map<string, PendingAskEntry[]>;
+	tasks: AgentTasks | null;
+	guard: TeamGuard;
 	commitMutation: <T>(updater: (state: AppState) => T) => Promise<T>;
 	allowedRoots: (state: AppState) => string[];
 }

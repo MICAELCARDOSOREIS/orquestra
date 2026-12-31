@@ -13,6 +13,9 @@ import type {
 	TerminalNode,
 	Workspace,
 } from "../../shared/types.ts";
+import { isTaskOpen } from "../../shared/agent-tasks.ts";
+import { isAgentCommand } from "../agent-resume.ts";
+import type { TaskAreas } from "../agent-tasks-file.ts";
 import { assertInsideAllowedRoots } from "../fs-git.ts";
 import {
 	asNumber,
@@ -21,6 +24,7 @@ import {
 	asStringArray,
 	buildTransitiveNoteTree,
 	decodeRawEscapes,
+	findNodeAnywhere,
 	makeId,
 	MAX_NOTIFY_CHARS,
 	MAX_SAY_FILE_BYTES,
@@ -30,7 +34,12 @@ import {
 	resolveWorkspace,
 	VALID_THREADS_LIST,
 } from "./helpers.ts";
-import type { IpcHandlerContext, IpcResponse, PendingAskEntry } from "./types.ts";
+import { TeamGuard } from "../team-guard.ts";
+import { teamMember } from "./handlers-team.ts";
+import { nextStep, taskResult } from "./handlers-task.ts";
+import type { IpcHandlerContext, IpcResponse } from "./types.ts";
+
+const DEFAULT_WAIT_MS = 60_000;
 
 export async function handleDebug(ctx: IpcHandlerContext, id: string | undefined, callerNodeId?: string): Promise<IpcResponse> {
 	const state = await ctx.deps.getState();
@@ -135,203 +144,134 @@ export async function handleList(ctx: IpcHandlerContext,
 	};
 }
 
-function pendingAskKey(callerId: string, targetId: string): string {
-	return `${callerId}=>${targetId}`;
+interface AskOptions {
+	raw: boolean;
+	noWait: boolean;
+	silent: boolean;
+	team?: boolean;
+	areas?: TaskAreas;
+	timeoutMs?: number;
+	idleMs?: number;
+	callerNodeId?: string;
+	signal?: AbortSignal;
 }
 
-function resolvePendingAskBack(ctx: IpcHandlerContext, callerId: string, targetId: string, reply: string): boolean {
-	// Se `targetId` (quem chamou o ask original) está esperando por `callerId` (quem agora responde de volta):
-	const key = pendingAskKey(targetId, callerId);
-	const list = ctx.pendingAsks.get(key);
-	if (!list || list.length === 0) return false;
-	const entry = list.shift()!;
-	if (list.length === 0) ctx.pendingAsks.delete(key);
-	entry.abort.abort();
-	entry.resolve(reply);
-	return true;
-}
+type AskResult = Record<string, unknown> & { ok: boolean; error?: string };
 
-async function askSingleTarget(ctx: IpcHandlerContext, 
+export async function askSingleTarget(
+	ctx: IpcHandlerContext,
 	state: AppState,
 	ws: Workspace,
 	targetRef: string,
 	prompt: string,
-	opts: { raw: boolean; noWait: boolean; timeoutMs?: number; idleMs?: number; callerNodeId?: string },
-): Promise<{ ok: boolean; targetId?: string; targetName?: string; workspaceName?: string; sent?: boolean; output?: string; timedOut?: boolean; askBack?: boolean; resolvedPendingAsk?: boolean; error?: string }> {
+	opts: AskOptions,
+): Promise<AskResult> {
 	const resolved = resolveNode(state, ws, targetRef, "terminal");
 	if (!resolved || resolved.node.kind !== "terminal") {
 		return { ok: false, error: `Terminal '${targetRef}' não encontrado.` };
 	}
-
 	const target = resolved.node;
 	const targetWs = resolved.workspace;
-
-	// Ask-back pattern: se o alvo estava esperando resposta deste caller, resolve imediatamente o ask pendente.
-	if (!opts.raw && opts.callerNodeId && opts.callerNodeId !== target.id) {
-		if (resolvePendingAskBack(ctx, opts.callerNodeId, target.id, prompt)) {
-			return {
-				ok: true,
-				targetId: target.id,
-				targetName: target.name,
-				workspaceName: targetWs.name,
-				sent: true,
-				resolvedPendingAsk: true,
-				output: "",
-				timedOut: false,
-			};
-		}
-	}
-
+	const { callerNodeId } = opts;
 	const pty = ctx.deps.ptyManager;
-	if (!pty) {
-		return { ok: false, error: "Gerenciador de PTY indisponível." };
-	}
+	const { tasks } = ctx;
+	if (!pty || !tasks) return { ok: false, error: "Gerenciador de PTY indisponível." };
 
-	const isActive = pty.isRunning
-		? pty.isRunning(target.id)
-		: Boolean(pty.listActive()[target.id]);
-	if (!isActive) {
-		if (ctx.deps.ensurePtyStarted) {
-			const started = await ctx.deps.ensurePtyStarted(target.id);
-			if (!started && !pty.listActive()[target.id]) {
-				return { ok: false, error: `Falha ao despertar terminal '${target.name}'.` };
-			}
-			// Aguarda breve prontidão do shell/agente recém-acordado antes de injetar o prompt.
-			const bootDeadline = Date.now() + 450;
-			while (Date.now() < bootDeadline && pty.getReplay(target.id).length === 0) {
-				await new Promise((r) => setTimeout(r, 50));
-			}
-		} else {
-			const floor = targetWs.floors.find((f) => f.id === target.floorId);
-			const startRes = pty.start({
-				nodeId: target.id,
-				workspaceId: targetWs.id,
-				cwd: target.cwd || floor?.dirPath || targetWs.rootDir,
-				command: target.command,
-				cols: 120,
-				rows: 36,
-			});
-			if (!startRes.ok) {
-				return { ok: false, error: startRes.error ?? "Falha ao iniciar terminal alvo." };
-			}
+	const about = { targetId: target.id, targetName: target.name, workspaceName: targetWs.name };
+	if (!opts.raw && callerNodeId && callerNodeId !== target.id) {
+		const answered = tasks.answerWaiting(callerNodeId, target.id, prompt);
+		if (answered) {
+			return { ok: true, ...about, sent: true, resolvedPendingAsk: true, output: "", timedOut: false };
 		}
 	}
 
-	const offset = pty.getOffset ? pty.getOffset(target.id) : pty.getReplay(target.id).length;
-	const payload = opts.raw ? decodeRawEscapes(prompt) : `${prompt}\r`;
-	pty.write(target.id, payload);
-
-	if (opts.noWait) {
-		return {
-			ok: true,
-			targetId: target.id,
-			targetName: target.name,
-			workspaceName: targetWs.name,
-			sent: true,
-			output: pty.getReplay(target.id),
-			timedOut: false,
-		};
+	if (!pty.isRunning(target.id)) {
+		const started = await startTarget(ctx, target, targetWs);
+		if (!started.ok) return started;
 	}
+	const activity = pty.listActivity().find((item) => item.nodeId === target.id);
 
-	if (pty.waitForResponse) {
-		const abort = new AbortController();
-		let askBackReply: string | undefined;
-		let pendingEntry: PendingAskEntry | undefined;
-		let pendingKey: string | undefined;
-
-		const askBackPromise =
-			opts.callerNodeId && opts.callerNodeId !== target.id
-				? new Promise<string>((resolve) => {
-						pendingKey = pendingAskKey(opts.callerNodeId!, target.id);
-						pendingEntry = {
-							callerId: opts.callerNodeId!,
-							targetId: target.id,
-							abort,
-							resolve: (reply) => {
-								askBackReply = reply;
-								resolve(reply);
-							},
-						};
-						const bucket = ctx.pendingAsks.get(pendingKey) ?? [];
-						bucket.push(pendingEntry);
-						ctx.pendingAsks.set(pendingKey, bucket);
-					})
-				: null;
-
-		try {
-			const waitPromise = pty.waitForResponse(target.id, offset, {
-				timeoutMs: opts.timeoutMs ?? 60_000,
-				idleMs: opts.idleMs ?? 1_200,
-				...(opts.raw ? {} : { echoPrompt: prompt }),
-				signal: abort.signal,
-			});
-
-			if (askBackPromise) {
-				const winner = await Promise.race([
-					waitPromise.then((res) => ({ kind: "pty" as const, res })),
-					askBackPromise.then((reply) => ({ kind: "askBack" as const, reply })),
-				]);
-				if (winner.kind === "askBack" || askBackReply !== undefined) {
-					return {
-						ok: true,
-						targetId: target.id,
-						targetName: target.name,
-						workspaceName: targetWs.name,
-						sent: true,
-						output: askBackReply ?? (winner.kind === "askBack" ? winner.reply : ""),
-						timedOut: false,
-						askBack: true,
-					};
-				}
-				return {
-					ok: true,
-					targetId: target.id,
-					targetName: target.name,
-					workspaceName: targetWs.name,
-					sent: true,
-					output: winner.res.output,
-					timedOut: winner.res.timedOut,
-				};
-			}
-
-			const res = await waitPromise;
-			return {
-				ok: true,
-				targetId: target.id,
-				targetName: target.name,
-				workspaceName: targetWs.name,
-				sent: true,
-				output: res.output,
-				timedOut: res.timedOut,
-			};
-		} finally {
-			abort.abort();
-			if (pendingKey && pendingEntry) {
-				const bucket = ctx.pendingAsks.get(pendingKey);
-				if (bucket) {
-					const remaining = bucket.filter((e) => e !== pendingEntry);
-					if (remaining.length > 0) ctx.pendingAsks.set(pendingKey, remaining);
-					else ctx.pendingAsks.delete(pendingKey);
-				}
-			}
+	if (opts.raw) {
+		// Pedidos de permissão só são respondidos por uma pessoa: teclas daqui os aprovariam.
+		if (activity?.source === "hook" && activity.state === "waiting") {
+			return { ok: false, error: `'${target.name}' espera uma resposta do usuário no card dele.` };
 		}
+		const offset = pty.getOffset(target.id);
+		pty.write(target.id, decodeRawEscapes(prompt));
+		if (opts.noWait) return { ok: true, ...about, sent: true, output: "", timedOut: false };
+		const res = await pty.waitForResponse(target.id, offset, {
+			timeoutMs: opts.timeoutMs ?? DEFAULT_WAIT_MS,
+			idleMs: opts.idleMs ?? 1_200,
+			...(opts.signal ? { signal: opts.signal } : {}),
+		});
+		return { ok: true, ...about, sent: true, output: res.output, timedOut: res.timedOut };
 	}
 
-	return {
-		ok: true,
+	const isAgent = activity?.source === "hook" || isAgentCommand(target.command);
+	if (isAgent && callerNodeId === target.id) {
+		return { ok: false, error: "Um agente não pode fazer um pedido a si mesmo." };
+	}
+	const caller = callerNodeId ? findNodeAnywhere(state, callerNodeId)?.node : undefined;
+	const callerReports =
+		pty.listActivity().find((item) => item.nodeId === callerNodeId)?.source === "hook";
+	const created = tasks.create({
+		...(callerNodeId ? { fromId: callerNodeId } : {}),
+		fromName: caller?.name ?? "CLI",
 		targetId: target.id,
 		targetName: target.name,
-		workspaceName: targetWs.name,
-		sent: true,
-		output: pty.getReplay(target.id),
-		timedOut: false,
+		workspaceId: targetWs.id,
+		prompt,
+		kind: isAgent ? "agent" : "shell",
+		bootSignal: ctx.deps.reportsSessionStart?.(target.id) ?? false,
+		notify: !opts.silent,
+		...(opts.team ? { team: true } : {}),
+		...(opts.areas ? { areas: opts.areas } : {}),
+		...(opts.idleMs !== undefined ? { idleMs: opts.idleMs } : {}),
+	});
+	const { task, timedOut } = opts.noWait
+		? { task: created, timedOut: false }
+		: await tasks.wait(created.id, opts.timeoutMs ?? DEFAULT_WAIT_MS, opts.signal);
+	return {
+		ok: true,
+		...about,
+		...taskResult(task),
+		sent: task.startedAt !== null,
+		timedOut,
+		...(task.state === "done" && task.answeredByAsk ? { askBack: true } : {}),
+		...(isTaskOpen(task) ? { next: nextStep(task.id, callerReports && !opts.silent) } : {}),
 	};
+}
+
+export async function startTarget(ctx: IpcHandlerContext, target: TerminalNode, ws: Workspace): Promise<AskResult> {
+	const pty = ctx.deps.ptyManager!;
+	if (ctx.deps.ensurePtyStarted) {
+		if (!(await ctx.deps.ensurePtyStarted(target.id)) && !pty.isRunning(target.id)) {
+			return { ok: false, error: `Falha ao despertar terminal '${target.name}'.` };
+		}
+		// Aguarda breve prontidão do shell recém-acordado; agentes esperam na fila.
+		const bootDeadline = Date.now() + 450;
+		while (Date.now() < bootDeadline && pty.getReplay(target.id).length === 0) {
+			await new Promise((r) => setTimeout(r, 50));
+		}
+		return { ok: true };
+	}
+	const floor = ws.floors.find((f) => f.id === target.floorId);
+	const res = pty.start({
+		nodeId: target.id,
+		workspaceId: ws.id,
+		cwd: target.cwd || floor?.dirPath || ws.rootDir,
+		command: target.command,
+		cols: 120,
+		rows: 36,
+	});
+	return res.ok ? { ok: true } : { ok: false, error: res.error ?? "Falha ao iniciar terminal alvo." };
 }
 
 export async function handleAsk(ctx: IpcHandlerContext, 
 	id: string | undefined,
 	params: Record<string, unknown>,
 	callerNodeId?: string,
+	signal?: AbortSignal,
 ): Promise<IpcResponse> {
 	const state = await ctx.deps.getState();
 	const ws = resolveWorkspace(state, asString(params.workspaceId), callerNodeId);
@@ -339,6 +279,7 @@ export async function handleAsk(ctx: IpcHandlerContext,
 
 	const raw = Boolean(params.raw);
 	const noWait = Boolean(params.noWait);
+	const silent = Boolean(params.silent);
 	const timeoutMs = asNumber(params.timeoutMs);
 	const idleMs = asNumber(params.idleMs);
 
@@ -369,9 +310,11 @@ export async function handleAsk(ctx: IpcHandlerContext,
 				askSingleTarget(ctx, state, ws, item.target, item.prompt, {
 					raw,
 					noWait,
+					silent,
 					timeoutMs,
 					idleMs,
 					callerNodeId,
+					signal,
 				}),
 			),
 		);
@@ -387,9 +330,11 @@ export async function handleAsk(ctx: IpcHandlerContext,
 	const result = await askSingleTarget(ctx, state, ws, targetRef, prompt, {
 		raw,
 		noWait,
+		silent,
 		timeoutMs,
 		idleMs,
 		callerNodeId,
+		signal,
 	});
 	if (!result.ok) return { id, ok: false, error: result.error };
 	return { id, ok: true, data: result };
@@ -745,6 +690,7 @@ export function handleStatus(
 		return { id, ok: false, error: `Terminal '${callerNodeId}' não está em execução.` };
 	}
 	ctx.deps.onAgentSignal?.(callerNodeId);
+	ctx.tasks?.onStatus(callerNodeId, params.state);
 	return { id, ok: true, data: { state: params.state } };
 }
 
@@ -761,11 +707,22 @@ export async function handleHook(
 	if (!callerNodeId || !agent || !event || typeof event !== "object" || Array.isArray(event)) {
 		return { id, ok: false, error: "Aviso de agente inválido." };
 	}
+	const data = event as Record<string, unknown>;
+	const name = data.hook_event_name;
+	const guarded = TeamGuard.handles(data);
+	if (guarded || name === "PostToolUse" || name === "PostToolUseFailure" || name === "ToolEnded") {
+		const member = teamMember(ctx, await ctx.deps.getState(), callerNodeId);
+		if (guarded) return { id, ok: true, data: { output: member && (await ctx.guard.before(member, data, signal)) } };
+		if (member) ctx.guard.after(member, data);
+	} else if (name === "Stop" || name === "StopFailure" || name === "Interrupt") {
+		ctx.guard.turnEnded(callerNodeId);
+	}
 	const output = await ctx.deps.onAgentHook?.(
 		callerNodeId,
 		agent,
 		event as Record<string, unknown>,
 		signal,
 	);
+	ctx.tasks?.onHook(callerNodeId, agent, event as Record<string, unknown>);
 	return { id, ok: true, data: { output: output ?? null } };
 }

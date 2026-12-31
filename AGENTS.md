@@ -27,13 +27,26 @@ Antes de qualquer alteração relevante, consulte o cofre Obsidian Mind via MCP 
 - `npm run build` — build completo (renderer Vite + main/preload esbuild)
 - `npm run dev` — inicia Electron em modo desenvolvimento
 - `npm run test:ui` — suíte Playwright E2E (Modo Foco, navegação, composer, Portal Linux e CLI `app`)
+- `node scripts/ui-todos.mjs [filtro]` — as suítes de interface em telas virtuais; `retomada` confere portas, fim com o app fechado e zoom
 - `npm run package` — gera AppImage e `.deb` em `release/` (`electron-builder.yml`). O renderer e o main já saem empacotados: só módulos nativos vão em `dependencies`
 
 ## Estado do Agente (`orquestra status`)
 
 - `orquestra status <working|waiting|done|idle>` — informa à Central de agentes o estado do próprio terminal.
-- O Claude Code informa sozinho, por hooks. Codex e OpenCode também, se o usuário ativar a integração em Configurações → Agentes. Os demais usam estimativa pela saída, ou este comando.
+- O Claude Code informa sozinho, por hooks; na equipe, o Antigravity e o OpenCode também. Codex, e OpenCode fora da equipe, só se o usuário ativar a integração em Configurações → Agentes. Os demais usam estimativa pela saída, ou este comando.
 - `orquestra hook <agente>` é de uso interno dos hooks. A aprovação de pedidos existe só na interface (`agents:decide`) e em aparelhos pareados (`src/main/mobile-access.ts`, ADR 0004); nunca a exponha no socket ou na CLI.
+
+## Pedidos entre Agentes (`orquestra ask`)
+
+- `src/main/agent-tasks.ts` controla fila, entrega, fim e devolução. O fim vem dos hooks; silêncio na saída só vale para shell e agentes sem integração.
+- Nunca escreva em um terminal com estado `waiting`: o Enter aprovaria o pedido de permissão. Vale também para `--raw`.
+- `orquestra delegate <nome> <pedido> --as <responsabilidade>` cria o agente e entrega o trabalho (só Maestro). As instruções do Maestro e da equipe ficam em `src/main/agent-instructions.ts` e chegam a cada agente por `src/main/agent-launch.ts`, só na sessão do card; ao mudá-las, teste com agentes reais.
+- `src/main/team-guard.ts` evita conflitos na equipe (hook `PreToolUse`): reserva de arquivos e áreas (`--files`), um comando pesado por vez e Git só depois dos pedidos. `src/main/restore-points.ts` guarda o estado anterior em `refs/orquestra/pontos/`. Só atua em cards com `ORQUESTRA_TEAM`; não é barreira de segurança.
+- `orquestra ask <alvo> <pedido> [--no-wait]`, `orquestra task <list|show|wait|resume|cancel>` e `orquestra reply <pedido> <resultado>`.
+- `src/main/agent-tasks-file.ts` guarda os pedidos em `agent-tasks.json`. Ao reabrir, os que estavam em aberto ficam em pausa e **nada é enviado a um agente sozinho**: só `orquestra task resume` (quem pediu) ou a Central os devolvem à fila (`src/main/ipc/task-resume.ts`).
+- Com terminais persistentes, o agente pode terminar com o app fechado: o hook grava o fim do turno em `persistent/<card>.turns` e `src/main/missed-turns.ts` o lê na abertura.
+- `src/main/team-view.ts` monta os dados da aba Equipe (canais `agents:team*`). `src/main/team-memory.ts` recusa um agente novo sem memória livre. `src/main/team-ports.ts` dá uma `PORT` a cada agente da equipe.
+- `orquestra board [show]`, `board write -` (só Maestro) e `board add "<texto>"` usam a nota "Mural da equipe" (`src/main/ipc/handlers-board.ts`).
 
 ## Vocabulário e Estilo
 

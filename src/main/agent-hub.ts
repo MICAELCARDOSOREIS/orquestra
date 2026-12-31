@@ -25,7 +25,7 @@ type Json = Record<string, unknown>;
 const SUBMIT_DELAY_MS = 150;
 const MAX_REPLY_CHARS = 20_000;
 const MAX_FEEDBACK_CHARS = 5_000;
-const AGENT_PROCESS_RE = /^(claude|codex|opencode)/i;
+const AGENT_PROCESS_RE = /^(claude|codex|opencode|agy)/i;
 
 /** O que se sabe da conversa aberta em um terminal. */
 interface Conversation {
@@ -37,6 +37,8 @@ interface Conversation {
 	background: boolean;
 	/** Texto digitado e ainda não enviado. */
 	draft: boolean;
+	/** Estimativa de caracteres digitados e não enviados; apagar tudo volta a zero. */
+	typed: number;
 	/** Processos que já existiam no primeiro pedido, como servidores MCP. */
 	baseline: Set<number> | null;
 	leftAt: number;
@@ -69,6 +71,8 @@ export interface AgentHubDeps {
 	saveSession: (workspaceId: string, nodeId: string, sessionId: string) => void;
 	send: (channel: string, payload: unknown) => void;
 	notify: (kind: "questions" | "turns", text: string) => void;
+	/** Participa de um pedido entre agentes ainda em aberto. */
+	isEngaged?: (nodeId: string) => boolean;
 }
 
 export class AgentHub {
@@ -234,7 +238,25 @@ export class AgentHub {
 		if (/[\r\n]|^[1-9]$/.test(data)) this.#requests.drop(nodeId);
 		const conversation = this.#conversations.get(nodeId);
 		// Sequências de escape são setas, foco e respostas do terminal, não texto.
-		if (conversation && !/^\x1b(?!\[200~)/.test(data)) conversation.draft = !/[\r\n]$/.test(data);
+		if (!conversation || /^\x1b(?!\[200~)/.test(data)) return;
+		conversation.draft = !/[\r\n]$/.test(data);
+		// Enter, Ctrl+C e Ctrl+U esvaziam o campo.
+		if (!conversation.draft || /[\x03\x15]$/.test(data)) conversation.typed = 0;
+		else if (/^[\x7f\b]+$/.test(data)) conversation.typed = Math.max(0, conversation.typed - data.length);
+		// Em um pedido, a tecla escolhe a opção: não sobra texto no campo.
+		else if (this.#deps.pty.listActivity().find((i) => i.nodeId === nodeId)?.state !== "waiting") {
+			conversation.typed += data.length;
+		}
+	}
+
+	/** Escrever agora misturaria o texto com o que o usuário está digitando. */
+	hasDraft(nodeId: string): boolean {
+		return (this.#conversations.get(nodeId)?.typed ?? 0) > 0;
+	}
+
+	/** Arquivos alterados no turno mais recente do agente. */
+	turnFiles(nodeId: string): string[] {
+		return this.history.list().find((turn) => turn.nodeId === nodeId)?.files ?? [];
 	}
 
 	focus(nodeId: string | null): void {
@@ -291,6 +313,7 @@ export class AgentHub {
 	#canSleep(item: AgentActivity, now: number): boolean {
 		if (item.sleeping || item.source !== "hook" || item.request) return false;
 		if (item.state !== "idle" && item.state !== "done") return false;
+		if (this.#deps.isEngaged?.(item.nodeId)) return false;
 		const conversation = this.#conversations.get(item.nodeId);
 		if (!conversation?.resumable || conversation.background || conversation.draft) return false;
 		if (item.nodeId === this.#focused) return false;
@@ -313,6 +336,7 @@ export class AgentHub {
 			resumable,
 			background: false,
 			draft: false,
+			typed: 0,
 			baseline:
 				previous?.baseline ??
 				(started ? new Set(this.#deps.pty.listProcesses(nodeId).map((p) => p.pid)) : null),

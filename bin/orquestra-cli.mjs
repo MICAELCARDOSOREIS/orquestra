@@ -5,7 +5,10 @@
  * usando ORQUESTRA_SOCKET, ORQUESTRA_NODE_ID e ORQUESTRA_TOKEN.
  */
 
+import fs from "node:fs";
 import net from "node:net";
+import { fromAntigravity, toAntigravity } from "./orquestra-agy-hook.mjs";
+import path from "node:path";
 import process from "node:process";
 import { COMMAND_HELP, HELP_TEXT, parseArgv } from "./orquestra-cli-help.mjs";
 
@@ -66,6 +69,7 @@ function buildRequest(positionals, flags) {
 						batch: parsedBatch,
 						raw: Boolean(flags.raw),
 						noWait: Boolean(flags["no-wait"]),
+						silent: Boolean(flags.silent),
 						...(toNum(flags.timeout) !== undefined ? { timeoutMs: toNum(flags.timeout) } : {}),
 					},
 				};
@@ -80,10 +84,59 @@ function buildRequest(positionals, flags) {
 					prompt,
 					raw: Boolean(flags.raw),
 					noWait: Boolean(flags["no-wait"]),
+					silent: Boolean(flags.silent),
 					...(toNum(flags.timeout) !== undefined ? { timeoutMs: toNum(flags.timeout) } : {}),
 				},
 			};
 		}
+
+		case "delegate":
+			return {
+				action: "delegate",
+				params: {
+					name: sub,
+					prompt: rest.join(" "),
+					...(typeof flags.as === "string" ? { responsibility: flags.as } : {}),
+					...(typeof flags.files === "string"
+						? { files: flags.files.split(",").map((f) => f.trim()).filter(Boolean) }
+						: {}),
+					...(typeof flags.preset === "string" ? { preset: flags.preset } : {}),
+				},
+			};
+
+		case "task":
+			return {
+				action: "task",
+				subaction: sub ?? "list",
+				params: {
+					...(rest[0] ? { taskId: rest[0] } : {}),
+					...(flags.all ? { all: true } : {}),
+					...(toNum(flags.timeout) !== undefined ? { timeoutMs: toNum(flags.timeout) } : {}),
+				},
+			};
+
+		case "files":
+			return {
+				action: "files",
+				subaction: sub ?? "list",
+				params: {
+					...(rest[0] ? { path: path.resolve(rest.join(" ")) } : {}),
+					timeoutMs: toNum(flags.timeout) ?? 90_000,
+				},
+			};
+
+		case "board":
+			return {
+				action: "board",
+				subaction: sub ?? "show",
+				params: rest.length ? { content: rest.join(" ") } : {},
+			};
+
+		case "restore":
+			return { action: "restore", subaction: sub ?? "list", params: rest[0] ? { point: rest[0] } : {} };
+
+		case "reply":
+			return { action: "reply", params: { taskId: sub, message: rest.join(" ") } };
 
 		case "check":
 			return {
@@ -1121,7 +1174,7 @@ function resolveSocketTimeoutMs(req) {
 	if (requested !== undefined && requested > 0) {
 		return Math.max(65_000, Math.round(requested) + 15_000);
 	}
-	if (req?.action === "ask" && !req?.params?.noWait) {
+	if ((req?.action === "ask" && !req?.params?.noWait) || req?.subaction === "wait") {
 		return 75_000;
 	}
 	return 65_000;
@@ -1176,9 +1229,12 @@ function sendRequest(socketPath, payload, timeoutMs = resolveSocketTimeoutMs(pay
  */
 async function runHook(agent) {
 	const { ORQUESTRA_SOCKET: socketPath, ORQUESTRA_NODE_ID, ORQUESTRA_TOKEN } = process.env;
-	if (!socketPath || !ORQUESTRA_NODE_ID) return;
+	let output = null;
+	let event = null;
 	try {
-		const event = JSON.parse(await readStdinUtf8());
+		const raw = JSON.parse(await readStdinUtf8());
+		event = agent === "antigravity" ? fromAntigravity(raw) : raw;
+		if (!event || !socketPath || !ORQUESTRA_NODE_ID) return;
 		const res = await sendRequest(
 			socketPath,
 			{
@@ -1187,17 +1243,53 @@ async function runHook(agent) {
 				callerNodeId: ORQUESTRA_NODE_ID,
 				token: ORQUESTRA_TOKEN,
 			},
-			event.hook_event_name === "PermissionRequest" ? null : 8_000,
+			["PermissionRequest", "PreToolUse"].includes(event.hook_event_name) ? null : 8_000,
 		);
-		const output = res.ok ? res.data?.output : null;
-		if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
+		output = res.ok ? res.data?.output : null;
 	} catch {
 		// O agente não pode falhar por causa do Orquestra.
+		keepMissedTurn(agent, event);
+	} finally {
+		if (agent === "antigravity") output = toAntigravity(output);
+		if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
+	}
+}
+
+const TURN_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt"];
+
+/** Sessão persistente com o Orquestra fechado: o aviso fica em disco até a próxima abertura. */
+function keepMissedTurn(agent, event) {
+	const file = process.env.ORQUESTRA_TURNS_FILE;
+	if (!file || !TURN_EVENTS.includes(event?.hook_event_name)) return;
+	try {
+		if (fs.statSync(file, { throwIfNoEntry: false })?.size > 4 * 1024 * 1024) return;
+		const { hook_event_name, prompt_id, turn_id, source, last_assistant_message: text, background_tasks } = event;
+		const kept = {
+			hook_event_name,
+			prompt_id,
+			turn_id,
+			source,
+			...(typeof text === "string" ? { last_assistant_message: text.slice(-60_000) } : {}),
+			...(Array.isArray(background_tasks) && background_tasks.length ? { background_tasks: [{}] } : {}),
+		};
+		fs.appendFileSync(file, `${JSON.stringify({ at: Date.now(), agent, event: kept })}\n`, { mode: 0o600 });
+	} catch {
+		// Sem a pasta do perfil, não há onde guardar.
 	}
 }
 
 /** Resultado das ferramentas pode ser enorme: só segue o que o histórico usa. */
 function compactHookEvent(event) {
+	if (event.hook_event_name === "PreToolUse") {
+		const { command, file_path, notebook_path } = event.tool_input ?? {};
+		if (!command && !file_path && !notebook_path) return event;
+		// De um patch, só importa quais arquivos ele altera.
+		const text =
+			event.tool_name === "apply_patch"
+				? String(command).split("\n").filter((line) => line.startsWith("*** ")).join("\n")
+				: command;
+		return { ...event, tool_input: { command: text, file_path, notebook_path } };
+	}
 	if (event.hook_event_name !== "PostToolUse") return event;
 	const { command, file_path, notebook_path, old_string, new_string, new_source, content } =
 		event.tool_input ?? {};
@@ -1218,6 +1310,7 @@ function compactHookEvent(event) {
 		cwd: event.cwd,
 		prompt_id: event.prompt_id,
 		turn_id: event.turn_id,
+		agent_id: event.agent_id,
 		tool_name: event.tool_name,
 		tool_input:
 			command || file_path || notebook_path
@@ -1305,6 +1398,12 @@ async function main() {
 		if (piped) {
 			req.params.message = piped;
 		}
+	}
+
+	// Pedidos e respostas longos: `cat pedido.md | orquestra ask Beta -` e o mesmo em `reply`.
+	const stdinField = { ask: "prompt", delegate: "prompt", reply: "message", board: "content" }[req.action];
+	if (stdinField && req.params?.[stdinField] === "-") {
+		req.params[stdinField] = (await readStdinUtf8()).trimEnd();
 	}
 
 	try {

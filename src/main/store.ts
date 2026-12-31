@@ -441,6 +441,10 @@ function sanitizeNode(
 				? n.lastSessionId.trim()
 				: undefined,
 		maestro: Boolean(n.maestro),
+		...(typeof n.responsibility === "string" && n.responsibility.trim()
+			? { responsibility: n.responsibility.trim().slice(0, 2_000) }
+			: {}),
+		...(typeof n.leaderId === "string" && n.leaderId ? { leaderId: n.leaderId } : {}),
 		monitorActivity: n.monitorActivity === true,
 		terminalFont: typeof n.terminalFont === "number" && Number.isFinite(n.terminalFont)
 			? Math.max(10, Math.min(32, n.terminalFont)) : undefined,

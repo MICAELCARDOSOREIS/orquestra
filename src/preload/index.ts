@@ -112,6 +112,19 @@ const api: OrquestraApi = {
 	mobilePair: () => ipcRenderer.invoke("mobile:pair"),
 	mobileRevoke: (id) => ipcRenderer.invoke("mobile:revoke", id),
 	agentUsage: () => ipcRenderer.invoke("agents:usage"),
+	teamSnapshot: () => ipcRenderer.invoke("agents:team"),
+	teamCancel: (taskId) => ipcRenderer.invoke("agents:team-cancel", taskId),
+	teamResume: (taskId) => ipcRenderer.invoke("agents:team-resume", taskId),
+	onTeamChanged: (cb) => {
+		const listener = (
+			_event: Electron.IpcRendererEvent,
+			payload: import("../shared/agent-tasks.ts").TeamSnapshot,
+		) => cb(payload);
+		ipcRenderer.on("agents:team-changed", listener);
+		return () => {
+			ipcRenderer.removeListener("agents:team-changed", listener);
+		};
+	},
 	agentHistory: () => ipcRenderer.invoke("agents:history"),
 	agentHistoryClear: () => ipcRenderer.invoke("agents:history-clear"),
 	agentHistoryDiff: (turnId, file) => ipcRenderer.invoke("agents:history-diff", turnId, file),

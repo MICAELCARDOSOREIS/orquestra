@@ -3,16 +3,25 @@
 import type { AgentKind } from "../shared/agent-activity.ts";
 
 const SAFE_SESSION_ID_RE = /^[a-zA-Z0-9._:-]{4,128}$/;
-const AGENT_COMMAND_RE = /^\s*(?:\w+=\S*\s+)*(?:\S*\/)?(claude|codex|opencode)(?=\s|$)(.*)$/s;
+const AGENT_COMMAND_RE = /^\s*(?:\w+=\S*\s+)*(?:\S*\/)?(claude|codex|opencode|agy)(?=\s|$)(.*)$/s;
 /** O comando já escolhe uma conversa: retomar outra mudaria o que ele pede. */
 const OWN_SESSION_RE =
-	/(^|\s)(--resume|-r|--continue|-c|--session|-s|--session-id|--from-pr|--fork-session|--teleport)(?=[\s=]|$)/;
+	/(^|\s)(--resume|-r|--continue|-c|--session|-s|--session-id|--from-pr|--fork-session|--teleport|--conversation)(?=[\s=]|$)/;
 
 export const isSafeSessionId = (value: unknown): value is string =>
 	typeof value === "string" && SAFE_SESSION_ID_RE.test(value);
 
-export const agentOfCommand = (command: string): AgentKind | null =>
-	(AGENT_COMMAND_RE.exec(command)?.[1] as AgentKind | undefined) ?? null;
+export function agentOfCommand(command: string): AgentKind | null {
+	const program = AGENT_COMMAND_RE.exec(command)?.[1];
+	return program === "agy" ? "antigravity" : ((program as AgentKind | undefined) ?? null);
+}
+
+/** Outros agentes de terminal conhecidos, sem integração por hooks. */
+const OTHER_AGENTS_RE = /^\s*(?:\w+=\S*\s+)*(?:\S*\/)?(gemini|qwen|kimi|kiro-cli|copilot|cursor-agent|aider|goose|amp|crush|hermes)(?=\s|$)/;
+
+/** O comando abre um agente, e não um shell ou programa qualquer. */
+export const isAgentCommand = (command: string): boolean =>
+	agentOfCommand(command) !== null || OTHER_AGENTS_RE.test(command);
 
 /**
  * Comando que reabre a conversa, ou `null` se isso não for seguro. Um pedido escrito no próprio
@@ -29,6 +38,6 @@ export function resumeCommand(command: string, sessionId: string | undefined): s
 		(word, i) => word.startsWith("-") || (i > 0 && /^-[^=]*$/.test(words[i - 1]!)),
 	);
 	if (!onlyOptions) return null;
-	const flag = { claude: "--resume", codex: "resume", opencode: "--session" }[agent as AgentKind];
+	const flag = { claude: "--resume", codex: "resume", opencode: "--session", agy: "--conversation" }[agent!];
 	return `${command.trim()} ${flag} ${sessionId}`;
 }

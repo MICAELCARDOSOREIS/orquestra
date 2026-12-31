@@ -18,6 +18,16 @@ const CODEX_WAIT_SECONDS = 600;
 export const hookCommand = (agent: AgentKind): string =>
 	`[ -z "$ORQUESTRA_CLI" ] || "$ORQUESTRA_CLI" hook ${agent} 2>/dev/null || true`;
 
+/** Só nos cards de uma equipe: nos demais, a checagem não atrasa nada. */
+export const teamHookCommand = (agent: AgentKind): string => `[ -z "$ORQUESTRA_TEAM" ] || ${hookCommand(agent)}`;
+
+/** Maior que a espera por um comando pesado em `team-guard.ts`. */
+const GUARD_SECONDS = 600;
+const guard = (agent: AgentKind, matcher: string) => ({
+	matcher,
+	hooks: [{ type: "command", command: teamHookCommand(agent), timeout: GUARD_SECONDS }],
+});
+
 /** Aviso em segundo plano: o agente nunca espera por ele. */
 const report = (agent: AgentKind, matcher?: string) => [
 	{
@@ -35,7 +45,11 @@ export const CLAUDE_HOOK_SETTINGS = {
 	hooks: {
 		SessionStart: report("claude"),
 		UserPromptSubmit: report("claude"),
-		PreToolUse: report("claude", "AskUserQuestion|ExitPlanMode"),
+		PreToolUse: [
+			...report("claude", "AskUserQuestion|ExitPlanMode"),
+			guard("claude", "Bash|Edit|MultiEdit|Write|NotebookEdit"),
+		],
+		PostToolUseFailure: report("claude", "Bash"),
 		PermissionRequest: ask("claude", CLAUDE_WAIT_SECONDS),
 		// Leituras ficam de fora: são muitas e não interessam ao histórico.
 		PostToolUse: report(
@@ -52,10 +66,29 @@ export const CLAUDE_HOOK_SETTINGS = {
 export const CODEX_HOOKS = {
 	SessionStart: report("codex"),
 	UserPromptSubmit: report("codex"),
+	PreToolUse: [guard("codex", "Bash|apply_patch")],
 	PermissionRequest: ask("codex", CODEX_WAIT_SECONDS),
 	PostToolUse: report("codex"),
 	Stop: report("codex"),
 	Interrupt: [{ hooks: [{ type: "command", command: hookCommand("codex"), timeout: 3 }] }],
+};
+
+const agyHook = (timeout: number) => ({
+	type: "command",
+	command: `if [ -n "$ORQUESTRA_CLI" ]; then "$ORQUESTRA_CLI" hook antigravity; else echo '{}'; fi`,
+	timeout,
+});
+/** O Antigravity espera por todo hook: leituras e buscas ficam de fora. */
+const AGY_TOOLS = "run_command|.*(edit|write|replace|create|delete|rename|move|patch).*";
+
+export const ANTIGRAVITY_HOOKS = {
+	orquestra: {
+		SessionStart: [agyHook(10)],
+		PreInvocation: [agyHook(10)],
+		PreToolUse: [{ matcher: AGY_TOOLS, hooks: [agyHook(GUARD_SECONDS)] }],
+		PostToolUse: [{ matcher: AGY_TOOLS, hooks: [agyHook(10)] }],
+		Stop: [agyHook(10)],
+	},
 };
 
 export const usageDirOf = (userDataDir: string): string => path.join(userDataDir, "agent-usage");
@@ -70,6 +103,9 @@ export function writeClaudeHookSettings(
 	fs.writeFileSync(file, JSON.stringify({ ...CLAUDE_HOOK_SETTINGS, statusLine }, null, "\t"), { mode: 0o600 });
 	return file;
 }
+
+/** O comando abre um Claude Code que avisa o próprio estado. */
+export const acceptsClaudeHooks = (command: string): boolean => withClaudeHooks(command, "x") !== command;
 
 /** Acrescenta os hooks a uma sessão interativa do Claude Code; outros comandos ficam intactos. */
 export function withClaudeHooks(command: string, settingsFile: string | null): string {
