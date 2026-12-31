@@ -242,6 +242,13 @@
 	white-space: nowrap;
 }
 
+.agents-responsibility {
+	margin: 0;
+	font-size: var(--ui-label);
+	line-height: 1.45;
+	color: var(--text-secondary);
+}
+
 .agents-card-meta {
 	font-size:var(--ui-label);
 	color: var(--text-muted, var(--gray-63));

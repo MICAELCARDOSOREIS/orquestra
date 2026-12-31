@@ -6,8 +6,11 @@
  */
 
 import { ElectronAgentActivitySource } from "../features/agents/infra/ElectronAgentActivitySource.ts";
+import { ElectronTeamSource } from "../features/agents/infra/ElectronTeamSource.ts";
 import { AgentActivityStore } from "../features/agents/model/AgentActivityStore.ts";
+import { TeamStore } from "../features/agents/model/TeamStore.ts";
 import { registerAgentActivityStore } from "../features/agents/viewmodel/useAgentActivity.ts";
+import { registerTeamStore } from "../features/agents/viewmodel/useTeam.ts";
 import { ElectronFileExplorerDataSource } from "../features/files/infra/ElectronFileExplorerDataSource.ts";
 import { FileExplorerUseCases } from "../features/files/usecase/FileExplorerUseCases.ts";
 import type { IFileExplorerUseCases } from "../features/files/usecase/IFileExplorerUseCases.ts";
@@ -51,6 +54,7 @@ const fileExplorerUseCases = new FileExplorerUseCases(new ElectronFileExplorerDa
 const terminalUseCases = new TerminalUseCases(new ElectronTerminalDataSource());
 
 registerAgentActivityStore(new AgentActivityStore(new ElectronAgentActivitySource()));
+registerTeamStore(new TeamStore(new ElectronTeamSource()));
 registerDefaultFloorUseCases(floorUseCases);
 registerDefaultRoutineUseCases(routineUseCases);
 registerDefaultFileExplorerUseCases(fileExplorerUseCases);

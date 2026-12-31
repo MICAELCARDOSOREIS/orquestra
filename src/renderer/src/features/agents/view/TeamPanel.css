@@ -1,0 +1,63 @@
+.agent-dot[data-state="failed"] { background: var(--red-71); }
+.agent-hub-state[data-state="failed"] { color: var(--red-81); }
+.agent-hub-count {
+	display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; box-sizing: border-box; border-radius: var(--r-lg);
+	background: var(--white-a13); font-size: var(--fs-sm); line-height: 18px; text-align: center;
+}
+
+.team-panel { max-height: min(420px, 55vh); overflow-y: auto; font-size: var(--fs-sm); color: var(--text-secondary); }
+.team-panel:focus { outline: none; }
+.team-panel ul { list-style: none; margin: 0; padding: 0; }
+.team-panel section + section, .team-panel section + details, .team-panel details + section { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.team-panel h3 {
+	margin: 0; padding: 4px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+	font-size: var(--fs-sm); font-weight: 500; color: var(--text-secondary);
+}
+.team-notice { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.team-panel .agent-hub-item { align-items: flex-start; min-height: 32px; }
+.team-panel .agent-hub-item > .agent-dot { margin-top: 5px; }
+.team-panel .team-closed, .team-panel .team-closed:hover { background: none; cursor: default; }
+.team-panel .team-prompt {
+	display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 1.4;
+}
+.team-detail, .team-wait { margin: 0 10px 4px 28px; line-height: 1.45; overflow-wrap: anywhere; }
+.team-wait { color: var(--yellow-84); }
+.team-error { color: var(--red-81); }
+.team-actions { display: flex; gap: 14px; margin: 0 10px 4px 28px; }
+.team-actions .agent-hub-link { min-height: 24px; margin: 0; }
+.team-panel button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.team-confirm { display: grid; gap: 8px; margin: 2px 10px 8px 28px; }
+.team-confirm p { margin: 0; line-height: 1.45; font-size: var(--fs-md); color: var(--text-primary); }
+
+.team-panel .team-paths { margin: 0 10px 4px; font-family: var(--font-mono); }
+.team-paths li { padding: 1px 0; overflow-wrap: anywhere; line-height: 1.5; }
+.team-panel summary { padding: 6px 10px; border-radius: var(--r-md); cursor: pointer; }
+.team-panel summary:hover { color: var(--text-primary); }
+
+.terminal-card .card-team {
+	flex: none; max-width: 180px; padding: 1px 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+	border-radius: var(--r-lg); background: var(--white-a9); font-size: var(--fs-sm); line-height: 18px; color: var(--text-secondary);
+}
+.terminal-card .card-team[data-kind="wait"] { flex: 0 1 auto; min-width: 72px; color: var(--yellow-84); }
+
+/* Sem espaço no cabeçalho, os avisos vão para o rodapé: o nome do agente vem primeiro. */
+.terminal-card .card-header, .terminal-card .terminal-footer { container: card-bar / inline-size; }
+.terminal-card .terminal-footer .card-team { display: none; flex: none; max-width: 112px; margin-left: 6px; padding: 0 6px; line-height: 16px; }
+.terminal-card .terminal-footer .card-team:nth-last-child(2) { margin-right: 6px; }
+@container card-bar (max-width: 400px) {
+	.terminal-card .card-header .card-team { display: none; }
+	.terminal-card .terminal-footer .card-team { display: block; }
+}
+/* O papel e a marca de Maestro ocupam parte do cabeçalho. */
+@container card-bar (max-width: 580px) {
+	.terminal-card:has(.role-pill-select, .maestro-badge-btn.active) .card-header .card-team { display: none; }
+	.terminal-card:has(.role-pill-select, .maestro-badge-btn.active) .terminal-footer .card-team { display: block; }
+}
+.terminal-card .card-title-group { container: card-title / inline-size; }
+@container card-title (max-width: 300px) {
+	.card-responsibility:has(~ .card-team) { display: none; }
+}
+@container card-title (max-width: 240px) {
+	.card-title-group .card-team[data-kind="wait"] + .card-team { display: none; }
+}

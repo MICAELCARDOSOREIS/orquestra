@@ -456,6 +456,7 @@ export function Sidebar({
 					activeSpaceId={activeSpaceId}
 					activeSpace={activeSpace}
 					workspaces={workspaces}
+					activeWorkspaceId={activeWorkspaceId}
 					editingSpaceId={editingSpaceId}
 					hasSpaceEditor={Boolean(onEditSpace)}
 					telemetryOpen={telemetryOpen}
